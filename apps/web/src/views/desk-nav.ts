@@ -6,7 +6,7 @@ import { keyWords } from "../lib/keys.ts";
 import { taskOf } from "../lib/nav.ts";
 import { primaryName } from "../lib/primary.ts";
 import { teamLocation } from "../lib/team.ts";
-import { age, type Thread, type ThreadProject, threadsOf } from "../lib/threads.ts";
+import { age, shownThreads, type Thread, type ThreadProject, THREADS_SHOWN, threadsOf } from "../lib/threads.ts";
 import { workOf } from "../lib/work.ts";
 import { button, dot } from "../ui/controls.ts";
 import { arrowsThrough, h, isMac, replace } from "../ui/dom.ts";
@@ -33,7 +33,6 @@ import { editProject } from "./project-edit.ts";
  * stream says a turn moved), at most once a frame; a group is drawn again only when its rows change.
  */
 
-const SHOWN = 5;
 const OPEN_KEY = "invincible:desk-open";
 
 /** Which groups you opened past their first five, or folded (this device's, a UI preference). */
@@ -93,8 +92,9 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   const threadsIn = (key: string, threads: Thread[], now: number): HTMLElement[] => {
     if (open[key] === "folded") return [];
     const all = open[key] === "all";
-    const shown = all ? threads : threads.slice(0, SHOWN);
-    return [...shown.map((thread) => threadRow(thread, now)), ...(threads.length > SHOWN ? [all ? fewer(key) : more(key, threads.length - SHOWN)] : [])];
+    const shown = shownThreads(threads, { all, current: current() });
+    const hidden = threads.length - shown.length;
+    return [...shown.map((thread) => threadRow(thread, now)), ...(all ? (threads.length > THREADS_SHOWN ? [fewer(key)] : []) : hidden ? [more(key, hidden)] : [])];
   };
   /** A forge, quietly: its first letters, its name in full when pointed at. */
   const FORGE_MARKS: Readonly<Record<string, [string, string]>> = { github: ["GH", "GitHub"], forgejo: ["FJ", "Forgejo"], gitlab: ["GL", "GitLab"], git: ["git", "Plain git"] };
@@ -201,15 +201,18 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     const table = tableOf(ctx);
     const threads = threadsOf({ work: snapshot ? workOf({ snapshot, projects: projectNames.value, now }) : { projects: [], other: null }, projects: projectNames.value, conversations });
     // (Drawn again only when what it shows changed: the same rows, the same words, the same minutes.)
-    const version = JSON.stringify([table.seats.map((s) => [s.id, s.state, s.line, s.room]), table.rooms.map((r) => [r.id, r.name, r.state]), threads, Math.floor(now / 60_000), open]);
+    const groups: ThreadProject[] = [...threads.projects, ...(threads.other ? [threads.other] : [])];
+    const at = current();
+    const version = JSON.stringify([[...groups.map((group) => group.threads), threads.own].map((of) => shownThreads(of, { all: false, current: at }).slice(THREADS_SHOWN).map((thread) => thread.id)), table.seats.map((s) => [s.id, s.state, s.line, s.room]), table.rooms.map((r) => [r.id, r.name, r.state]), threads, Math.floor(now / 60_000), open]);
     if (version === shown) return mark();
     shown = version;
+    // (The row in hand by keyboard is taken up again where it still is.)
+    const held = el.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>(".desk-row[data-key]")?.dataset.key : undefined;
 
     const [primary, ...seats] = table.seats;
     const primaryState_ = primary?.now ? primaryState(primary.now) : "resting";
     drawPrimaryCard(primaryState_, primary?.line);
 
-    const groups: ThreadProject[] = [...threads.projects, ...(threads.other ? [threads.other] : [])];
     replace(
       projectsSlot,
       // (Its + makes one, as its words say: the sheet, here; listed once made.)
@@ -243,19 +246,23 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
       rowOf({ key: `room:${room.id}`, href: `#/team?room=${encodeURIComponent(room.id)}`, face: icon("hash", { size: 14 }), title: room.name, state: room.state ?? "resting", label: `${room.name}${room.line ? `: ${room.line}` : ""}` }),
     );
     replace(agentsSlot, ...(agentRows.length || roomRows.length ? [heading("Agents", "#/team"), ...agentRows, ...roomRows] : []));
+    if (held) [...el.querySelectorAll<HTMLElement>(".desk-row[data-key]")].find((row) => row.dataset.key === held)?.focus({ preventScroll: true });
     mark();
   };
 
   // ---- where the app is: that row is marked ----
-  const mark = (): void => {
-    const table = tableOf(ctx);
-    const task = where.task ? `task:${where.task}` : null;
+  /** The key of the row you are on; none on a place of no row's. */
+  const current = (): string | null => {
+    if (where.task) return `task:${where.task}`;
     const open = where.route === "chat" ? (where.chat ?? openChatId()) : null;
-    const chat = where.route === "chat" ? (open && conversations.some((one) => one.id === open) ? `chat:${open}` : "primary") : null;
-    const agent = where.room ? table.seats.find((seat) => seat.room === where.room) : undefined;
-    const current = task ?? chat ?? (agent ? `agent:${agent.id}` : where.room ? `room:${where.room}` : null);
+    if (where.route === "chat") return open && conversations.some((one) => one.id === open) ? `chat:${open}` : "primary";
+    const agent = where.room ? tableOf(ctx).seats.find((seat) => seat.room === where.room) : undefined;
+    return agent ? `agent:${agent.id}` : where.room ? `room:${where.room}` : null;
+  };
+  const mark = (): void => {
+    const at = current();
     for (const row of el.querySelectorAll<HTMLElement>(".desk-row[data-key], .desk-me-agent[data-key]")) {
-      if (row.dataset.key === current) row.setAttribute("aria-current", "page");
+      if (row.dataset.key === at) row.setAttribute("aria-current", "page");
       else row.removeAttribute("aria-current");
     }
     if (where.route === "inbox") needs.setAttribute("aria-current", "page");
@@ -299,7 +306,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   };
   stops.push(ctx.live.follow(["turns"], () => readChats(), null, 2000));
   // (The chat view says when a chat opens, starts, or is renamed or deleted: the list and the mark follow.)
-  stops.push(onChatsChanged(() => (readChats(), mark())));
+  stops.push(onChatsChanged(() => (readChats(), draw())));
   for (const source of [...tableSources(ctx), ...workSources(ctx), ctx.live.inboxLoaded, ctx.live.inboxCount, nodeTurns, unreadChats, projectsAnswered] as { subscribe(listener: () => void): () => void }[]) stops.push(source.subscribe(redraw));
   if (ctx.can("mind:read")) {
     askProjects(ctx);
@@ -327,7 +334,9 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
       where = { ...now, chat: now.route === "chat" ? chatOf(location.hash) : null };
       // A new chat of yours (or one renamed) is read once you're in it.
       if (now.route === "chat" && where.chat && !conversations.some((one) => one.id === where.chat)) readChats();
-      mark();
+      // (The thread you are on is there, wherever it stands among its group's: its row comes with the mark.)
+      draw();
+      if (!settled) mark();
     },
     dispose() {
       if (frame) cancelAnimationFrame(frame);

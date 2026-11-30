@@ -115,6 +115,17 @@ export function threadsOf(input: { work: Pick<Work, "projects" | "other">; proje
   return { projects: [...groups.values()], other, own };
 }
 
+/** How many of a group's threads the sidebar shows, the newest, before *Show n more*. */
+export const THREADS_SHOWN = 5;
+
+/**
+ * A group's threads as the sidebar shows them: its newest few, and, wherever they stand among the rest, those at work and
+ * the one you are on (`current`, as its row's key: "task:<id>", "chat:<id>"), as T3 Code keeps its open thread; or all.
+ */
+export function shownThreads(threads: readonly Thread[], o: { all: boolean; current: string | null }): Thread[] {
+  return threads.filter((thread, i) => o.all || i < THREADS_SHOWN || thread.state === "working" || `${thread.kind}:${thread.id}` === o.current);
+}
+
 /** How long ago, as a sidebar's row says it, in a few characters: now, 4m, 3h, 2d, 5w. */
 export function age(at: number, now: number): string {
   const minutes = Math.max(0, Math.floor((now - at) / 60_000));

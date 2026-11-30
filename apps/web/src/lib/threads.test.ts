@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationSummary, ProjectView } from "@invincible/core";
-import { age, changesLine, chatState, hunksOf, PANEL_TABS, panelTab, proofLineShown, threadChips, threadsOf } from "./threads.ts";
+import { age, changesLine, chatState, hunksOf, PANEL_TABS, panelTab, proofLineShown, shownThreads, threadChips, threadsOf } from "./threads.ts";
 import type { Work, WorkProject, WorkTask } from "./work.ts";
 
 /*
@@ -201,5 +201,27 @@ describe("where a desk's task says its verdict", () => {
     expect(proofLineShown({ wide: true, desk: true, details: true, tab: "changes" })).toBe(true);
     expect(proofLineShown({ wide: true, desk: true, details: false, tab: "proof" })).toBe(true);
     expect(proofLineShown({ wide: false, desk: false, details: true, tab: "proof" })).toBe(true);
+  });
+});
+
+// The desk with fresh eyes, 30 November 2026: the task open beside the sidebar, at work, was one of its "99 more": no row
+// was marked, and the thread above or below (⌘⇧[ ⌘⇧]) started from nowhere.
+describe("a group's threads in the sidebar", () => {
+  const threads = (states: WorkTask["state"][]) => threadsOf({ work: { projects: [], other: group("other", "Other work", states.map((state, i) => task(`t${i}`, 1000 - i, state))) }, projects: [], conversations: [] }).other!.threads;
+  const ids = (shown: { id: string }[]) => shown.map((t) => t.id);
+
+  test("are its newest five, and the one you are on and those at work wherever they stand, in their order", () => {
+    const all = threads(["failed", "failed", "queued", "failed", "failed", "failed", "working", "verified", "failed", "working"]);
+    expect(ids(shownThreads(all, { all: false, current: "task:t7" }))).toEqual(["t0", "t1", "t2", "t3", "t4", "t6", "t7", "t9"]);
+    expect(ids(shownThreads(all, { all: false, current: null }))).toEqual(["t0", "t1", "t2", "t3", "t4", "t6", "t9"]);
+    // One among the newest is there once; a chat's key is its own, never a task's of the same id.
+    expect(ids(shownThreads(all, { all: false, current: "task:t1" }))).toEqual(["t0", "t1", "t2", "t3", "t4", "t6", "t9"]);
+    expect(ids(shownThreads(all, { all: false, current: "chat:t7" }))).toEqual(["t0", "t1", "t2", "t3", "t4", "t6", "t9"]);
+  });
+
+  test("are all of them when you ask, and when they are five or fewer", () => {
+    const all = threads(["failed", "failed", "queued", "failed", "failed", "failed", "failed"]);
+    expect(shownThreads(all, { all: true, current: null })).toEqual(all);
+    expect(shownThreads(all.slice(0, 5), { all: false, current: null })).toEqual(all.slice(0, 5));
   });
 });
