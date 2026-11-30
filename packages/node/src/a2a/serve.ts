@@ -128,6 +128,8 @@ export class ServeError extends Error {
 
 export const SERVE_LIMITS = {
   body: 256 * 1024,
+  /** How long this node's public origin, once found, is taken as it was. */
+  originMs: 5000,
   goal: 7000,
   perTaskUsd: 3,
   defaultTaskUsd: 1,
@@ -207,6 +209,8 @@ export class A2AServer {
   private readonly told = new Map<string, string>();
   private ports: Partial<A2APorts> = {};
   private signed: { of: string; body: string; etag: string } | null = null;
+  private found: { origin: string; at: number } | null = null;
+  private finding: Promise<string | null> | null = null;
 
   constructor(private readonly deps: ServeDeps) {
     if (deps.path !== ":memory:" && !existsSync(deps.path)) closeSync(openSync(deps.path, "wx", 0o600));
@@ -287,23 +291,39 @@ export class A2AServer {
     });
   }
 
+  /** Why nothing is served, as far as this node knows without looking for where it is; null where that is all that is left. */
+  private shut(): string | null {
+    const apps = this.ports.apps?.();
+    if (!this.ports.authority?.() || !apps) return "this node has no authorization server (connected apps): no caller could be authorized, so nothing is served";
+    if (!this.ports.team?.()) return "this node runs no agents";
+    if (!apps.on()) return "connected apps are off: turn them on first";
+    if (!this.on()) return "it is off";
+    return this.offered().length ? null : "no agent is offered";
+  }
+
+  /** This node's public origin: those who ask together share one look for it, and one found is kept a little. */
+  private origin(): Promise<string | null> {
+    if (this.found && Math.abs(this.now() - this.found.at) < SERVE_LIMITS.originMs) return Promise.resolve(this.found.origin);
+    this.finding ??= (async () => {
+      const raw = await this.deps.origin();
+      const origin = raw ? raw.replace(/\/$/, "") : null;
+      this.found = origin ? { origin, at: this.now() } : null;
+      return origin;
+    })().finally(() => {
+      this.finding = null;
+    });
+    return this.finding;
+  }
+
+  /** Where it is served, or null: nothing is looked for while it is shut, so asking costs nothing then. */
+  private async serving(): Promise<string | null> {
+    return this.shut() === null ? this.origin() : null;
+  }
+
   /** Where it stands, as Settings and the CLI say it. */
   async status(): Promise<A2AServeStatus> {
-    const raw = await this.deps.origin();
-    const origin = raw ? raw.replace(/\/$/, "") : null;
-    const why = !this.ports.authority?.() || !this.ports.apps?.()
-      ? "this node has no authorization server (connected apps): no caller could be authorized, so nothing is served"
-      : !this.ports.team?.()
-        ? "this node runs no agents"
-        : !origin
-          ? "this node has no public origin (Easy Connect's): set one first"
-          : !this.ports.apps?.()?.on()
-            ? "connected apps are off: turn them on first"
-            : !this.on()
-              ? "it is off"
-              : !this.offered().length
-                ? "no agent is offered"
-                : null;
+    const origin = await this.origin();
+    const why = this.shut() ?? (origin ? null : "this node has no public origin (Easy Connect's): set one first");
     return { on: this.on(), served: why === null, why, origin, card: origin ? `${origin}${A2A_CARD_PATH}` : null, exposed: this.exposed() };
   }
 
@@ -355,10 +375,10 @@ export class A2AServer {
 
   async handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
-    const { served, origin } = await this.status();
+    const origin = await this.serving();
     const authority = this.ports.authority?.();
     const apps = this.ports.apps?.();
-    if (!served || !origin || !authority || !apps) return said(404, { error: "not found" });
+    if (!origin || !authority || !apps) return said(404, { error: "not found" });
     if (url.pathname === A2A_CARD_PATH && req.method === "GET") {
       const card = this.card(origin);
       const headers = { "content-type": "application/json", "cache-control": "public, max-age=300", etag: card.etag, ...SECURITY };
@@ -658,7 +678,7 @@ export class A2AServer {
           let last = canonical(task.status);
           for (let quiet = 0; !stopped && !A2A_TERMINAL.has(task.status.state) && Date.now() < until; ) {
             await Bun.sleep(1000);
-            if (stopped || !this.stands(grant.id) || !(await this.status()).served) break;
+            if (stopped || !this.stands(grant.id) || (await this.serving()) === null) break;
             task = this.view(row);
             const now = canonical(task.status);
             if (now === last) {
@@ -755,8 +775,7 @@ export class A2AServer {
    * three times. Resolves once each it began is told.
    */
   async push(): Promise<void> {
-    const { served } = await this.status();
-    if (!served) return;
+    if (!this.db.query("SELECT 1 FROM served_push LIMIT 1").get() || (await this.serving()) === null) return;
     const due = this.db.query<PushRow, [number]>("SELECT * FROM served_push WHERE next <= ? ORDER BY next, rowid").all(this.now());
     const begun: Promise<void>[] = [];
     for (const p of due) {

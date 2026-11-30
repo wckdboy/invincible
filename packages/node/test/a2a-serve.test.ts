@@ -137,6 +137,28 @@ describe("the node's card", () => {
     expect(whys.map((why) => why?.replace(/[:(].*/, "").trim())).toEqual(["it is off", "no agent is offered", "connected apps are off", "this node has no authorization server", "this node has no authorization server", "this node runs no agents", "this node has no public origin"]);
   });
 
+  test("while it isn't served, asking costs nothing: where this node is isn't looked for, however many ask, nor as it would push (S3)", async () => {
+    for (const opts of [{ on: false }, { expose: [] }, { appsOn: false }, { without: "authority" }, { without: "apps" }, { without: "team" }] satisfies Options[]) {
+      const w = world(opts);
+      await Promise.all(Array.from({ length: 40 }, () => fetch(`${w.origin}/.well-known/agent-card.json`)));
+      await w.rpc("good", "ListTasks", {});
+      await w.server.push();
+      expect([JSON.stringify(opts), w.origins()]).toEqual([JSON.stringify(opts), 0]);
+      // (And yours to see says so, the same.)
+      expect((await w.server.status()).why).not.toBeNull();
+    }
+    // (Served, those who ask together share one look, and one is kept a little.)
+    const w = world({ originMs: 50 });
+    const answers = await Promise.all(Array.from({ length: 40 }, () => fetch(`${w.origin}/.well-known/agent-card.json`)));
+    expect(new Set(answers.map((a) => a.status))).toEqual(new Set([200]));
+    for (let i = 0; i < 20; i++) await fetch(`${w.origin}/.well-known/agent-card.json`);
+    expect(w.origins()).toBeLessThan(4);
+    // (With nothing to push, as it mostly is, none at all.)
+    const idle = world();
+    for (let i = 0; i < 10; i++) await idle.server.push();
+    expect(idle.origins()).toBe(0);
+  }, 20_000);
+
   test("it is signed by the node's key, lists only the agents you offer, and an A2A client verifies it", async () => {
     const w = world();
     const card = (await (await fetch(`${w.origin}/.well-known/agent-card.json`)).json()) as any;
