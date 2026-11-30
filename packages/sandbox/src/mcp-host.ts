@@ -154,8 +154,9 @@ export class McpServerHost {
   }
 
   /** Whether something is on this node's Docker, as Docker says it is or isn't: its trouble is neither. */
-  private async is(args: string[], missing: RegExp): Promise<boolean> {
-    const asked = await this.docker(args, 10_000);
+  private async is(args: string[], missing: RegExp, signal?: AbortSignal): Promise<boolean> {
+    const asked = await this.docker(args, 10_000, signal);
+    signal?.throwIfAborted();
     if (asked.code === 0) return true;
     if (missing.test(asked.stderr)) return false;
     throw trouble(asked);
@@ -262,10 +263,12 @@ export class McpServerHost {
    * Where a server keeps what it keeps, made where it isn't, and given to its user (again, after this node started). Nothing
    * that goes wrong here removes it: it may hold all that was kept, whatever Docker just said.
    */
-  private async dataVolume(id: string, volume: string): Promise<void> {
+  private async dataVolume(id: string, volume: string, signal?: AbortSignal): Promise<void> {
     if (this.owned.has(volume)) return;
-    if (!(await this.hasVolume(volume))) await this.makeVolume(id, volume, "data");
-    await this.own(volume, MCP_SERVER_USER);
+    if (!(await this.hasVolume(volume, signal))) await this.makeVolume(id, volume, "data", signal);
+    signal?.throwIfAborted();
+    await this.own(volume, MCP_SERVER_USER, signal);
+    signal?.throwIfAborted();
     this.owned.add(volume);
   }
 
@@ -334,8 +337,8 @@ export class McpServerHost {
   }
 
   /** Whether a volume of this node's is here. */
-  async hasVolume(volume: string): Promise<boolean> {
-    return await this.is(["volume", "inspect", "--format", "{{.Name}}", volume], /no such volume/i);
+  async hasVolume(volume: string, signal?: AbortSignal): Promise<boolean> {
+    return await this.is(["volume", "inspect", "--format", "{{.Name}}", volume], /no such volume/i, signal);
   }
 
   /** This node's volumes of packages' servers, each with what it is. */
@@ -364,10 +367,11 @@ export class McpServerHost {
   /**
    * A server you approved, started: its way out first (when it declares origins), then its container with its stdio held
    * open, its package read-only from `volume` (where its install was recorded; an image has none), its own data, and its
-   * secrets in its docker client's environment alone (`secrets`: name → value). One at a time of a connector's: one there is,
-   * running or on its way out, is ended and gone first.
+   * secrets in its docker client's environment alone (`secrets`: name → value, as they are at the moment it is spawned, or
+   * why it isn't to be). One at a time of a connector's: one there is, running or on its way out, is ended and gone first.
+   * Left (`signal`) at any step of it, it ends there.
    */
-  async start(id: string, pkg: ConnectorPackage, o: { volume: string | null; image?: PulledImage | null; secrets: Record<string, string> }): Promise<McpServerProcess> {
+  async start(id: string, pkg: ConnectorPackage, o: { volume: string | null; image?: PulledImage | null; secrets: Record<string, string> | (() => Record<string, string>); signal?: AbortSignal }): Promise<McpServerProcess> {
     const before = this.starts.get(id);
     const mine = (async () => {
       await before?.catch(() => {});
@@ -382,19 +386,26 @@ export class McpServerHost {
   }
 
   private async startNow(id: string, pkg: ConnectorPackage, o: Parameters<McpServerHost["start"]>[2]): Promise<McpServerProcess> {
+    const { signal } = o;
+    signal?.throwIfAborted();
     for (const [name, of] of [...this.there]) {
       if (of.connector !== id || !of.keeps) continue;
       await of.end();
+      signal?.throwIfAborted();
       // (It may run still, with its secrets, on what this one would be on: tried once more, and then no second is started.)
       if (this.there.has(name) && !(await this.clear(name, id, true))) throw new SandboxStuck(`its last sandbox is still there: Docker wouldn't remove it (${name})`);
+      signal?.throwIfAborted();
     }
     const tag = newTag();
     const data = this.dataOf(id, pkg);
-    await this.dataVolume(id, data);
+    await this.dataVolume(id, data, signal);
     const allowed = pkg.reach.map((at) => ({ host: new URL(at).hostname, port: Number(new URL(at).port || 443) }));
-    const out = allowed.length ? await this.wayOut(id, tag, allowed) : null;
+    const out = allowed.length ? await this.wayOut(id, tag, allowed, undefined, signal) : null;
     try {
-      const proc = this.spawnWith(serverArgs({ id, node: this.o.node, tag, pkg, workshop: this.image, env: Object.keys(o.secrets), way: out?.way ?? null, volume: o.volume, data, image: o.image ?? null }), o.secrets);
+      // (From here to its spawning nothing is awaited.)
+      signal?.throwIfAborted();
+      const secrets = typeof o.secrets === "function" ? o.secrets() : o.secrets;
+      const proc = this.spawnWith(serverArgs({ id, node: this.o.node, tag, pkg, workshop: this.image, env: Object.keys(secrets), way: out?.way ?? null, volume: o.volume, data, image: o.image ?? null }), secrets);
       return this.held(id, mcpContainer(id, "server", tag), proc, out, null);
     } catch (error) {
       await out?.end();

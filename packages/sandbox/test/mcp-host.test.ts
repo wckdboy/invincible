@@ -474,4 +474,46 @@ describe("one server at a time on what a connector keeps", () => {
     expect(spawned.length).toBe(3);
     gone.go();
   });
+
+  test("M3: one left at any step of its start is never spawned, nor given its secrets; they are read as it is", async () => {
+    const steps: Record<string, (args: string[]) => boolean> = {
+      "its volume is looked for": (args) => args[0] === "volume" && args[1] === "inspect",
+      "its volume is made": (args) => args[0] === "volume" && args[1] === "create",
+      "its volume is given to it": (args) => args.includes("/bin/chown"),
+      "its way out is started": (args) => args[0] === "run" && args.includes("--detach"),
+      "its way out is waited for": (args) => args[0] === "exec",
+    };
+    for (const [step, is] of Object.entries(steps)) {
+      let reads = 0;
+      const on = held();
+      const { host, spawned } = slowDocker((args) => (is(args) ? (on.go(), new Promise(() => {})) : undefined), (args) => (args[0] === "volume" && args[1] === "inspect" ? { code: 1, stderr: "no such volume" } : { code: 0 }));
+      const leaving = new AbortController();
+      const starting = host.start("everything", { ...pkg, reach: ["https://api.example.test"] }, { volume: "vol", secrets: () => (reads++, { API_TOKEN: SECRET }), signal: leaving.signal }).then(() => "started", (error: Error) => error.message);
+      await on.promise;
+      leaving.abort(new Error("you removed it"));
+      expect([step, await Promise.race([starting, Bun.sleep(5_000).then(() => "goes on")])]).toEqual([step, "you removed it"]);
+      expect([step, spawned.length, reads]).toEqual([step, 0, 0]);
+    }
+    // What says no as it is spawned is heard: its secrets are read at that moment, and never before.
+    const { host, spawned } = slowDocker(() => undefined);
+    await expect(host.start("everything", pkg, { volume: "vol", secrets: () => { throw new Error("it isn't what you approved any more"); } })).rejects.toThrow("any more");
+    expect(spawned.length).toBe(0);
+    await host.start("everything", pkg, { volume: "vol", secrets: () => ({ API_TOKEN: "now" }) });
+    expect(spawned[0]!.env.API_TOKEN).toBe("now");
+  });
+
+  test("M3: a volume whose giving was left isn't taken for given", async () => {
+    let hold = true;
+    const on = held();
+    const { host, asked } = slowDocker((args) => (hold && args.includes("/bin/chown") ? (on.go(), new Promise(() => {})) : undefined));
+    const leaving = new AbortController();
+    const starting = host.start("everything", pkg, { ...opts, signal: leaving.signal }).catch(() => {});
+    await on.promise;
+    leaving.abort(new Error("left"));
+    await starting;
+    hold = false;
+    const before = asked.filter((args) => args.includes("/bin/chown")).length;
+    await host.start("everything", pkg, opts);
+    expect(asked.filter((args) => args.includes("/bin/chown")).length).toBe(before + 1);
+  });
 });
