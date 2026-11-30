@@ -260,6 +260,15 @@ describe("the card of the tasks a chat gave", () => {
   });
 });
 
+describe("a task's row on Work", () => {
+  test("says its age quietly, in the meta grey at body weight, never louder than how it stands", () => {
+    const age = all.filter((rule) => rule.media.length === 0 && rule.selectors.some((s) => s.endsWith(".work-l2-stands > .work-age")));
+    const body = age.map((rule) => rule.body).join(";");
+    expect(body).toMatch(/color:\s*var\(--text-3\)/);
+    expect(body).toMatch(/font-weight:\s*400/);
+  });
+});
+
 describe("a desk's chat header", () => {
   test("has no Needs-you button of its own while the sidebar beside it shows Needs you with its count (one ink count a screen); folded, it has", () => {
     const desk: Screen = { width: 1280, touch: false };
