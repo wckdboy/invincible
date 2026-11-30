@@ -129,6 +129,8 @@ export function startWorld(options: WorldOptions = {}): World {
     if (t.kind === "slow" && t.looks >= 4) t.status = { state: "TASK_STATE_COMPLETED", message: text("Done."), timestamp: now() };
   };
 
+  const ended = (t: Task) => ["TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED", "TASK_STATE_REJECTED"].includes(t.status.state);
+
   /** SendMessage's work: a new task, or the next message to one. */
   const sendMessage = (params: any): { task?: unknown; message?: unknown } | { error: keyof typeof A2A_ERRORS } => {
     const message = params?.message;
@@ -136,7 +138,7 @@ export function startWorld(options: WorldOptions = {}): World {
     if (message?.taskId) {
       const t = tasks.get(message.taskId);
       if (!t) return { error: "taskNotFound" };
-      if (["TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED", "TASK_STATE_REJECTED"].includes(t.status.state)) return { error: "unsupportedOperation" };
+      if (ended(t)) return { error: "unsupportedOperation" };
       if (t.kind === "ask" && t.status.state === "TASK_STATE_INPUT_REQUIRED") complete(t, `Booked for ${words}`);
       return { task: view(t) };
     }
@@ -237,6 +239,8 @@ export function startWorld(options: WorldOptions = {}): World {
           case "SubscribeToTask": {
             const t = tasks.get(params?.id);
             if (!t) return fail("taskNotFound");
+            // (§3.1.6: one that ended can't be subscribed to.)
+            if (ended(t)) return fail("unsupportedOperation");
             look(t);
             return sse(streamOf(t), id);
           }
@@ -269,6 +273,7 @@ export function startWorld(options: WorldOptions = {}): World {
           return Response.json(view(t));
         }
         if (t && req.method === "POST" && m![2] === ":subscribe") {
+          if (ended(t)) return problem("unsupportedOperation");
           look(t);
           return sse(streamOf(t), null);
         }

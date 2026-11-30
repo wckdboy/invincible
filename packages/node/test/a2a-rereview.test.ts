@@ -329,3 +329,34 @@ describe("N11: the day's bound", () => {
     await outside.tick({ force: true });
   }, 60_000);
 });
+
+describe("a task that ended while its stream was broken", () => {
+  test("is brought back: it is asked for first, and only one still under way is subscribed to (to one that ended, A2A says no)", async () => {
+    const w = startWorld({ streaming: true });
+    ends.push(() => w.stop());
+    const seen: string[] = [];
+    let broken = true;
+    const flaky = (async (input: string, init: RequestInit) => {
+      const body = typeof init.body === "string" ? init.body : "";
+      const method = /"method":"(\w+)"/.exec(body)?.[1];
+      if (method) seen.push(method);
+      const response = await fetch(input, init);
+      if (method === "SendStreamingMessage" && broken) {
+        broken = false;
+        // (Its first event came, and the line dropped; the work went on there.)
+        const first = `${(await response.text()).split("\n\n")[0]}\n\n`;
+        return new Response(first, { headers: response.headers });
+      }
+      return response;
+    }) as unknown as typeof fetch;
+    const { outside } = node({ fetch: flaky });
+    await added(outside, w.url);
+    const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
+    await outside.tick();
+    expect(outside.task(given.id).state).toBe("working");
+    await outside.tick({ force: true });
+    const done: OutsideTaskView = outside.task(given.id);
+    expect([done.state, done.error, done.artifacts[0]?.text.startsWith("Plan for: Three days")]).toEqual(["completed", null, true]);
+    expect(seen).toEqual(["SendStreamingMessage", "GetTask"]);
+  });
+});

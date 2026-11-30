@@ -684,6 +684,8 @@ export class OutsideAgents {
     this.update(id, { state: row.question ? "input-required" : row.sign_in ? "auth-required" : "working", pending: null, error: line(why, 500), next_look: this.now() + LOOK_MIN_MS });
   }
 
+  /** A look at a task under way: it as it stands (GetTask), and while its agent works on it and streams, its events from
+   * then. (Never only its events: A2A refuses a subscription to a task that ended, which would never be brought back.) */
   private async look(row: TaskRow, agent: AgentRow): Promise<void> {
     if (row.sent_at !== null && this.now() - row.sent_at > FOLLOW_MS) {
       this.update(row.id, { state: "unreachable", error: "it hadn't ended after a week, so it is no longer followed", ended_at: this.now(), next_look: null });
@@ -693,11 +695,9 @@ export class OutsideAgents {
     const held = this.hold(row.id);
     try {
       const client = this.client(agent);
-      if (card.capabilities.streaming === true) await this.follow(held, client.subscribe(row.remote_task!));
-      else {
-        this.apply(held, { task: await client.get(row.remote_task!) });
-        this.write(held);
-      }
+      const on = this.apply(held, { task: await client.get(row.remote_task!) });
+      if (on && this.write(held) && card.capabilities.streaming === true) await this.follow(held, client.subscribe(row.remote_task!));
+      this.write(held);
       this.updateLive(row.id, { looks: row.looks + 1, error: null });
     } catch (error) {
       this.write(held);
