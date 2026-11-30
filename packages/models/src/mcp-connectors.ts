@@ -635,10 +635,10 @@ async function declaredShape(client: Client, manifest: ConnectorManifest, remote
 const UNREAD_SHAPE: Shape = { shape: "unchecked", problem: "its tool's declared shape couldn't be read from the server" };
 
 /** Whether a structured answer has its declared shape, and if not, how not (in words, clipped). */
-async function shapeOf(schema: unknown, value: unknown, secrets: string[]): Promise<Shape> {
+async function shapeOf(schema: unknown, value: unknown, secrets: string[], stop: AbortSignal): Promise<Shape> {
   if (!schema || typeof schema !== "object") return { shape: "unchecked", problem: "its tool declares no shape for it" };
   // (No process of its own to be had, no check.)
-  const { shape, problem } = await checkShape(schema, value).catch((): Shape => ({ shape: "unchecked", problem: "it couldn't be checked here" }));
+  const { shape, problem } = await checkShape(schema, value, undefined, stop).catch((): Shape => ({ shape: "unchecked", problem: "it couldn't be checked here" }));
   return { shape, ...(shape === "valid" ? {} : { problem: clip(problem || "it doesn't have that shape", 300, secrets) }) };
 }
 const answerOf = (text: string): CallResult => ({ isError: true, content: [{ type: "text", text }] });
@@ -783,7 +783,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
         if (over?.cut) return { result, came, shape: { shape: "unchecked", problem: "its answer was too long to read whole" } satisfies Shape };
         const shape = await job.apart(async () => {
           const schema = await declaredShape(client, manifest, call.remote, Math.min(own, SHAPE_READ_MS), stop).catch(() => undefined);
-          return schema === undefined ? UNREAD_SHAPE : await shapeOf(schema, result.structuredContent, secrets);
+          return schema === undefined ? UNREAD_SHAPE : await shapeOf(schema, result.structuredContent, secrets, stop);
         }).catch(() => UNREAD_SHAPE);
         return { result, came, shape };
       },

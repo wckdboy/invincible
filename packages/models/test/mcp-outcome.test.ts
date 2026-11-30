@@ -230,8 +230,8 @@ describe("an answer that is here", () => {
 
   /** A 2025 server: begun with, its tool's shape one that takes for ever to check, and what it says unasked as that is read. */
   const slowly = (said: (stream: ReadableStreamDefaultController<Uint8Array>) => void): Record<string, Says> => {
-    const defs: Record<string, unknown> = { d0: { type: "string" } };
-    for (let i = 1; i <= 30; i++) defs[`d${i}`] = { anyOf: [{ $ref: `#/$defs/d${i - 1}` }, { $ref: `#/$defs/d${i - 1}` }] };
+    const defs: Record<string, unknown> = { d0: { type: "object" } };
+    for (let i = 1; i <= 40; i++) defs[`d${i}`] = { allOf: [{ $ref: `#/$defs/d${i - 1}` }, { $ref: `#/$defs/d${i - 1}` }] };
     let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
     return {
       "server/discover": (body) => fails(body, -32601, "no such method"),
@@ -240,7 +240,7 @@ describe("an answer that is here", () => {
       "tools/call": (body) => ({ jsonrpc: "2.0", id: body.id, result: { ...text("posted"), structuredContent: { id: 7 } } }),
       "tools/list": (body) => {
         setTimeout(() => stream && said(stream), 250);
-        return { jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "post", inputSchema: { type: "object" }, outputSchema: { type: "object", $defs: defs, $ref: "#/$defs/d30" } }] } };
+        return { jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "post", inputSchema: { type: "object" }, outputSchema: { type: "object", $defs: defs, $ref: "#/$defs/d40" } }] } };
       },
     };
   };
@@ -254,6 +254,12 @@ describe("an answer that is here", () => {
       const said = await ended(floods, { timeoutMs: 20_000 }, is);
       expect([is, sent.length > 0, said.ok, said.unknown, said.body, said.said?.structured?.shape]).toEqual([is, true, true, null, "posted", "unchecked"]);
     }
+    // (Your Stop, as it is checked: it ends then, and the answer is the call's all the same.)
+    const stop = new AbortController();
+    let at0 = 0;
+    const said = await ended(slowly(() => ((at0 = performance.now()), stop.abort(new Error("you stopped it")))), { timeoutMs: 20_000, signal: stop.signal });
+    expect([said.ok, said.unknown, said.body, said.said?.structured?.problem]).toEqual([true, null, "posted", "it was stopped before it was checked"]);
+    expect(performance.now() - at0).toBeLessThan(2_900);
     const at = process.execPath;
     process.execPath = "/nowhere/at-all";
     try {

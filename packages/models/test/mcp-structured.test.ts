@@ -127,11 +127,11 @@ describe("a structured answer that isn't what its tool declares", () => {
 });
 
 describe("a schema made to take for ever", () => {
-  /** References that double at each level: 1.5 KB that asks for 2^30 checks. */
+  /** References that double at each level: 1.5 KB that asks for 2^40 checks (of what passes: nothing is kept of them, and it takes no memory). */
   const doubling = () => {
-    const defs: Record<string, unknown> = { d0: { type: "string" } };
-    for (let i = 1; i <= 30; i++) defs[`d${i}`] = { anyOf: [{ $ref: `#/$defs/d${i - 1}` }, { $ref: `#/$defs/d${i - 1}` }] };
-    return { $defs: defs, $ref: "#/$defs/d30" };
+    const defs: Record<string, unknown> = { d0: { type: "integer" } };
+    for (let i = 1; i <= 40; i++) defs[`d${i}`] = { allOf: [{ $ref: `#/$defs/d${i - 1}` }, { $ref: `#/$defs/d${i - 1}` }] };
+    return { $defs: defs, $ref: "#/$defs/d40" };
   };
 
   /** A check while the node's own thread counts its beats: what it said, how long it took, and the beats meanwhile. */
