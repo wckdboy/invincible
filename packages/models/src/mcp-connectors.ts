@@ -697,7 +697,9 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
       { tasks: !made, once: call.class !== "read" },
     );
     const { result, shape } = done.value;
-    ok = !result.isError && shape?.shape !== "invalid";
+    // (A read is no use in another shape. What changes something was done, whatever its answer looks like: saying it failed
+    // would have it done again.)
+    ok = !result.isError && (call.class !== "read" || shape?.shape !== "invalid");
     if (shape) {
       // (Its value as the answer carries it, each of its strings cleaned; too big to carry beside the body, it's in the body
       // alone. What is wrong with it may be in the server's own words: its schema's.)

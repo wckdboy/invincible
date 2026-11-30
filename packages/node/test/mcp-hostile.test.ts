@@ -171,6 +171,18 @@ describe("3. a sign-in's code goes only to the server whose sign-in it is", () =
   });
 });
 
+describe("an approved call that a server did, whose structured answer isn't what its tool declares", () => {
+  test("was sent, and its receipt says what is wrong with the answer; never that it failed", async () => {
+    const origin = modern((body) => (body.method === "tools/list" ? J(body.id, { tools: [{ name: "t", inputSchema: { type: "object" }, outputSchema: { type: "object", properties: { n: { type: "number" } }, required: ["n"] } }], ttlMs: 0, cacheScope: "private" }) : J(body.id, { content: [{ type: "text", text: "charged" }], structuredContent: { n: "1" } })));
+    const w = world(origin);
+    const asked = (await w.service.call({ connector: "srv", tool: "post", args: {} }, agent)) as { action: string };
+    w.service.decide(asked.action, true, null);
+    await w.service.drain();
+    const action = w.service.actions(10).find((a) => a.id === asked.action)!;
+    expect([action.state, action.receipt]).toEqual(["done", expect.stringMatching(/^ok \[Server's structured answer doesn't have the shape its tool declares .*don't rely on it\] charged$/)]);
+  }, 30_000);
+});
+
 describe("letting agents read what a server offers is that server's alone", () => {
   const offering = (name: string) => modern((body) => (body.method === "resources/read" ? J(body.id, { contents: [{ uri: "x:y", text: `from ${name}` }], ttlMs: 0, cacheScope: "private" }) : J(body.id, { tools: [], resources: [{ uri: "x:y", name: "n" }], ttlMs: 0, cacheScope: "private" })));
   const set = (w: ReturnType<typeof world>, origin: string, extra: object = {}) => w.store.emit(w.identity, "connector.set", { id: "srv", manifest: { id: "srv", label: "Server", origin, mcp: { path: "/mcp" }, tools: {}, ...extra } });

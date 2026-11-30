@@ -77,7 +77,7 @@ export interface ConnectorResult {
   unknown?: string;
   /**
    * An MCP tool's structured answer (structuredContent), cleaned of keys, and whether it has the shape its tool declares
-   * (outputSchema): valid, invalid (and the call isn't ok), or unchecked (it declares none, or one that can't be read).
+   * (outputSchema): valid, invalid (and a read isn't ok), or unchecked (it declares none, or one that can't be read).
    * Its value is null when it's too big to carry here (the body has it).
    */
   structured?: { shape: "valid" | "invalid" | "unchecked"; value: unknown; problem?: string };

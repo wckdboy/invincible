@@ -113,6 +113,12 @@ describe("a structured answer that isn't what its tool declares", () => {
     expect(listed).toEqual(["tools/list", "tools/list"]);
   });
 
+  test("one of a call that changes something never makes it not ok: the server did it, and what is wrong is what it said of it", async () => {
+    const result = await callMcpTool({ vault: vault("bad") }, manifest("/bad", "bad"), { ...call("count"), class: "outward" } as BuiltMcpCall);
+    expect(result).toMatchObject({ ok: true, structured: { shape: "invalid", value: { issues: "three", open: 2 } } });
+    expect(result.body).toMatch(/^\[Tracker's structured answer doesn't have the shape its tool declares \(.*issues.*\): don't rely on it\]\nthree issues$/s);
+  });
+
   test("what it carries is cleaned of the key", async () => {
     const result = await callMcpTool({ vault: vault("careless") }, manifest("/mid", "careless"), call("whoami"));
     expect(JSON.stringify(result)).not.toContain(KEY);
