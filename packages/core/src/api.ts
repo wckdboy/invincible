@@ -1,3 +1,4 @@
+import type { AskingApp } from "./app-ask.ts";
 import { z } from "zod";
 import { OutsideAddInput, OutsideAnswerInput, OutsideDecideInput, OutsideGiveInput, OutsideIdInput, OutsideSetInput, OutsideTaskIdInput } from "./a2a.ts";
 import { ATTACHMENT_LIMITS } from "./attachments.ts";
@@ -1345,6 +1346,8 @@ export const routes = {
         id: ActionId,
         approve: z.boolean(),
         note: z.string().max(500).optional(),
+        /** The connected app that asked, by its grant, said back with a yes to what one asked (app-ask.ts): what you were shown named it. */
+        app: z.string().min(1).max(64).optional(),
         /**
          * Your own words in it, with a yes: text it already has (a message's, a pull request's), replaced, its other
          * arguments as they were. Your version is filed anew under the same asker and approved in the same step, and
@@ -1543,6 +1546,8 @@ export const routes = {
       label: z.string().min(1).max(128),
       /** Also approve this waiting action, which the order was made from. */
       approve: ActionId.optional(),
+      /** The connected app among its callers, by its grant, said back: an order reaches an app only where it names it. */
+      app: z.string().min(1).max(64).optional(),
     }),
   },
   revokeOrder: { method: "POST", path: "/api/orders/revoke", scope: "fleet:admin", input: z.strictObject({ id: OrderId }) },
@@ -2238,6 +2243,8 @@ export interface ActionView {
   note: string | null;
   /** The primary approved it itself, as its to approve (policy.ts ownApproval; your word of 23 November 2026), not you. */
   self: boolean;
+  /** The connected app that asked, by its grant and its name (app-ask.ts): named first wherever it is shown, and said back by your yes. Absent: none did. */
+  app?: AskingApp;
 }
 
 /** A line of "while you were away" (PLAN #37): what happened, in its state's colour (done green, failed red, waits amber). */

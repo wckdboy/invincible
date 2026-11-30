@@ -256,7 +256,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync as fileExists, readFileSync as readFile } from "node:fs";
 import { dirname as dirOf, resolve as resolvePath } from "node:path";
 import { fileURLToPath as pathOfUrl } from "node:url";
-import { APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appGiver, appOfCaller, fitLedger, grantOfArm, type TeamTask as AskedTask } from "@invincible/core";
+import { APP_ASKS, APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appGiver, appOfCaller, fitLedger, grantOfArm, type TeamTask as AskedTask } from "@invincible/core";
 import { AuthServer } from "./auth-server.ts";
 import { APP_RESOURCE, AppError, Apps, servesApps } from "./apps.ts";
 import { appTools } from "./app-tools.ts";
@@ -1790,6 +1790,11 @@ export function createApp(ctx: AppContext) {
     const grant = p.kind === "arm" ? grantOfArm(p.label) : null;
     return grant !== null && artifact.run !== armRun(p.label!) && ctx.team?.store.taskOfWork(artifact.id)?.app?.id !== grant;
   };
+  /** An action with the connected app that asked for it, by the name you consented to (on another node of yours, an app's all the same). */
+  const withItsApp = (action: ActionView): ActionView => {
+    const id = appOfCaller(action.by);
+    return id === null ? action : { ...action, app: { id, name: authServer?.grant(id)?.client.name ?? "an app" } };
+  };
   /** A task an app asked for, as it reads it back: never its trail or its output, which are yours. */
   const askedView = (task: AskedTask): AppAskedView => ({ id: task.id, agent: task.assignee, title: task.title, status: task.status, budgetUsd: task.budgetUsd ?? 0, askedAt: task.createdAt });
   /** The grant an app's principal is, live, or 403: these routes are an app's alone. */
@@ -3220,10 +3225,11 @@ export function createApp(ctx: AppContext) {
     const title = input.title ?? task.title.slice(0, 120);
     const said = task.output.split("\n\nReview:")[0]!.trim();
     const body = [said, `_Made by @${task.assignee} in task ${task.id}, verified by its gates and an independent reviewer; the work is kept as ${artifact}._`].filter(Boolean).join("\n\n").slice(0, 20_000);
+    // (What a connected app asked for is never your agent's own to ship: not on your word, it waits for yours.)
     const asked = await connectorErrors(() =>
       ctx.connectors.call(
         { connector, tool: "ship", args: { owner: where.owner, repo: where.repo, artifact, branch: taskBranch(title, task.id), title, body }, why: yours ? `Your word, in the app, on @${task.assignee}'s verified work (task ${task.id}).` : `Your agent's word, on @${task.assignee}'s work (task ${task.id}), which its gates and an independent reviewer passed.` },
-        { kind: "agent", by: agentLabel(task.assignee), ...(yours ? { yours: true as const } : {}) },
+        { kind: "agent", by: agentLabel(task.assignee), ...(yours || task.app ? { yours: true as const } : {}) },
       ).catch(mayHave("shipped")),
     );
     let receipt: string;
@@ -3681,7 +3687,12 @@ export function createApp(ctx: AppContext) {
     revokeApp: (input, p) => appErrors(() => appsOf().revoke(p, input.id)),
     approveApp: (input, p) => appErrors(() => appsOf().approve(p, input)),
     limitApp: (input, p) => appErrors(() => appsOf().limit(p, input)),
-    switchApps: (input, p) => appErrors(() => appsOf().setOn(p, input.on)),
+    // Turned on only from what shows an app's asks as the app's (core's app-ask.ts): an older web app or CLI would show
+    // them as your agent's.
+    switchApps: (input, p) => {
+      if (input.on && input.asks !== APP_ASKS) throw new HttpError(400, "this app or CLI doesn't show a connected app's asks as the app's yet: update it, then turn apps on");
+      return appErrors(() => appsOf().setOn(p, input.on));
+    },
     teamAsk: (input, p) => {
       const grant = appGrantOf(p);
       const known = appsOf();
@@ -5680,10 +5691,10 @@ export function createApp(ctx: AppContext) {
     // A private connector's call's words (a send's recipients, subject and words, why it was asked, what came back) reach
     // only your devices (fleet:admin, as the screen's routes): an agent reads that it waits, never what it says.
     actions: (_input, p): { actions: ActionView[] } => {
-      if (p.scopes.includes("fleet:admin")) return { actions: ctx.connectors.actions() };
+      if (p.scopes.includes("fleet:admin")) return { actions: ctx.connectors.actions().map(withItsApp) };
       // (A private loop's call is yours as a private connector's is, to whatever it goes: its words, its why, your note.)
       const loops = privateLoops(ctx.store);
-      return { actions: ctx.connectors.actions().map((a) => (!ctx.connectors.isPrivate(a.connector) && !callerOfLoops(a.by, loops) ? a : withheldAction(a))) };
+      return { actions: ctx.connectors.actions().map((a) => withItsApp(!ctx.connectors.isPrivate(a.connector) && !callerOfLoops(a.by, loops) ? a : withheldAction(a))) };
     },
     away: (input, p): AwayView => {
       // Yours alone: its count of what waits for you reaches past what an agent may read (devices asking to join, say).
@@ -5706,11 +5717,11 @@ export function createApp(ctx: AppContext) {
       // Only you decide: never another node, never an agent (arms can't hold fleet:admin anyway).
       if (p.kind !== "admin" && p.kind !== "client") throw new HttpError(403, "only you can answer an action request");
       return connectorErrors(() => {
-        const action = ctx.connectors.decide(input.id, input.approve, p.kind === "client" ? p.device : null, input.note, input.edits);
+        const action = ctx.connectors.decide(input.id, input.approve, p.kind === "client" ? p.device : null, input.note, input.edits, input.app);
         // An approve card an agent's work raised, answered: stepping in on the task it is running (#28), once, edited or not.
         const agent = agentOfLabel(action.by);
         if (agent) steppedIn({ agent: agent }, "approval", `${input.edits ? "edited and approved" : input.approve ? "approved" : "declined"} ${action.connector}.${action.tool}`);
-        return { action };
+        return { action: withItsApp(action) };
       });
     },
     // (An order over a private connector names whom and what it answers for in your words: only your devices see them.)

@@ -84,7 +84,7 @@ export class NotifyError extends Error {
 
 export interface NotifySources {
   notices(): { key: string; severity: string; title: string; source: string; dismissed: boolean }[];
-  actions(): { id: string; connector: string; tool: string; state: string; requestedAt: string; expires: number; class?: string }[];
+  actions(): { id: string; connector: string; tool: string; state: string; requestedAt: string; expires: number; class?: string; by?: string }[];
   /** MCP servers' questions waiting for your answer, mid-call (questions.ts). */
   questions?(): { id: string; connector: string; askedAt: number; expires: number }[];
   /** Its asks to use a Mac itself, where each stands (core's screen.ts), and by when an answer is due. */
@@ -436,7 +436,7 @@ export class NotifyService {
       }
     };
     for (const notice of safely("notices", () => this.o.sources.notices())) if (!CANT_REACH_YOU.test(notice.key)) out.push(noticeItem(notice));
-    for (const action of safely("approvals", () => this.o.sources.actions())) out.push(actionItem({ id: action.id, connector: action.connector, tool: action.tool, state: action.state, requestedMs: hlcMs(action.requestedAt), expires: action.expires, ...(action.class ? { class: action.class } : {}) }, now));
+    for (const action of safely("approvals", () => this.o.sources.actions())) out.push(actionItem({ id: action.id, by: action.by, connector: action.connector, tool: action.tool, state: action.state, requestedMs: hlcMs(action.requestedAt), expires: action.expires, ...(action.class ? { class: action.class } : {}) }, now));
     for (const session of safely("screen sessions", () => this.o.sources.screenSessions?.() ?? [])) out.push(screenItem(session, now));
     for (const question of safely("questions", () => this.o.sources.questions?.() ?? [])) out.push(questionItem(question, now));
     for (const name of safely("key requests", () => this.o.sources.secretRequests())) out.push(secretItem(name));

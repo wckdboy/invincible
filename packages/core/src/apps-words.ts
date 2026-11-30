@@ -52,5 +52,8 @@ export const APP_SPEND_NONE =
 /** The grant of the connected app a call's caller is (`arm:app.<grant>`, as an action records who asked), or null: no app's. */
 export const appOfCaller = (by: string): string | null => /^arm:app\.(ag_[A-Za-z0-9_-]{22})$/.exec(by)?.[1] ?? null;
 
+/** How an app's asks are shown, as of this version: named as the app's and marked (app-ask.ts). Said by whatever turns apps on. */
+export const APP_ASKS = 1;
+
 /** What a task's giver begins with where a connected app asked for it: `app:<grant>` (core's appGiver). */
 export const APP_GIVER = "app:";

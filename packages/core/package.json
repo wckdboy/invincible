@@ -16,6 +16,7 @@
     "./bytes": "./src/bytes.ts",
     "./change-key": "./src/change-key.ts",
     "./connect": "./src/connect.ts",
+    "./app-ask": "./src/app-ask.ts",
     "./apps": "./src/apps.ts",
     "./apps-words": "./src/apps-words.ts",
     "./oauth": "./src/oauth.ts",

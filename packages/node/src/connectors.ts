@@ -955,9 +955,10 @@ export class ConnectorService {
   }
 
   /** Your answer to an action request. `via` is the device you answered from; `edits`, your own words in it, with a yes (amend). */
-  decide(id: string, approve: boolean, via: string | null, note?: string, edits?: Record<string, string>): ActionView {
+  decide(id: string, approve: boolean, via: string | null, note?: string, edits?: Record<string, string>, app?: string): ActionView {
     const action = this.actions(10_000).find((a) => a.id === id);
     if (!action) throw new ConnectorCallError(404, "no such action");
+    if (approve && action.state === "waiting") this.namesItsApp(action, app);
     if (action.state === "expired") throw new ConnectorCallError(409, "that request expired unanswered (no answer means no)");
     if (action.state !== "waiting") throw new ConnectorCallError(409, `already ${action.state}`);
     if (edits) {
@@ -980,6 +981,21 @@ export class ConnectorService {
     });
     if (approve) void this.drain();
     return this.actions(10_000).find((a) => a.id === id)!;
+  }
+
+  /**
+   * A yes to what a connected app asked names that app, as what you were shown did (app-ask.ts): an app of yours from before
+   * apps says no name, and may have shown it as your own agent's. It is given on the node the app is connected to, which
+   * checks this; a yes another node records of one sends nothing (sendApproved), as an older node's says no app.
+   */
+  private namesItsApp(action: ActionView, app: string | undefined): void {
+    const asked = appOfCaller(action.by);
+    if (asked === null) {
+      if (app !== undefined) throw new ConnectorCallError(400, "no connected app asked for that, or another one did");
+      return;
+    }
+    if (action.node !== this.o.identity.id) throw new ConnectorCallError(409, "a connected app asked for this: answer it on the node it is connected to");
+    if (app !== asked) throw new ConnectorCallError(400, "an app you connected asked for this. Update this app or the CLI to approve it: yours doesn't say so yet.");
   }
 
   /** A request that waits, taken back by no word of yours (a connected app's, whose grant has ended): declined, as the node's. */
@@ -1136,6 +1152,12 @@ export class ConnectorService {
     if (action.sendBy === null) return { ok: false, status: 409, receipt: "not approved" };
     if (this.clockGoneBack()) return { ok: false, status: 503, receipt: "not sent yet: this node's clock is behind the events it holds; it's sent (or lapses) once the clock is right" };
     if (this.now() > action.sendBy) return this.lapse(action);
+    if (appOfCaller(action.by) !== null && this.o.store.lww(`action-decision:${action.id}`)?.device !== this.o.identity.id) {
+      const receipt = "not sent: a connected app asked for it, and it was approved on another node, which can't be taken as naming the app: approve it on this node when it asks again";
+      this.o.local.query("INSERT OR IGNORE INTO outbox (id, state, at) VALUES (?, 'refused', ?)").run(action.id, this.now());
+      this.receipt(action.id, false, undefined, receipt);
+      return { ok: false, status: 409, receipt };
+    }
     this.inFlight.add(action.id);
     this.o.local.query("INSERT INTO outbox (id, state, at) VALUES (?, 'sending', ?)").run(action.id, this.now());
     let ok = false;
@@ -1342,7 +1364,7 @@ export class ConnectorService {
 
   /** Sign a standing order (you, from a terminal or a paired device). `approve` also answers the action it was made from. */
   sign(
-    input: { connector: string; tool: string; args: Record<string, string>; callers?: string[]; days?: number; label: string; approve?: string },
+    input: { connector: string; tool: string; args: Record<string, string>; callers?: string[]; days?: number; label: string; approve?: string; app?: string },
     via: string | null,
   ): { order: OrderView; action?: ActionView } {
     const manifest = this.manifest(input.connector);
@@ -1365,6 +1387,12 @@ export class ConnectorService {
     const waiting = input.approve ? this.actions(10_000).find((a) => a.id === input.approve) : undefined;
     if (input.approve && waiting?.state !== "waiting") throw new ConnectorCallError(409, "that action isn't waiting for an answer");
     if (waiting && (waiting.connector !== manifest.id || waiting.tool !== input.tool)) throw new ConnectorCallError(400, "that action is for another tool");
+    // An app among its callers, or an app's call approved with it: named back, as a yes to one is.
+    if (waiting) this.namesItsApp(waiting, input.app);
+    for (const caller of input.callers ?? []) {
+      const app = appOfCaller(`arm:${caller}`);
+      if (app !== null && input.app !== app) throw new ConnectorCallError(400, "an app you connected is among this order's callers. Update this app or the CLI to sign it: yours doesn't say so yet.");
+    }
     const id = `o_${randomId(16)}`;
     const label = input.label.slice(0, 128);
     this.o.store.emit(this.o.identity, "order.set", { id, ...terms, digest: toolDigest(manifest, input.tool)!, label }, { trust: "owner", ...(via ? { via } : {}) });
@@ -1379,7 +1407,7 @@ export class ConnectorService {
     });
     const order = this.orders().find((o) => o.id === id)!;
     if (!waiting) return { order };
-    return { order, action: this.decide(waiting.id, true, via, `and signed the standing order "${label}"`) };
+    return { order, action: this.decide(waiting.id, true, via, `and signed the standing order "${label}"`, undefined, input.app) };
   }
 
   revoke(id: string): OrderView {

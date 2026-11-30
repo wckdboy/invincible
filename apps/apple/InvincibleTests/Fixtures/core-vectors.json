@@ -50042,5 +50042,148 @@
         ]
       }
     ]
+  },
+  "appAsks": {
+    "mark": "Outside app",
+    "cases": [
+      {
+        "app": {
+          "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "name": "Claude"
+        },
+        "of": {
+          "kind": "task",
+          "agent": "Ada"
+        },
+        "ask": {
+          "app": "“Claude”",
+          "mark": "Outside app",
+          "line": "“Claude” (outside app) asks Ada for a task",
+          "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
+          "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      {
+        "app": {
+          "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "name": "Claude"
+        },
+        "of": {
+          "kind": "task",
+          "agent": "Lin",
+          "passedOn": "Ada"
+        },
+        "ask": {
+          "app": "“Claude”",
+          "mark": "Outside app",
+          "line": "“Claude” (outside app) asks Lin for a task, passed on by Ada",
+          "note": "From an app you connected, not your agent. It reaches Lin only if you approve it.",
+          "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      {
+        "app": {
+          "id": "ag_BBBBBBBBBBBBBBBBBBBBBB",
+          "name": "Your agent"
+        },
+        "of": {
+          "kind": "task",
+          "agent": "Ada",
+          "passedOn": null
+        },
+        "ask": {
+          "app": "“Your agent”",
+          "mark": "Outside app",
+          "line": "“Your agent” (outside app) asks Ada for a task",
+          "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
+          "echo": "ag_BBBBBBBBBBBBBBBBBBBBBB"
+        }
+      },
+      {
+        "app": {
+          "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "name": "Claude"
+        },
+        "of": {
+          "kind": "call",
+          "service": "GitHub"
+        },
+        "ask": {
+          "app": "“Claude”",
+          "mark": "Outside app",
+          "line": "“Claude” (outside app) asks to use GitHub",
+          "note": "From an app you connected, not your agent. It reaches GitHub only if you approve it.",
+          "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      {
+        "app": {
+          "id": "ag_CCCCCCCCCCCCCCCCCCCCCC",
+          "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        "of": {
+          "kind": "call",
+          "service": "Forge"
+        },
+        "ask": {
+          "app": "“xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…”",
+          "mark": "Outside app",
+          "line": "“xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…” (outside app) asks to use Forge",
+          "note": "From an app you connected, not your agent. It reaches Forge only if you approve it.",
+          "echo": "ag_CCCCCCCCCCCCCCCCCCCCCC"
+        }
+      },
+      {
+        "app": {
+          "id": "ag_CCCCCCCCCCCCCCCCCCCCCC",
+          "name": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+        },
+        "of": {
+          "kind": "call",
+          "service": "Forge"
+        },
+        "ask": {
+          "app": "“😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀…”",
+          "mark": "Outside app",
+          "line": "“😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀…” (outside app) asks to use Forge",
+          "note": "From an app you connected, not your agent. It reaches Forge only if you approve it.",
+          "echo": "ag_CCCCCCCCCCCCCCCCCCCCCC"
+        }
+      },
+      {
+        "app": {
+          "id": "ag_DDDDDDDDDDDDDDDDDDDDDD",
+          "name": " a \n b "
+        },
+        "of": {
+          "kind": "task",
+          "agent": "Ada"
+        },
+        "ask": {
+          "app": "“a b”",
+          "mark": "Outside app",
+          "line": "“a b” (outside app) asks Ada for a task",
+          "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
+          "echo": "ag_DDDDDDDDDDDDDDDDDDDDDD"
+        }
+      },
+      {
+        "app": {
+          "id": "ag_DDDDDDDDDDDDDDDDDDDDDD",
+          "name": ""
+        },
+        "of": {
+          "kind": "task",
+          "agent": "Ada"
+        },
+        "ask": {
+          "app": "“an app”",
+          "mark": "Outside app",
+          "line": "“an app” (outside app) asks Ada for a task",
+          "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
+          "echo": "ag_DDDDDDDDDDDDDDDDDDDDDD"
+        }
+      }
+    ]
   }
 }

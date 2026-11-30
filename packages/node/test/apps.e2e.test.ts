@@ -8,7 +8,7 @@ import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotoc
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { type ActionView, type AppConsentView, type AppGrantView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, clientIdFromKey, REFERENCE_SINGLE, type RouteName, routes, type SandboxView, type Scope, signRequest } from "@invincible/core";
+import { type ActionView, APP_ASKS, type AppConsentView, type AppGrantView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, clientIdFromKey, REFERENCE_SINGLE, type RouteName, routes, type SandboxView, type Scope, signRequest } from "@invincible/core";
 import { enrollDevice, foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { servesApps } from "../src/apps.ts";
@@ -180,7 +180,10 @@ describe("off until you turn it on", () => {
     for (const path of ["/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/mcp", "/oauth/authorize?client_id=x"]) expect((await fetch(`${origin}${path}`)).status).toBe(404);
     expect((await fetch(endpoint, { method: "POST", body: "{}" })).status).toBe(404);
     expect(((await as<AppsView>("apps")).body as AppsView).on).toBe(false);
-    const on = await as<AppsView>("switchApps", { on: true });
+    // Only from what shows an app's asks as the app's: an older web app or CLI can't.
+    expect((await as("switchApps", { on: true })).status).toBe(400);
+    expect((await as<AppsView>("apps")).body.on).toBe(false);
+    const on = await as<AppsView>("switchApps", { on: true, asks: APP_ASKS });
     expect(on.body).toMatchObject({ on: true, origin, endpoint });
     expect((await fetch(`${origin}/.well-known/oauth-authorization-server`)).status).toBe(200);
   });
@@ -537,7 +540,13 @@ describe("an app's grant ends", () => {
       task: (await as<{ tasks: { title: string; status: string; error: string | null }[] }>("team")).body.tasks.find((t) => t.title === title)!,
       action: (await as<{ actions: ActionView[] }>("actions")).body.actions.find((a) => a.args.text === title)!,
     });
-    expect(await open()).toMatchObject({ task: { status: "proposed" }, action: { state: "waiting", by: `arm:app.${grant.id}` } });
+    // Both say whose they are, by the name you consented to, to be said back.
+    const named = { id: grant.id, name: "Test App" };
+    expect(await open()).toMatchObject({ task: { status: "proposed", app: named }, action: { state: "waiting", by: `arm:app.${grant.id}`, app: named } });
+    const { task, action } = await open();
+    expect((await as("controlTeam", { task: (task as unknown as { id: string }).id, action: "approve" })).status).toBe(400);
+    expect((await as("decideAction", { id: action.id, approve: true })).status).toBe(400);
+    expect(await open()).toMatchObject({ task: { status: "proposed" }, action: { state: "waiting" } });
     return { client, grant, open };
   }
   const gone = { task: { status: "stopped", error: "Withdrawn: the app that asked for it no longer has access." }, action: { state: "denied" } };

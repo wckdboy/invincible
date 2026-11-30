@@ -1,7 +1,7 @@
 import { z } from "zod";
 export * from "./apps-words.ts";
 import { AuthRequestId } from "./oauth.ts";
-import { APP_GIVER, APP_LIMITS, APP_READS, APP_SCOPES } from "./apps-words.ts";
+import { APP_ASKS, APP_GIVER, APP_LIMITS, APP_READS, APP_SCOPES } from "./apps-words.ts";
 import { AgentId, TeamTaskId } from "./team.ts";
 
 /*
@@ -47,7 +47,8 @@ export const AppApproveInput = z.strictObject({ id: AppGrantId, approve: z.boole
 export type AppApproveInput = z.infer<typeof AppApproveInput>;
 export const AppLimitInput = z.strictObject({ id: AppGrantId, dailyUsd: z.number().min(0).max(APP_LIMITS.dailyMaxUsd) });
 export type AppLimitInput = z.infer<typeof AppLimitInput>;
-export const AppSwitchInput = z.strictObject({ on: z.boolean() });
+/** `asks`: what turns apps on shows an app's asks as the app's (APP_ASKS); one that doesn't can't. */
+export const AppSwitchInput = z.strictObject({ on: z.boolean(), asks: z.literal(APP_ASKS).optional() });
 
 /** A task an app asks one of its agents for: a proposal that waits for you, within its day's spend limit. */
 export const TeamAskInput = z.strictObject({

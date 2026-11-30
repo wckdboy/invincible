@@ -2916,6 +2916,29 @@ const handoffs = {
   rows: handedRows,
 };
 
+// ---- an ask of a connected app's (core's app-ask.ts), in every surface's words ------------------------------------------
+// Shape, for the apps:
+//   mark    "Outside app" (OUTSIDE_APP)
+//   cases   [{ app: { id, name }, of, ask }]: app is a task's `app` or an action's `app`; of is what it asks, as the surface
+//           shows it: { kind: "task", agent, passedOn? } (the assignee's name; the agent that passed it on, by its name, where
+//           proposedBy is an agent's id) or { kind: "call", service } (the connector's label); ask is appAsk(app, of), and
+//           its `echo` goes back as `app` with a yes (POST /api/team/control approve or resume, POST /api/actions/decide).
+const appAsks = {
+  mark: core.OUTSIDE_APP,
+  cases: (
+    [
+      [{ id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude" }, { kind: "task", agent: "Ada" }],
+      [{ id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude" }, { kind: "task", agent: "Lin", passedOn: "Ada" }],
+      [{ id: "ag_BBBBBBBBBBBBBBBBBBBBBB", name: "Your agent" }, { kind: "task", agent: "Ada", passedOn: null }],
+      [{ id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude" }, { kind: "call", service: "GitHub" }],
+      [{ id: "ag_CCCCCCCCCCCCCCCCCCCCCC", name: "x".repeat(61) }, { kind: "call", service: "Forge" }],
+      [{ id: "ag_CCCCCCCCCCCCCCCCCCCCCC", name: "\u{1f600}".repeat(61) }, { kind: "call", service: "Forge" }],
+      [{ id: "ag_DDDDDDDDDDDDDDDDDDDDDD", name: " a \n b " }, { kind: "task", agent: "Ada" }],
+      [{ id: "ag_DDDDDDDDDDDDDDDDDDDDDD", name: "" }, { kind: "task", agent: "Ada" }],
+    ] satisfies [core.AskingApp, core.AppAskOf][]
+  ).map(([app, of]) => ({ app, of, ask: core.appAsk(app, of) })),
+};
+
 const vectors = {
   about: "Made by apps/apple/scripts/vectors.ts from packages/core (and the PWA's roster). Every key here is a fake made for these tests.",
   auth: {
@@ -2991,6 +3014,7 @@ const vectors = {
   signInAsks,
   changeKeys,
   handoffs,
+  appAsks,
 };
 const text = `${JSON.stringify(vectors, null, 2)}\n`;
 if (Bun.argv.includes("--check")) {

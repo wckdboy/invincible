@@ -1,3 +1,4 @@
+import { appOfCaller } from "./apps-words.ts";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { b64u, utf8 } from "./bytes.ts";
 import { isTimeZone, zonedParts } from "./schedule.ts";
@@ -253,13 +254,15 @@ export function noticeItem(n: { key: string; severity: string; title: string; so
 export const ACTION_SETTLE_MS = 5_000;
 
 /** An approval waiting for your answer: never which tool, its arguments or the reason given (the app shows them). */
-export function actionItem(a: { id: string; connector: string; tool: string; state: string; requestedMs: number; expires: number; class?: string }, now: number): NotifyItem | null {
+export function actionItem(a: { id: string; connector: string; tool: string; state: string; requestedMs: number; expires: number; class?: string; by?: string }, now: number): NotifyItem | null {
+  // (A connected app's is said as an app's, never your agent's, and is answered yes only in the app, where the app is named.)
+  const app = a.by !== undefined && appOfCaller(a.by) !== null;
   if (a.state !== "waiting" || a.expires <= now || now - a.requestedMs < ACTION_SETTLE_MS) return null;
   return {
     key: `action:${a.id}`,
     kind: "approval",
     alert: false,
-    title: "Your agent asks your approval",
+    title: app ? "An outside app asks your approval" : "Your agent asks your approval",
     body: a.class === "delete" ? "A delete is waiting for your answer in Needs you." : "An action is waiting for your answer in Needs you.",
     open: "inbox",
     needs: ["mind:read"],
@@ -267,7 +270,7 @@ export function actionItem(a: { id: string; connector: string; tool: string; sta
     ...placed({ from: "action" }),
     // Answered from the notification too: a yes only in the app, with the request in front of you (your word, 25
     // November 2026); a no where it's told. A delete is approved only where its name is typed.
-    ...(/^a_[A-Za-z0-9_-]{22}$/.test(a.id) ? { action: { id: a.id, approvable: a.class !== undefined && a.class !== "delete" } } : {}),
+    ...(/^a_[A-Za-z0-9_-]{22}$/.test(a.id) ? { action: { id: a.id, approvable: !app && a.class !== undefined && a.class !== "delete" } } : {}),
   };
 }
 

@@ -464,6 +464,55 @@ describe("an approval has a send deadline", () => {
     return { clocks, g, storeF, storeG, sync, filer, answerer, ledgered, sent: () => sent };
   }
 
+  // The connected apps' security review, 30 November 2026 (H2, its closed end): the node the app is connected to is the one
+  // that checks your yes names it, so it sends on no other node's record of one (an older node's says no app).
+  test("a connected app's is answered yes on the node it is connected to alone, naming it; a yes recorded elsewhere sends nothing, and says so", async () => {
+    const w = twoNodes();
+    const grant = `ag_${"A".repeat(22)}`;
+    const ask = async (text: string) => {
+      const asked = await w.filer.call({ connector: "forge", tool: "post", args: { text } }, { kind: "agent", by: `arm:app.${grant}`, run: `arm.app.${grant}` });
+      w.sync(w.storeF, w.storeG);
+      return (asked as { action: string }).action;
+    };
+    const said = (work: () => unknown): string => {
+      try {
+        work();
+        return "done";
+      } catch (error) {
+        return `${(error as { status: number }).status} ${(error as Error).message}`;
+      }
+    };
+    const first = await ask("one");
+    expect(said(() => w.answerer.decide(first, true, null, undefined, undefined, grant))).toBe("409 a connected app asked for this: answer it on the node it is connected to");
+    for (const app of [undefined, `ag_${"B".repeat(22)}`]) expect(said(() => w.filer.decide(first, true, null, undefined, undefined, app))).toBe("400 an app you connected asked for this. Update this app or the CLI to approve it: yours doesn't say so yet.");
+    // (Nor by an edit of its words, nor by an order signed over it.)
+    expect(said(() => w.filer.decide(first, true, null, undefined, { text: "mine" }))).toContain("400 an app you connected asked for this");
+    const order = { connector: "forge", tool: "post", args: {}, label: "Any" };
+    expect(said(() => w.filer.sign({ ...order, approve: first }, null))).toContain("400 an app you connected asked for this");
+    expect(said(() => w.filer.sign({ ...order, callers: [`app.${grant}`] }, null))).toContain("400 an app you connected is among this order's callers");
+    expect(w.filer.actions()[0]).toMatchObject({ id: first, state: "waiting" });
+    expect(w.filer.orders()).toEqual([]);
+    // An older node's yes, as it records one today: recorded, and never sent.
+    w.storeG.emit(w.g, "action.decided", { id: first, verdict: "approved" }, { trust: "owner" });
+    w.sync(w.storeG, w.storeF);
+    await w.filer.drain();
+    expect(w.sent()).toBe(0);
+    expect(w.filer.actions().find((a) => a.id === first)).toMatchObject({ state: "failed", receipt: expect.stringContaining("not sent: a connected app asked for it, and it was approved on another node") });
+    // A no is anyone's, anywhere; a yes here that names it is sent, once; so is one under an order that names it, signed naming it.
+    const [second, third, fourth] = [await ask("two"), await ask("three"), await ask("four")];
+    expect(said(() => w.answerer.decide(second, false, null))).toBe("done");
+    expect(said(() => w.filer.decide(third, true, null, undefined, undefined, grant))).toBe("done");
+    await w.filer.drain();
+    expect(w.sent()).toBe(1);
+    expect(said(() => w.filer.sign({ ...order, callers: [`app.${grant}`], approve: fourth, app: grant }, null))).toBe("done");
+    await w.filer.drain();
+    expect(w.sent()).toBe(2);
+    // Anyone else's asks take no app's name.
+    const yours = ((await w.filer.call({ connector: "forge", tool: "post", args: { text: "five" } }, { kind: "agent", by: "loop:x" })) as { action: string }).action;
+    expect(said(() => w.filer.decide(yours, true, null, undefined, undefined, grant))).toBe("400 no connected app asked for that, or another one did");
+    expect(said(() => w.filer.decide(yours, true, null))).toBe("done");
+  });
+
   async function approvedWhileAway(hoursAway: number) {
     const fleet = twoNodes();
     const asked = await fleet.filer.call({ connector: "forge", tool: "post", args: { text: "late" } }, { kind: "agent", by: "loop:x" });

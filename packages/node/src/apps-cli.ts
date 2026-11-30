@@ -1,4 +1,4 @@
-import { APP_LIMITS, APP_NOT_PRIVATE, APP_SCOPES, type AppGrantView, type AppsView, AppScope, plainLine } from "@invincible/core";
+import { APP_ASKS, APP_LIMITS, APP_NOT_PRIVATE, APP_SCOPES, type AppGrantView, type AppsView, AppScope, plainLine } from "@invincible/core";
 import type { Api } from "./loop-cli.ts";
 
 /*
@@ -43,7 +43,7 @@ const scopesOf = (words: string[]): AppScope[] => {
 
 export async function appsCommand(api: Api, sub: string | undefined, rest: string[], now: () => number = Date.now): Promise<void> {
   if (sub === "on" || sub === "off") {
-    const view = await api.call<AppsView>("switchApps", { on: sub === "on" });
+    const view = await api.call<AppsView>("switchApps", { on: sub === "on", asks: APP_ASKS });
     if (!view.on) return console.log("Apps can't connect to this node now. Those you allowed are kept; their calls are refused until you turn apps on again.");
     if (!view.endpoint) return console.log("Apps may connect, but this node has no public origin yet: set one (invincible connect origin <https://…>) and add its /mcp in your app.");
     console.log(`Apps may connect. In claude.ai, ChatGPT, Grok, Cursor or VS Code, add this as a remote MCP server:\n  ${bold(view.endpoint)}`);

@@ -73,7 +73,7 @@ describe("invincible apps", () => {
     await appsCommand(a, "limit", ["ag_AAAAAAAAAAAAAAAAAAAAAA", "2.50"]);
     await appsCommand(a, "revoke", ["ag_AAAAAAAAAAAAAAAAAAAAAA"]);
     expect(a.calls).toEqual([
-      { name: "switchApps", input: { on: true } },
+      { name: "switchApps", input: { on: true, asks: 1 } },
       { name: "approveApp", input: { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", approve: true } },
       { name: "approveApp", input: { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", approve: false, scopes: ["sandbox"] } },
       { name: "limitApp", input: { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", dailyUsd: 2.5 } },
