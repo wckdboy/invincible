@@ -81,6 +81,19 @@ describe("a key with what is never drawn between its characters", () => {
     expect(redact("words\u200b", ["w\u200b\u200b\u200b\u200b\u200bo"])).toBe("words\u200b");
   });
 
+  test("a known value kept with what hides in it is the one a text shows without (C2)", () => {
+    for (const [name, hidden] of UNDRAWN) {
+      for (const kept of [apart("known-value", hidden), `${hidden}known-value${hidden}`]) expect([name, redact("say known-value now", [kept]), redact(`say ${kept} and known-value`, [kept])]).toEqual([name, "say [redacted] now", "say [redacted] and [redacted]"]);
+    }
+    expect([redact("say known now", ["known\u200b"]), redact("known-value", ["known\u200b-value", "known-value"])]).toEqual(["say known now", "[redacted]"]);
+  });
+
+  test("a known value that is in the marker's own words is taken out of the text, and not of the marker (C8)", () => {
+    expect(redact("say redact, redacted or r\u200bedacted, then redact", ["redact"])).toBe("say [redacted], [redacted]ed or [redacted]ed, then [redacted]");
+    // One found as it is written and one found as it is shown, where they lie over one another: all that either is.
+    expect(redact("say abc\u200babcabc now", ["abcabc"])).toBe("say [redacted] now");
+  });
+
   test("what is found without it is found where it stands: what comes before and after is left as it was", () => {
     const [, key] = KEYS[0]!;
     const text = `\ufeffa\u200bb\r\n❤\ufe0f 1\ufe0f⃣ ${apart(key, "\u{e0100}")}\r\nc\u200bd\u{e0041}`;

@@ -151,13 +151,19 @@ function leftBothWays(text: string, known: (string | null | undefined)[] = [], o
   let left = text;
   for (const value of known) {
     if (!value || value.length < 6) continue;
-    left = left.split(value).join("[redacted]");
+    // (Each place it is at, as it is written and as it is shown; those that lie over one another are one.)
     const said = shownAs(value).text;
-    if (said.length < 6 || !hides(left)) continue;
     const shown = shownAs(left);
     const spans: [number, number][] = [];
-    for (let at = shown.text.indexOf(said); at >= 0; at = shown.text.indexOf(said, at + said.length)) spans.push([shown.from[at]!, shown.from[at + said.length - 1]! + 1]);
-    for (const [start, end] of spans.reverse()) left = `${left.slice(0, start)}[redacted]${left.slice(end)}`;
+    for (let at = left.indexOf(value); at >= 0; at = left.indexOf(value, at + value.length)) spans.push([at, at + value.length]);
+    if (said.length >= 6 && (hides(left) || said !== value)) for (let at = shown.text.indexOf(said); at >= 0; at = shown.text.indexOf(said, at + said.length)) spans.push([shown.from[at]!, shown.from[at + said.length - 1]! + 1]);
+    const apart: [number, number][] = [];
+    for (const span of spans.sort((a, b) => a[0] - b[0])) {
+      const last = apart.at(-1);
+      if (last && span[0] < last[1]) last[1] = Math.max(last[1], span[1]);
+      else apart.push([...span]);
+    }
+    for (const [start, end] of apart.reverse()) left = `${left.slice(0, start)}[redacted]${left.slice(end)}`;
   }
   return marked(left, bothWays(left, opts)).text;
 }

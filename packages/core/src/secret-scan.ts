@@ -539,20 +539,25 @@ export function redact(text: string, knownValues: (string | null | undefined)[] 
   return marked(out, findSecrets(out, opts)).text;
 }
 
-/** A text with a known value taken out, as it is written and as it is shown. */
+/** A text with a known value taken out, as either is written and as it is shown: where two of what is found lie over one another, all that either is. */
 function without(text: string, value: string): string {
-  const left = text.split(value).join("[redacted]");
-  if (!holdsHidden(left)) return left;
-  const shown = withoutHidden(left);
   const said = withoutHidden(value).text;
-  if (said.length < 6) return left;
+  const hides = holdsHidden(text);
+  if (said.length < 6 || (!hides && said === value)) return text.split(value).join("[redacted]");
+  const spans: [start: number, end: number][] = [];
+  const find = (where: string, what: string, from: Uint32Array | null): void => {
+    for (let at = where.indexOf(what); at >= 0; at = where.indexOf(what, at + what.length)) spans.push(from ? [from[at]!, from[at + what.length - 1]! + 1] : [at, at + what.length]);
+  };
+  find(text, value, null);
+  const shown = hides ? withoutHidden(text) : { text, from: null };
+  find(shown.text, said, shown.from);
   const parts: string[] = [];
   let at = 0;
-  for (let found = shown.text.indexOf(said); found >= 0; found = shown.text.indexOf(said, found + said.length)) {
-    parts.push(left.slice(at, shown.from[found]!), "[redacted]");
-    at = shown.from[found + said.length - 1]! + 1;
+  for (const [start, end] of spans.sort((a, b) => a[0] - b[0])) {
+    if (start >= at) parts.push(text.slice(at, start), "[redacted]");
+    at = Math.max(at, end);
   }
-  return parts.join("") + left.slice(at);
+  return parts.join("") + text.slice(at);
 }
 
 export const SECRET_REDIRECT =
