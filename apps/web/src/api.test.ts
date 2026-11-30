@@ -4,7 +4,7 @@ import { b64u } from "@invincible/core/bytes";
 import { desktopBeat } from "@invincible/core/desktop-frames";
 import { clientIdFromKey, nodeIdentity } from "@invincible/core/identity";
 import { nodeProofInput, REQUESTS_NAME_THEIR_NODE_FROM, verifyRequestSignature } from "@invincible/core/request-auth";
-import { answerLost, ApiError, apiFor, connectGet, connectPost, isAccessExpired, LIMITS, mayHaveDone, NUMBERED_MS, provenWhoami, READING_POSTS, READS_UNDER_OTHER_SCOPES, refusalOf, setAccessExpiredHandler, setNetworkHandler, setUnauthorizedHandler, setUnknownHandler } from "./api.ts";
+import { answerLost, ApiError, apiFor, CHANGES_UNDER_READ_SCOPES, connectGet, connectPost, isAccessExpired, LIMITS, mayHaveDone, NUMBERED_MS, provenWhoami, READING_POSTS, READS_UNDER_OTHER_SCOPES, refusalOf, setAccessExpiredHandler, setNetworkHandler, setUnauthorizedHandler, setUnknownHandler } from "./api.ts";
 import type { BrowserIdentity } from "./identity.ts";
 import { Once } from "./lib/once.ts";
 
@@ -686,10 +686,12 @@ describe("what a place showed last time", () => {
   });
 });
 
-test("the POSTs that leave what places showed are every reading route, and a named few that read under another scope", () => {
-  const reading = Object.values(routes).filter((route) => route.method === "POST" && /:read$/.test(route.scope ?? "")).map((route) => route.path);
+test("the POSTs that leave what places showed are every reading route but a named few that change something, and a named few that read under another scope", () => {
+  const changes: readonly string[] = CHANGES_UNDER_READ_SCOPES;
+  const reading = Object.values(routes).filter((route) => route.method === "POST" && /:read$/.test(route.scope ?? "") && !changes.includes(route.path)).map((route) => route.path);
   expect([...READING_POSTS].sort()).toEqual([...reading, ...READS_UNDER_OTHER_SCOPES].sort());
   // Each of those few is a POST route that exists.
+  for (const path of changes) expect([path, READING_POSTS.has(path), Object.values(routes).some((route) => route.path === path && route.method === "POST" && /:read$/.test(route.scope ?? ""))]).toEqual([path, false, true]);
   for (const path of READS_UNDER_OTHER_SCOPES) expect([path, Object.values(routes).some((route) => route.path === path && route.method === "POST")]).toEqual([path, true]);
 });
 

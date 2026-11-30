@@ -369,13 +369,18 @@ export interface Bytes {
 
 /**
  * The POSTs that change nothing: they leave what the places showed as it was (and keep their own answers), where any
- * other POST forgets it all. Every route whose scope is a reading one, and these few that read under another scope:
+ * other POST forgets it all. Every route whose scope is a reading one (but CHANGES_UNDER_READ_SCOPES), and these few that read under another scope:
  * the doctor (it changes nothing), watching a turn, opening a kept chat, listing sandboxes, a task's trail and its steps,
  * a room, watching an agent's desktop, an account's repositories, its sign-in's state, and resolving a GitHub username
  * for Easy Connect.
  * api.test.ts holds the list to the routes. Kept here, not read from the routes, so the app's bundle carries no schema.
  */
 export const READS_UNDER_OTHER_SCOPES = ["/api/doctor", "/api/turns/attach", "/api/conversations/get", "/api/sandboxes/list", "/api/team/trail", "/api/team/steps", "/api/team/room", "/api/team/desktop/stream", "/api/accounts/repositories", "/api/accounts/sign-in/state", "/api/connect/sso/github-user", "/api/connectors/registry"] as const;
+/**
+ * And the few under a reading scope that change something all the same: your answer to a connected app's request to connect,
+ * and the revoking of one, which any device of yours may do. One whose answer is lost may have gone through, and says so.
+ */
+export const CHANGES_UNDER_READ_SCOPES = ["/api/apps/consent", "/api/apps/revoke"] as const;
 export const READING_POSTS: ReadonlySet<string> = new Set([
   ...READS_UNDER_OTHER_SCOPES,
   "/api/team/overview",
@@ -399,11 +404,8 @@ export const READING_POSTS: ReadonlySet<string> = new Set([
   "/api/notify/collect",
   "/api/notify/unsubscribe",
   "/api/notify/test",
-  // Connected apps' routes under mind:read (any device of yours): reading a request to connect, and your answer to it
-  // and a revocation, after which the page leaves for the app or its section reads the list again itself.
+  // A connected app's request to connect, read (any device of yours): your answer to it changes something.
   "/api/apps/request",
-  "/api/apps/consent",
-  "/api/apps/revoke",
 ]);
 
 /** At most this many places' last answers are kept. */
