@@ -1,10 +1,10 @@
 {
   "version": "0.1.0",
-  "build": "202611290110",
-  "url": "https://github.com/wckdboy/invincible/releases/download/android-202611290110/Invincible-202611290110.apk",
-  "size": 3426686,
-  "sha256": "3e45763fea43d22346e15b5bc8d81dcef9a4dd25e4b4d7dda5a991529fff2a81",
+  "build": "202611301015",
+  "url": "https://github.com/wckdboy/invincible/releases/download/android-202611301015/Invincible-202611301015.apk",
+  "size": 3558022,
+  "sha256": "d9462967fd8e593b189b9817940a89c917d2f0b5a0255018c06d631fc6768cc8",
   "certificate": "195ea4ab1e0e52b7a04c01c87a5f338d7c596534e4982a6be52ca1d5e64e05a6",
   "minSdk": 29,
-  "date": "2026-11-29T01:55:31Z"
+  "date": "2026-11-30T10:31:59Z"
 }

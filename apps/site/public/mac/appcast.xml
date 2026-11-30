@@ -3,5 +3,13 @@
   <channel>
     <title>Invincible for Mac</title>
     <link>https://invincible.sh</link>
+    <item>
+      <title>Invincible 0.1.0 (202611301019)</title>
+      <pubDate>Mon, 30 Nov 2026 10:27:30 +0000</pubDate>
+      <sparkle:version>202611301019</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/wckdboy/invincible/releases/download/mac-202611301019/Invincible-for-Mac-202611301019.zip" sparkle:edSignature="4u7Jzz9IznmubjSjepn9RUR2Uw3Nzv+2bkCsLRBkMw1arf/MLrFvwBB6V65QBPfoL4ueGBx92IRIwPhRIacjCQ==" length="74844329" type="application/octet-stream"/>
+    </item>
   </channel>
 </rss>
