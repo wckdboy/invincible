@@ -273,8 +273,54 @@ class AppModel(context: Context) {
     private val _problem = MutableStateFlow<NodeError?>(null)
     val problem: StateFlow<NodeError?> = _problem.asStateFlow()
 
-    /** An invite handed over by an `invincible:` link or a share, to join with. */
+    /** An invite or a node's address handed over by an `invincible:` link or a share, to join with (JoinModel.take). */
     val handed = MutableStateFlow<String?>(null)
+
+    /** A debuggable build: an emulator's computer is loopback there alone, and the dev node's stand-in providers are taken. */
+    private val debuggable = (appContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    /**
+     * Joining this phone (the Join screen's model): it lives as long as the app does, so the browser's answer to a sign-in
+     * (MainActivity) finds the sign-in it belongs to.
+     */
+    val join: JoinModel by lazy {
+        JoinModel(
+            debug = debuggable,
+            defaultName = "Invincible app on ${Build.MODEL}",
+            key = DeviceKey::loadOrCreate,
+            open = ::browse,
+            keep = { keep(it) },
+            paired = { paired(it) },
+            forgetKey = DeviceKey::forget,
+        )
+    }
+
+    /**
+     * A sign-in's page opened in the phone's browser (Easy Connect), whose node's page hands its answer back to this app
+     * (`invincible://sso-callback`): the default browser's, never an app that claims the provider's links (GitHub's own
+     * app takes github.com's), where one is set; else any that can show it. False where none could.
+     */
+    private fun browse(url: String): Boolean {
+        val view = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+            .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val probe = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://"))
+            .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+        val browser = appContext.packageManager.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        for (target in listOfNotNull(browser?.takeIf { it != "android" }) + listOf(null)) {
+            try {
+                appContext.startActivity(view.setPackage(target))
+                return true
+            } catch (_: android.content.ActivityNotFoundException) {
+            }
+        }
+        return false
+    }
+
+    /** A pairing written down without opening the app on it (signed in, with the rest waiting on another device's approval). */
+    private fun keep(node: PairedNode) {
+        prefs.edit().putString("paired-node", node.json().text()).apply()
+    }
 
     /**
      * Where a tapped notification, or one of its buttons, opens the app (Notices.opening): Nav's address (the very task, the

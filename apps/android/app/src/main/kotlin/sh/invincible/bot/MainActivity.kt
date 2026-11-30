@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.app.Attachments
 import sh.invincible.bot.app.Notices
+import sh.invincible.bot.core.ConnectLink
 import sh.invincible.bot.core.Joining
 import sh.invincible.bot.core.Share
 import sh.invincible.bot.ui.InvincibleTheme
@@ -63,7 +64,8 @@ class MainActivity : ComponentActivity() {
 
     /**
      * A tapped notification opens where it says; an `invincible:` link to a place (a task, an agent, an approval, a chat)
-     * opens that very place and only navigates; one carrying an invite, opened or shared on this phone, fills in the join;
+     * opens that very place and only navigates; one carrying an invite or a node's address, opened or shared on this phone,
+     * fills in the join, and a sign-in's answer goes to the sign-in under way;
      * anything else shared from another app goes to a new chat's message box, unsent.
      */
     private fun take(intent: Intent?) {
@@ -75,6 +77,22 @@ class MainActivity : ComponentActivity() {
         intent.dataString?.let(Links::of)?.let { place ->
             app.opening.value = AppModel.Opening(place.address, conversation = place.conversation, approval = place.approval)
             return
+        }
+        // The node's answer to a sign-in, from the browser (Easy Connect): for the sign-in under way, which takes it only
+        // where it came from the address asked. An invite or a node's address opened here fills the join's field, and its
+        // node is asked nothing until you go on.
+        intent.dataString?.let { data ->
+            when (ConnectLink.parse(data)) {
+                is ConnectLink.SsoCallback -> {
+                    if (app.paired.value == null) app.launch { app.join.answer(data) }
+                    return
+                }
+                is ConnectLink.Node -> {
+                    app.handed.value = data
+                    return
+                }
+                else -> {}
+            }
         }
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
         (intent.dataString ?: text)?.let(Joining::handed)?.let {

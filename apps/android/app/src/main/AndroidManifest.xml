@@ -9,10 +9,16 @@
     <!-- Android 14 and later ask it of a job that waits for a network. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- The UnifiedPush distributors on this phone (ntfy and the like), for instant notifications. -->
+    <!-- The UnifiedPush distributors on this phone (ntfy and the like), for instant notifications; and its browser, where a
+         sign-in's page opens (Easy Connect), never an app that claims the provider's links. -->
     <queries>
         <intent>
             <action android:name="org.unifiedpush.android.distributor.REGISTER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
         </intent>
     </queries>
 
@@ -34,7 +40,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- An invite: invincible://pair#pair=… or invincible:<invite link>, as the Apple app takes them. -->
+            <!-- An invite (invincible://pair#pair=… or invincible:<invite link>), a node's address to sign in to
+                 (invincible://connect?origin=…), as the Apple app takes them; and a sign-in's answer from the browser
+                 (invincible://sso-callback?…), which only the sign-in under way takes. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
