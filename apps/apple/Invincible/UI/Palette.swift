@@ -74,7 +74,7 @@ struct CommandPalette: View {
         if !words.isEmpty, session.can("chat"), !session.chat.answering {
             out.append(Item(id: "ask", title: "Ask \(Primary.name): “\(words)”", detail: "A new conversation with \(Primary.name)", symbol: "arrow.up.circle") {
                 session.chat.startNew()
-                session.chat.draft = words
+                session.chat.typed = words
                 session.chat.send(with: session.client)
                 go(.primary)
             })

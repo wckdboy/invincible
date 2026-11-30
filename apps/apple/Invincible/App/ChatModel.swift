@@ -48,6 +48,29 @@ struct ChatRequest: Encodable, Sendable {
     /// Why the chat couldn't be read.
     private(set) var problem: String?
     var draft = ""
+    /// What you type in the box: edited, what is sent next is another message (Once).
+    var typed: String {
+        get { draft }
+        set {
+            guard newValue != draft else { return }
+            draft = newValue
+            place.edited()
+        }
+    }
+    /// What goes from this chat's box while it works and may have to go again: the chat's, or the one not kept yet's.
+    private var place: Once { Once.at("chat \(conversation ?? "unkept")") }
+    /// Your message as it was sent, for as long as it may have to go again as it was.
+    private struct Asked {
+        let one: Once
+        let body: [String: JSONValue]
+        /// Its answer's row in the thread.
+        let answer: Int?
+        /// A word of its answer has come: it was taken.
+        var taken = false
+    }
+    private var asked: Asked?
+    /// The answer that was lost before a word of it came: its message may have gone through, and Retry sends it as it went.
+    private(set) var lostAnswer: Int?
     /// Files waiting to go with your next message.
     let outbox = Outbox()
     /// How many messages this chat screen has sent: the message box is made anew with each one (see `Composer`).
@@ -133,7 +156,7 @@ struct ChatRequest: Encodable, Sendable {
         struct Got: Decodable { let conversation: ConversationDetail }
         do {
             let detail = try await client.post("/api/conversations/get", Get(id: id), as: Got.self).conversation
-            (conversation, title, role, problem, turn) = (detail.id, detail.title, detail.role, nil, nil)
+            (conversation, title, role, problem, turn, lostAnswer) = (detail.id, detail.title, detail.role, nil, nil, nil)
             thread = ChatThread(kept: detail.messages, role: detail.role)
             (queue, held, steering, given) = (detail.queue ?? [], detail.held, [], detail.given ?? [])
             unread = detail.unread == true
@@ -149,17 +172,49 @@ struct ChatRequest: Encodable, Sendable {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = outbox.carried
         guard live == nil, sendable else { return }
+        // (Steered or queued with these very words as it worked, and its answer lost: it goes where it went.)
+        if files.isEmpty, place.lostWith(text) != nil { return deliver(enter: .steer, with: client) }
         draft = ""
         // Sent with the message: the box is clear of them (one not taken stays, to remove).
         outbox.sent()
         sent += 1
         thread.begin(question: text, role: role, attachments: files)
         let request = ChatRequest(role: role, model: model, project: conversation == nil ? project : nil, save: conversation == nil ? true : nil, conversation: conversation, messages: [.init(role: "user", content: text, attachments: files.isEmpty ? nil : files)])
-        watch(client, "/api/chat", request)
+        ask(request, one: Once(), with: client)
+    }
+
+    /// A message sent, with a key of its own (Once): its answer lost before a word of it came, Retry sends it as it went.
+    private func ask(_ request: ChatRequest, one: Once, with client: NodeClient) {
+        do {
+            ask(try NodeClient.object(request), one: one, with: client)
+        } catch {
+            thread.fail(error.localizedDescription)
+        }
+    }
+
+    private func ask(_ body: [String: JSONValue], one: Once, with client: NodeClient) {
+        lostAnswer = nil
+        asked = Asked(one: one, body: body, answer: thread.turns.last?.id)
+        watch(client, mine: true) { client.chat(one, body, alive: $0) }
+    }
+
+    /// Your latest message was lost before a word of its answer came: it may have gone through.
+    var canRetry: Bool { live == nil && asked != nil && lostAnswer != nil && thread.turns.last?.id == lostAnswer }
+
+    /// Retry: your message goes as it went, as the same message, whose turn is watched where it began one. Past the five
+    /// minutes it is held it is another, asked again in the first one's place.
+    func retry(with client: NodeClient) {
+        guard canRetry, let was = asked, let at = thread.turns.lastIndex(where: { $0.role == .user }) else { return }
+        let question = thread.turns[at]
+        thread.cut(at: at)
+        sent += 1
+        thread.begin(question: question.content, role: role, attachments: question.attachments ?? [])
+        if was.one.lostWhere({ _ in true }) != nil { return ask(was.body, one: was.one, with: client) }
+        ask(was.body["conversation"] == nil ? was.body : was.body.merging(["retry": .bool(true)]) { _, new in new }, one: Once(), with: client)
     }
 
     /// Its latest answer may be asked again: it has ended, it isn't answering, and the chat is kept.
-    var canAskAgain: Bool { live == nil && conversation != nil && thread.turns.last?.role == .assistant && thread.turns.last?.status != .streaming }
+    var canAskAgain: Bool { live == nil && lostAnswer == nil && conversation != nil && thread.turns.last?.role == .assistant && thread.turns.last?.status != .streaming }
 
     /// Its latest answer, asked again: the question before it goes again, and the new answer takes the old one's place
     /// (the node replaces both in the kept chat).
@@ -170,17 +225,17 @@ struct ChatRequest: Encodable, Sendable {
         sent += 1
         thread.begin(question: question.content, role: role, attachments: question.attachments ?? [])
         let request = ChatRequest(role: role, model: model, conversation: conversation, messages: [.init(role: "user", content: question.content, attachments: question.attachments)], retry: true)
-        watch(client, "/api/chat", request)
+        ask(request, one: Once(), with: client)
     }
 
     /// A message of yours, back in the box to change and send again.
     func edit(_ text: String) {
-        draft = text
+        typed = text
     }
 
     /// A message quoted at the start of your next one.
     func quote(_ text: String) {
-        draft = Quote.of(text) + draft
+        typed = Quote.of(text) + draft
     }
 
     /// A choice it offered, tapped: sent as your reply, through the message box's own checks.
@@ -204,7 +259,7 @@ struct ChatRequest: Encodable, Sendable {
         guard live == nil else { return }
         thread = ChatThread()
         (conversation, title, problem, role) = (nil, nil, nil, "planner")
-        (queue, held, steering, notice, given) = ([], nil, [], nil, [])
+        (queue, held, steering, notice, given, lostAnswer) = ([], nil, [], nil, [], nil)
         opened = true
         chosen += 1
         loading = false
@@ -221,7 +276,7 @@ struct ChatRequest: Encodable, Sendable {
     private func attach(_ id: String, with client: NodeClient) {
         struct Attach: Encodable { let turn: String }
         turn = id
-        watch(client, "/api/turns/attach", Attach(turn: id))
+        watch(client) { client.events("/api/turns/attach", Attach(turn: id), alive: $0) }
     }
 
     /// The node's beat (its live stream's hello says it; an older node's is 15 s): a watch silent for three is dead.
@@ -231,17 +286,19 @@ struct ChatRequest: Encodable, Sendable {
     /// The node the chat on screen is watched from, to find it again there.
     private var watchedFrom: NodeClient?
 
-    private func watch(_ client: NodeClient, _ path: String, _ body: some Encodable) {
+    /// `mine`: your message, sent with its key (asked), whose answer this is.
+    private func watch(_ client: NodeClient, mine: Bool = false, _ events: (@escaping @Sendable () -> Void) -> AsyncThrowingStream<ChatEvent, any Error>) {
         // Each watch is its own: one that was left (another chat opened) says nothing more to the chat on screen.
         let watch = UUID()
         watching = watch
         watchedFrom = client
-        let events = client.events(path, body, alive: { [weak self] in Task { @MainActor in self?.heard(watch) } })
+        let events = events({ [weak self] in Task { @MainActor in self?.heard(watch) } })
         heard(watch)
         live = Task {
             do {
                 for try await event in events {
                     guard watching == watch else { return }
+                    if mine { asked?.taken = true }
                     switch event {
                     case .turn(let id, let kept, _, _, _):
                         turn = id
@@ -255,7 +312,7 @@ struct ChatRequest: Encodable, Sendable {
                         steering = []
                         notice = ComposerWords.undelivered(texts: texts.count, queued: queued)
                         // A chat kept nowhere has nowhere to queue them: the words come back to the box.
-                        if !queued { draft = ([draft] + texts).filter { !$0.isEmpty }.joined(separator: "\n\n") }
+                        if !queued { typed = ([draft] + texts).filter { !$0.isEmpty }.joined(separator: "\n\n") }
                     default: break
                     }
                     thread.apply(event)
@@ -265,7 +322,9 @@ struct ChatRequest: Encodable, Sendable {
             } catch {
                 // Leaving the chat ends the watching, never the turn: what it has said so far stays as it stands.
                 guard watching == watch, !Task.isCancelled, !(error is CancellationError) else { return }
-                // The watching was cut (the app was away, the network dropped), not the turn: coming back finds it again.
+                // The watching was cut (the app was away, the network dropped), not the turn: coming back finds it again. Your
+                // message lost before a word of its answer came may have gone through, and Retry sends it as it went.
+                if mine, let asked, !asked.taken, asked.one.lostWhere({ _ in true }) != nil { lostAnswer = asked.answer }
                 thread.fail(error.localizedDescription)
             }
             guard watching == watch else { return }
@@ -296,10 +355,14 @@ struct ChatRequest: Encodable, Sendable {
     /// choice; otherwise Return's, by this device's choice and `modifier` for the other (ComposerWords.action).
     func deliver(_ how: ComposerWords.Action? = nil, modifier: Bool = false, enter: ComposerWords.Enter, with client: NodeClient) {
         let busy = live != nil
-        var action = how ?? ComposerWords.action(busy: busy, enter: enter, modifier: modifier, canQueue: canQueue)
-        guard busy, action != .send else { send(with: client); return }
-        if action == .queue, !canQueue { action = .steer }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        // One sent while it worked whose answer was lost, with these very words, goes where it went first, as the same change,
+        // whatever it would be now (a steer that landed, sent as a message once its turn had ended, was a second turn).
+        let one = place
+        let again = outbox.carried.isEmpty ? one.lostWith(text) : nil
+        var action = again.map { $0.path == Self.queuePath ? .queue : .steer } ?? how ?? ComposerWords.action(busy: busy, enter: enter, modifier: modifier, canQueue: canQueue)
+        guard again != nil || (busy && action != .send) else { send(with: client); return }
+        if again == nil, action == .queue, !canQueue { action = .steer }
         guard !text.isEmpty else { return }
         // Files go with a message it answers from its start: not one handed it as it works, nor one queued.
         guard outbox.carried.isEmpty else { notice = ("Not sent yet", ComposerWords.filesWait); return }
@@ -308,19 +371,25 @@ struct ChatRequest: Encodable, Sendable {
         notice = nil
         Task {
             do {
-                if action == .queue, let conversation {
-                    struct Ask: Encodable { let conversation: String; let text: String; let role: String }
-                    let view = try await client.post("/api/conversations/queue", Ask(conversation: conversation, text: text, role: role), as: QueueView.self)
-                    (queue, held) = (view.queue, view.held)
-                    // It'd finished meanwhile, so its turn came at once: watched from here.
-                    if view.started != nil, live == nil { await rereadQueue(with: client) }
+                if action == .queue, let to = again?.body["conversation"]?.string ?? conversation {
+                    let (view, repeated) = try await client.once(one, Self.queuePath, again?.body ?? ["conversation": .string(to), "text": .string(text), "role": .string(role)], as: QueueView.self)
+                    if conversation == to { (queue, held) = (view.queue, view.held) }
+                    // It'd finished meanwhile, so its turn came at once (or has had its turn since it was first sent): watched
+                    // from here.
+                    if view.started != nil || repeated != nil, live == nil { await rereadQueue(with: client) }
+                    if let repeated { notice = (repeated, "") }
                 } else {
-                    guard let turn else { draft = text; notice = ("Not sent yet", ComposerWords.justStarting); return }
-                    struct Steer: Encodable { let turn: String; let text: String }
-                    _ = try await client.post("/api/turns/steer", Steer(turn: turn, text: text), as: JSONValue.self)
-                    steering.append(text)
+                    guard let to = again?.body["turn"]?.string ?? turn else { draft = text; notice = ("Not sent yet", ComposerWords.justStarting); return }
+                    let (_, repeated) = try await client.once(one, Self.steerPath, again?.body ?? ["turn": .string(to), "text": .string(text)], as: JSONValue.self)
+                    if let repeated {
+                        // (Taken already, by a turn that may have ended since: the chat says how.)
+                        notice = (repeated, "")
+                        if live == nil { await resume(with: client) }
+                    } else if turn == to {
+                        steering.append(text)
+                    }
                 }
-            } catch let error as NodeError where error.status == 409 && action == .steer {
+            } catch let error as NodeError where error.status == 409 && action == .steer && !error.unknown {
                 // It finished while you typed: it's simply your next message.
                 await resume(with: client)
                 if live == nil {
@@ -332,10 +401,13 @@ struct ChatRequest: Encodable, Sendable {
                 }
             } catch {
                 draft = text
-                notice = ("Not sent", error.localizedDescription)
+                notice = Unknown.titled("Not sent", error)
             }
         }
     }
+
+    private static let queuePath = "/api/conversations/queue"
+    private static let steerPath = "/api/turns/steer"
 
     /// A change to the queue (the PWA's queueActions): the queue as the node holds it after, or why it wasn't made.
     private func changeQueue(_ path: String, _ body: some Encodable & Sendable, with client: NodeClient) async {
@@ -406,16 +478,48 @@ struct ChatRequest: Encodable, Sendable {
     /// watch ends as a cut one does.
     func linkLost() {
         guard live != nil, let client = watchedFrom else { return }
-        guard conversation != nil else { return }
+        guard conversation != nil else {
+            // (Your first message of a new chat, with nowhere to be found again and not a word of its answer: lost, to retry.)
+            if let asked, !asked.taken, asked.answer == thread.turns.last?.id {
+                leave()
+                lose(asked, client)
+            }
+            return
+        }
         Task { await resume(with: client) }
+    }
+
+    /// Your message, whose watch was left before a word of its answer came: it may have gone through, and stays to retry.
+    private func lose(_ asked: Asked, _ client: NodeClient) {
+        lostAnswer = asked.answer
+        thread.fail(NodeError(status: 0, message: "\(client.origin.host() ?? "The node") stopped answering.", unreachable: true, unknown: true).ofChange(keyed: client.pin.takesKey(NodeClient.chatPath)).message)
     }
 
     /// Back in the app, after the watching was cut, or a dead watch dropped: the chat on screen as the node holds it now,
     /// whether or not a watch still seemed live (one half-open would otherwise hold it until it timed out).
     func resume(with client: NodeClient) async {
         guard let conversation, !loading else { return }
+        // (Your message with no word of its answer yet: where the node doesn't keep it, it stays, to retry.)
+        let waiting = live != nil && asked?.taken == false && asked?.answer == thread.turns.last?.id && thread.turns.count >= 2
         leave()
+        if waiting, let asked { lose(asked, client) }
+        let shown = thread.turns
         await open(conversation, with: client)
+        guard waiting, self.conversation == conversation, live == nil, problem == nil else { return }
+        // (Kept as many times as it was said here, it was taken.)
+        let question = shown[shown.count - 2]
+        func times(_ turns: [ChatThread.Turn]) -> Int { turns.count { $0.role == .user && $0.content == question.content } }
+        guard times(thread.turns) < times(shown) else { return }
+        thread.keep(Array(shown.suffix(2)))
+        stillLost()
+    }
+
+    /// The answer that was lost, at the thread's end still (drawn again, it is another row); else it is lost no more.
+    private func stillLost() {
+        let last = thread.turns.last
+        let lost = last?.role == .assistant && last?.status == .error && last?.sid == nil ? last?.id : nil
+        asked = lost == nil ? nil : asked.map { Asked(one: $0.one, body: $0.body, answer: lost) }
+        lostAnswer = lost
     }
 
     /// Which writing of the chats the node said last (`chats` on `GET /api/turns`; nil: none yet).
@@ -440,7 +544,10 @@ struct ChatRequest: Encodable, Sendable {
         markRead(with: client)
         // Shown again only where the node holds what isn't on screen (a send it never took stays, with why); its turn in it,
         // attached to when this device may watch it (one it may not is refused, so it isn't asked for again and again).
-        if let again = Chats.shownAgain(shown: thread.turns, kept: detail.messages, role: detail.role) { thread = again }
+        if let again = Chats.shownAgain(shown: thread.turns, kept: detail.messages, role: detail.role) {
+            thread = again
+            if lostAnswer != nil { stillLost() }
+        }
         if let running = detail.turn, running.watchable != false { attach(running.id, with: client) }
     }
 

@@ -37,6 +37,8 @@ import { spawned } from "../../../bench/spawned.ts";
  *   POST /__dev/blackhole?on=1|0   a dead link while on: nothing goes through either way, as a half-open connection
  *   POST /__dev/name?name=<n>      your agent named so from now on in what the app reads (whoami's primaryName), and the
  *                                  app's streams ended, as the node taking the name ends them: { name }
+ *   POST /__dev/lose?path=<p>      the next answer of the node's at that path lost on its way back: the node did what it was
+ *                                  asked, and the app never hears: { path }
  *   POST /__dev/poke               something that needs you, at once (a device asking to join): { label, at }
  *   POST /__dev/say?agent=<id>     your words in that agent's own room, written on the node as from another device of
  *                                  yours (the agent answers after): { room, at }
@@ -753,6 +755,8 @@ let unblocked: (() => void)[] = [];
 /** What whoami says your agent is called, in what the app reads (null: as the node says), and the app's streams open. */
 let primaryName: string | null = null;
 const streams = new Set<AbortController>();
+/** The paths whose next answer is lost on its way back (POST /__dev/lose). */
+const losing = new Set<string>();
 const through = (): Promise<void> => (blackhole ? new Promise((go) => unblocked.push(go)) : Promise.resolve());
 const nodeOrigin = `http://127.0.0.1:${proxyPort}`;
 let pokes = 0;
@@ -836,6 +840,11 @@ const front = Bun.serve({
         for (const stream of streams) stream.abort();
         say(`your agent is called ${primaryName ?? "what its node calls it"}`);
         return Response.json({ name: primaryName });
+      }
+      if (control === "lose" && req.method === "POST") {
+        const path = url.searchParams.get("path") ?? "";
+        losing.add(path);
+        return Response.json({ path });
       }
       if (control === "blackhole" && req.method === "POST") {
         blackhole = url.searchParams.get("on") === "1";
@@ -975,6 +984,12 @@ const front = Bun.serve({
       decompress: false,
     } as RequestInit);
     entry.status = upstream.status;
+    if (losing.delete(url.pathname)) {
+      // (Done, and answered: none of it reaches the app but its connection's end.)
+      await upstream.arrayBuffer();
+      entry.status = 0;
+      return new Response(new ReadableStream({ pull: (out) => out.error(new Error("the answer was lost")) }), { headers: { "content-type": "application/json" } });
+    }
     if (whoami && upstream.ok) return Response.json({ ...((await upstream.json()) as Record<string, unknown>), primaryName }, { headers: { date: upstream.headers.get("date") ?? new Date().toUTCString() } });
     const passed = upstream.body?.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({

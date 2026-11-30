@@ -86,7 +86,8 @@ struct ChatView: View {
                         client: session.client,
                         reply: { chat.quote($0); composing = true },
                         edit: turn.role == .user && !chat.answering ? { chat.edit($0); composing = true } : nil,
-                        askAgain: turn.id == chat.thread.turns.last?.id && chat.canAskAgain ? { chat.askAgain(with: session.client) } : nil
+                        askAgain: turn.id == chat.thread.turns.last?.id && chat.canAskAgain ? { chat.askAgain(with: session.client) } : nil,
+                        retry: turn.id == chat.lostAnswer && chat.canRetry ? { chat.retry(with: session.client) } : nil
                     )
                         .environment(\.answerLive, turn.status == .streaming)
                         // Choices it offered are yours to tap on its latest finished answer only.
@@ -278,7 +279,7 @@ struct ChatView: View {
     /// A new chat: the primary itself, as its orb (PrimaryHome.swift), what you might ask it, and what it asks you.
     private var welcome: some View {
         PrimaryWelcome(session: session) { text in
-            chat.draft = text
+            chat.typed = text
             composing = true
         }
         #if os(iOS)
@@ -443,6 +444,8 @@ struct MessageRow: View {
     var reply: ((String) -> Void)? = nil
     var edit: ((String) -> Void)? = nil
     var askAgain: (() -> Void)? = nil
+    /// Sends your message again as it went: its answer was lost, and it may have gone through (nil: it wasn't).
+    var retry: (() -> Void)? = nil
     /// Its tools' steps, opened from their one line.
     @State private var stepsOpen = false
 
@@ -514,9 +517,18 @@ struct MessageRow: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         case .error:
-            HStack(spacing: Space.s2) {
-                Label("Couldn't answer: \(turn.error ?? "no reason given")", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(Color.danger)
-                if let askAgain { Button("Ask Again", action: askAgain).font(.caption.weight(.semibold)).buttonStyle(.borderless) }
+            if let retry {
+                // (Not a failure: nobody knows. Its own words say what is known, and what Retry does.)
+                VStack(alignment: .leading, spacing: 0) {
+                    Label(turn.error ?? "It may have gone through.", systemImage: "questionmark.circle").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Button("Retry", action: retry).font(.caption.weight(.semibold)).buttonStyle(.borderless).frame(minWidth: Metrics.touch, minHeight: Metrics.touch, alignment: .leading)
+                        .accessibilityIdentifier("answer.retry")
+                }
+            } else {
+                HStack(spacing: Space.s2) {
+                    Label("Couldn't answer: \(turn.error ?? "no reason given")", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(Color.danger)
+                    if let askAgain { Button("Ask Again", action: askAgain).font(.caption.weight(.semibold)).buttonStyle(.borderless) }
+                }
             }
         case .stopped:
             Label(turn.steps.last { $0.state == .warn && $0.tool == nil }?.text ?? "Stopped", systemImage: "stop.circle").font(.caption).foregroundStyle(.secondary)
@@ -566,7 +578,7 @@ struct Composer: View {
             // let the keyboard put back what it still held (a word it was correcting, a dictation finishing). A new one is
             // empty, and nothing late reaches it. While it works it stays open: what you write steers it or is queued
             // (the PWA's words for it).
-            TextField(chat.answering ? ComposerWords.placeholder(canQueue: chat.canQueue) : prompt, text: $chat.draft, axis: .vertical)
+            TextField(chat.answering ? ComposerWords.placeholder(canQueue: chat.canQueue) : prompt, text: $chat.typed, axis: .vertical)
                 .plainField()
                 .id(chat.sent)
                 .lineLimit(1...8)
@@ -601,7 +613,7 @@ struct Composer: View {
     /// they are sent, with files that are up.
     private func send(modifier: Bool = false, how: ComposerWords.Action? = nil) {
         if let askAside, let question = ComposerWords.aside(chat.draft) {
-            chat.draft = ""
+            chat.typed = ""
             askAside(question)
             return
         }

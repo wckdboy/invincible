@@ -28,6 +28,8 @@ final class NodePin: Sendable {
         var retired: [URLSession] = []
         /// How many sessions were made (each proof that held makes one): which the current one is.
         var made = 0
+        /// How much of changes' keys it takes, as its whoami said when its proof held (ChangeKey): 0, none.
+        var changeKeys = 0
 
         /// A proof held: what is asked from now on goes over connections made from now on, the ones before let go.
         mutating func connect() {
@@ -72,6 +74,12 @@ final class NodePin: Sendable {
     var refused: NodeError? { state.withLock { $0.refused } }
     var proven: Bool { state.withLock { $0.proven } }
     var epoch: Int { state.withLock { $0.epoch } }
+    var changeKeys: Int {
+        get { state.withLock { $0.changeKeys } }
+        set { state.withLock { $0.changeKeys = newValue } }
+    }
+    /// Whether what goes to `path` may have a key: a node that doesn't know of one there refuses it.
+    func takesKey(_ path: String) -> Bool { changeKeys >= ChangeKey.from(path) }
 
     /// The connections this pairing's requests go over (NodeClient's), never a proof's (each has its own): made by a proof
     /// that held, for the node as it is now (pin, proved, older), each time anew, the ones before let go, and by nothing
@@ -268,6 +276,11 @@ struct NodeClient: Sendable {
         let proven = NodeProof.judge(pinned: pin.node, said: answer.said, challenge: challenge, now: now(), check: check)
         // (The node seen gone while it was asked: this proof counts for nothing, and the next is asked.)
         guard pin.epoch == epoch else { throw NodeError(status: 0, message: "The node was seen gone while it was asked which it is.", unreachable: true) }
+        // (What it takes is known before anything is sent to it.)
+        switch proven {
+        case .pin, .same, .older: pin.changeKeys = ChangeKey.level(answer.me)
+        case .other, .failed: break
+        }
         switch proven {
         case .pin(let id): pin.pin(id, at: epoch)
         case .same: pin.proved(at: epoch)
@@ -290,6 +303,110 @@ struct NodeClient: Sendable {
         let data = try await send(request("POST", path, body: JSONEncoder().encode(body)))
         if let late = NodeError.late(in: data) { throw late }
         return try decode(T.self, from: data)
+    }
+
+    /// A change that isn't safe to repeat, sent with a key so that it happens once however often it is sent (`one`, its
+    /// place's), to a node that takes one; to one from before, without, as ever. One whose answer was lost is held, and fails
+    /// as one that may have gone through. `repeated`: answered with what the first had done, and when ("Already done at
+    /// 14:02"); nil: done just now.
+    func once<T: Decodable>(_ one: Once, _ path: String, _ body: some Encodable, as type: T.Type = T.self) async throws -> (value: T, repeated: String?) {
+        try await once(one, path, Self.object(body))
+    }
+
+    func once<T: Decodable>(_ one: Once, _ path: String, _ body: [String: JSONValue], as type: T.Type = T.self) async throws -> (value: T, repeated: String?) {
+        try await pin.ready()
+        let sent = one.begin(path, body)
+        let keyed = pin.takesKey(path)
+        // (Called off on its way, it may have gone through too.)
+        var lost = true
+        defer { one.end(sent, lost: lost) }
+        do {
+            let data = try await send(request("POST", path, body: Self.encoded(keyed ? sent.keyed : sent.body)))
+            if let late = NodeError.late(in: data) { throw late }
+            let value = try decode(T.self, from: data)
+            lost = false
+            return (value, ChangeKey.alreadyDone(data))
+        } catch let error as NodeError {
+            lost = error.unknown && !error.unknownByNode
+            throw error.ofChange(keyed: keyed)
+        }
+    }
+
+    /// A body as the object it is in JSON, so that the same change sent again is known for the same.
+    static func object(_ body: some Encodable) throws -> [String: JSONValue] {
+        try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(body))
+    }
+
+    /// A change's bytes, its fields in their order: sent again, it is the same bytes.
+    private static func encoded(_ body: some Encodable) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return try encoder.encode(body)
+    }
+
+    static let chatPath = "/api/chat"
+
+    /// A message to your agent, with its key (`one`'s): its turn's events, from its start; sent again after its answer was
+    /// lost, the same turn's. Its first event says that it was taken; ended before one, it may have gone through, and is held.
+    func chat(_ one: Once, _ body: [String: JSONValue], alive: (@Sendable () -> Void)? = nil) -> AsyncThrowingStream<ChatEvent, any Error> {
+        AsyncThrowingStream { continuation in
+            let sending = Sending(one)
+            let task = Task {
+                do {
+                    try await pin.ready()
+                } catch {
+                    return continuation.finish(throwing: error)
+                }
+                let keyed = pin.takesKey(Self.chatPath)
+                guard let sent = sending.begin(Self.chatPath, body) else { return }
+                do {
+                    for try await event in events(Self.chatPath, JSONValue.object(keyed ? sent.keyed : sent.body), alive: alive) {
+                        sending.end(lost: false)
+                        continuation.yield(event)
+                    }
+                    guard sending.told || Task.isCancelled else { throw NodeError(status: 0, message: "\(origin.host() ?? "The node") stopped answering.", unreachable: true, unknown: true) }
+                    continuation.finish()
+                } catch {
+                    guard !sending.told, let failed = error as? NodeError else { return continuation.finish(throwing: error) }
+                    sending.end(lost: failed.unknown && !failed.unknownByNode)
+                    continuation.finish(throwing: failed.ofChange(keyed: keyed))
+                }
+            }
+            continuation.onTermination = { _ in
+                // (Left before a word of it came: it may have gone through, and is held by the time whoever left goes on.)
+                sending.end(lost: true)
+                task.cancel()
+            }
+        }
+    }
+
+    /// A message on its way, and what came of it, told once.
+    private final class Sending: Sendable {
+        private let one: Once
+        private let state = Mutex<(sent: Once.Sent?, told: Bool)>((nil, false))
+
+        init(_ one: Once) { self.one = one }
+
+        var told: Bool { state.withLock { $0.told } }
+
+        /// Begun, unless it was left before it began (nil: nothing is sent).
+        func begin(_ path: String, _ body: [String: JSONValue]) -> Once.Sent? {
+            state.withLock { state in
+                guard !state.told else { return nil }
+                let sent = one.begin(path, body)
+                state.sent = sent
+                return sent
+            }
+        }
+
+        func end(lost: Bool) {
+            let sent = state.withLock { state -> Once.Sent? in
+                guard !state.told else { return nil }
+                state.told = true
+                return state.sent
+            }
+            if let sent { one.end(sent, lost: lost) }
+        }
     }
 
     /// A POST answered with bytes (a file of yours kept on the node): the bytes as they are.
@@ -321,7 +438,7 @@ struct NodeClient: Sendable {
 
     /// A POST answered with server-sent events, each read as `read` reads it (one it can't read is passed over).
     func payloads<Event: Sendable>(_ path: String, _ body: some Encodable, alive: (@Sendable () -> Void)? = nil, as read: @escaping @Sendable (String) -> Event?) -> AsyncThrowingStream<Event, any Error> {
-        let body = Result { try JSONEncoder().encode(body) }
+        let body = Result { try Self.encoded(body) }
         return stream({ try self.request("POST", path, body: body.get(), timeout: 120) }, alive: alive, as: read)
     }
 
@@ -521,7 +638,8 @@ struct NodeClient: Sendable {
         } catch {
             let mended = wellFormed(data)
             if mended != data, let value = try? JSONDecoder().decode(T.self, from: mended) { return value }
-            throw NodeError(status: 200, message: "The node's answer wasn't what this app reads (\(error.localizedDescription)).")
+            // (Not JSON at all is no word of the node's: something on the way answered, or cut it short.)
+            throw NodeError(status: 200, message: "The node's answer wasn't what this app reads (\(error.localizedDescription)).", unknown: (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) == nil)
         }
     }
 
@@ -562,12 +680,20 @@ struct NodeClient: Sendable {
         return Data(out)
     }
 
+    /// The failures of a request none of which was sent (nothing answered at the address, or it wasn't one): a change that
+    /// failed so isn't said to have maybe gone through.
+    private static let unsent: Set<URLError.Code> = [
+        .badURL, .unsupportedURL, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet, .internationalRoamingOff, .callIsActive, .dataNotAllowed,
+        .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .clientCertificateRejected,
+        .clientCertificateRequired, .appTransportSecurityRequiresSecureConnection,
+    ]
+
     /// A failure in words: no answer at all becomes a NodeError the app can say; a cancellation stays one.
     private static func plain(_ error: any Error, host request: Result<URLRequest, any Error>) -> any Error {
         guard let failure = error as? URLError else { return error }
         if failure.code == .cancelled { return CancellationError() }
         let host = (try? request.get().url?.host()) ?? "the node"
-        return NodeError(status: 0, message: "Can't reach \(host): \(failure.localizedDescription)", unreachable: true)
+        return NodeError(status: 0, message: "Can't reach \(host): \(failure.localizedDescription)", unreachable: true, unknown: !unsent.contains(failure.code))
     }
 
     private static func headers(of response: URLResponse) -> [String: String] {
@@ -594,7 +720,7 @@ struct Parts: AsyncSequence, Sendable {
         mutating func next() async throws -> Data? {
             if let part = try await parts.next() { return part }
             guard whole() else {
-                throw Task.isCancelled ? CancellationError() : NodeError(status: 0, message: "The node's answer stopped before its end.", unreachable: true)
+                throw Task.isCancelled ? CancellationError() : NodeError(status: 0, message: "The node's answer stopped before its end.", unreachable: true, unknown: true)
             }
             return nil
         }
@@ -680,6 +806,18 @@ struct NodeError: LocalizedError, Sendable, Equatable {
     /// The node at this address proved to be another than the one this device paired with (its id), or its proof failed
     /// (""): nothing more is sent there (NodePin).
     var notYourNode: String? = nil
+    /// Of a change: it may have gone through. It was sent, and nobody knows what came of it (its answer was lost). It says
+    /// nothing of a read.
+    var unknown = false
+    /// And it is the node itself that says so: what it passed on to another node was lost there, and a repeat of it would be
+    /// answered so too.
+    var unknownByNode = false
+
+    /// A change that failed, as its place is told it: one nobody knows the outcome of, that it may have gone through.
+    func ofChange(keyed: Bool) -> NodeError {
+        guard unknown else { return self }
+        return NodeError(status: status, message: Unknown.said(message, keyed: keyed, byNode: unknownByNode), serverTime: serverTime, unreachable: unreachable, unknown: true, unknownByNode: unknownByNode)
+    }
 
     /// The node at this address isn't this device's: it proved to be `other`, or its proof failed (nil).
     static func notYours(other: String?) -> NodeError {
@@ -691,11 +829,16 @@ struct NodeError: LocalizedError, Sendable, Equatable {
     static func from(status: Int, headers: [String: String], body: Data) -> NodeError {
         let header = { (name: String) in headers.first { $0.key.lowercased() == name }?.value }
         let serverTime = header("date").flatMap(httpDate)
-        if [502, 503, 504].contains(status), !(header("content-type") ?? "").contains("application/json") {
-            return NodeError(status: status, message: "Invincible's node isn't answering (\(status)). It may be restarting.", serverTime: serverTime, unreachable: true)
+        // The node always answers in JSON, so anything else is what stands between: the proxy in front of a node that's away,
+        // an edge whose own time ran out (524) or that failed on its own account (520). Nothing is known of what it was asked
+        // for. Not a request too large to be taken (413): whoever says it, it was refused before it was read.
+        if status != 413, !(header("content-type") ?? "").lowercased().contains("application/json") {
+            let said = (502...504).contains(status) ? "Invincible's node isn't answering (\(status)). It may be restarting." : "Something in front of the node answered \(status)."
+            return NodeError(status: status, message: said, serverTime: serverTime, unreachable: true, unknown: true)
         }
-        let said = (try? JSONDecoder().decode(Said.self, from: body))?.error
-        return NodeError(status: status, message: said ?? "The node answered \(status).", serverTime: serverTime)
+        let said = try? JSONDecoder().decode(Said.self, from: body)
+        let unknown = said?.unknown == true
+        return NodeError(status: status, message: said?.error ?? "The node answered \(status).", serverTime: serverTime, unknown: unknown, unknownByNode: unknown)
     }
 
     /// A long-running answer has already sent 200 when its work fails, so the failure arrives as exactly `{ error, status }`.
@@ -705,7 +848,7 @@ struct NodeError: LocalizedError, Sendable, Equatable {
         return NodeError(status: status, message: error)
     }
 
-    private struct Said: Decodable { let error: String? }
+    private struct Said: Decodable { let error: String?; let unknown: Bool? }
 
     private static func httpDate(_ text: String) -> Date? {
         let format = DateFormatter()

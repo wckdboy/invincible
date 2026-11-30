@@ -67,9 +67,7 @@ struct AgentView: View {
                 if room.writing {
                     WritingLine(words: "\(name) is writing…")
                 }
-                if let problem = room.problem {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Color.danger)
-                }
+                RoomNote(room: room)
                 #if os(iOS)
                 // What waits on you from it, answered in place as the chat's last message (its proposals are answered on
                 // their rows above).
@@ -161,7 +159,7 @@ struct AgentView: View {
             }
         }
         .sheet(isPresented: $giving) {
-            GiveTaskSheet(name: name) { title, goal, gates, _, budget in
+            GiveTaskSheet(name: name, edited: { room.giving.edited() }) { title, goal, gates, _, budget in
                 let given = try await room.give(title: title, goal: goal, gates: gates, budgetUsd: budget, with: session.client)
                 #if os(iOS)
                 // Given from this phone: its proof on the Lock Screen from now (LiveActivities).
@@ -531,7 +529,7 @@ struct RoomComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
-            MentionChoices(draft: $room.draft, seats: primary ? seats + [Mentions.Seat(id: "primary", name: Primary.name)] : seats)
+            MentionChoices(draft: $room.typed, seats: primary ? seats + [Mentions.Seat(id: "primary", name: Primary.name)] : seats)
             OutboxLines(outbox: room.outbox)
             field
         }
@@ -543,11 +541,12 @@ struct RoomComposer: View {
 
     private var field: some View {
         ComposerBox(composing: composing) {
-            TextField(prompt ?? "Ask \(name)…", text: $room.draft, axis: .vertical)
+            TextField(prompt ?? "Ask \(name)…", text: $room.typed, axis: .vertical)
                 .plainField()
                 .lineLimit(1...8)
                 .focused(composing)
                 .sendsOnReturn { if room.sendable { Task { await room.send(with: client) } } }
+                .accessibilityIdentifier("room.composer")
         } leading: {
             // Giving it a task is the first thing in +, as attaching is the rest (Grok Bot's pill: nothing beside the words
             // but what sends).
@@ -564,6 +563,8 @@ struct RoomComposer: View {
 struct GiveTaskSheet: View {
     let name: String
     var members: [(id: String, name: String)] = []
+    /// Its words edited: what is given next is another task (Once).
+    var edited: () -> Void = {}
     let give: (String, String, [String], String?, Double?) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
@@ -625,6 +626,7 @@ struct GiveTaskSheet: View {
                 }
             }
             .onAppear { if assignee.isEmpty { assignee = members.first?.id ?? "" } }
+            .onChange(of: [title, goal, gates, budget, assignee]) { edited() }
         }
         .sheetSize(width: 560, height: 640)
     }

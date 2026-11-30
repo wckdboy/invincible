@@ -13,10 +13,34 @@ import Observation
     private let fixed: String?
     /// The room as the node last answered.
     private(set) var view: TeamRoomView?
-    /// Why the room couldn't be read or a word not sent.
+    /// Why the room couldn't be read.
     private(set) var problem: String?
+    /// Why a word of yours, or a task given again, didn't go, or that it may have (`unknown`: its answer was lost): said until
+    /// you change it or send it again, whatever is read meanwhile.
+    private(set) var unsent: (words: String, unknown: Bool)?
     private(set) var sending = false
+    /// A word or a task sent again that had been done already ("Already done at 14:02").
+    private(set) var repeated: String?
     var draft = ""
+    /// What you type in its box: edited, what is sent next is another message (Once).
+    var typed: String {
+        get { draft }
+        set {
+            guard newValue != draft else { return }
+            draft = newValue
+            (repeated, unsent) = (nil, nil)
+            place.edited()
+        }
+    }
+    /// The task this conversation is the thread of (nil: a room's or an agent's own page).
+    private let task: String?
+    /// What goes from its box and may have to go again: the task's thread's, or the room's.
+    private var place: Once { task.map { Self.steers($0) } ?? Once.at("message \(view?.id ?? fixed ?? agent)") }
+    /// What goes from a task's box.
+    nonisolated static func steers(_ task: String) -> Once { Once.at("task \(task)") }
+    /// The tasks given here: its form's, whose words edited are another task.
+    let giving = Once()
+    private let again = Once()
     /// Files waiting to go with your next message.
     let outbox = Outbox()
     /// There is something to send (words, or a file that is up), no file is still going up, and nothing is on its way.
@@ -25,13 +49,23 @@ import Observation
     init(agent: String) {
         self.agent = agent
         fixed = nil
+        task = nil
     }
 
     /// A room of several agents, as the agents lists it.
-    init(room: String) {
+    init(room: String, task: String? = nil) {
         agent = ""
         fixed = room
+        self.task = task
     }
+
+    /// One sent from here whose answer was lost, with these very words: it goes where it went first, as the same change,
+    /// whatever it would be now (a steer that landed, sent as a message once its task had ended, was said twice).
+    func wentAs(_ words: String) -> ComposerWords.Action? {
+        outbox.carried.isEmpty ? place.lostWith(words).map { $0.path == Self.steerPath ? .steer : .queue } : nil
+    }
+
+    static let steerPath = "/api/team/steer"
 
     /// Its replies on their way: the agent is writing (in its own conversation, the agent's alone: the primary's answer, when
     /// you named it there, isn't the agent's).
@@ -42,7 +76,7 @@ import Observation
 
     /// A message quoted at the start of your next one, with who said it.
     func quote(_ text: String, by speaker: String) {
-        draft = Quote.of(text, by: speaker) + draft
+        typed = Quote.of(text, by: speaker) + draft
     }
 
     /// The room on the node: the one the agents knows, or the agent's own, made now if it has none yet.
@@ -70,13 +104,17 @@ import Observation
         sending = true
         defer { sending = false }
         struct Post: Encodable { let room: String; let text: String; let attachments: [AttachmentRef]? }
+        let one = place
+        let again = files.isEmpty ? one.lostWith(text) : nil
         do {
-            _ = try await client.post("/api/team/messages", Post(room: room, text: text, attachments: files.isEmpty ? nil : files), as: JSONValue.self)
-            draft = ""
+            let body = try again?.body ?? NodeClient.object(Post(room: room, text: text, attachments: files.isEmpty ? nil : files))
+            repeated = try await client.once(one, again?.path ?? "/api/team/messages", body, as: JSONValue.self).repeated
+            unsent = nil
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
             outbox.sent()
             await load(room: room, with: client)
         } catch {
-            problem = error.localizedDescription
+            failed(error)
         }
     }
 
@@ -87,7 +125,8 @@ import Observation
         guard let room = view?.id else { throw NodeError(status: 0, message: "The conversation isn't open yet.") }
         struct Task: Encodable { let room: String; let assignee: String; let title: String; let goal: String; let dependsOn: [String]; let gates: [String]; let budgetUsd: Double? }
         struct Made: Decodable { struct Task: Decodable { let id: String }; let task: Task? }
-        let made = try await client.post("/api/team/tasks", Task(room: room, assignee: assignee ?? agent, title: title, goal: goal, dependsOn: dependsOn, gates: gates, budgetUsd: budgetUsd), as: Made.self)
+        let (made, repeated) = try await client.once(giving, "/api/team/tasks", Task(room: room, assignee: assignee ?? agent, title: title, goal: goal, dependsOn: dependsOn, gates: gates, budgetUsd: budgetUsd), as: Made.self)
+        self.repeated = repeated
         await load(room: room, with: client)
         return made.task?.id
     }
@@ -103,6 +142,11 @@ import Observation
         }
     }
 
+    /// Why a change didn't go, or that it may have.
+    private func failed(_ error: any Error) {
+        unsent = (error.localizedDescription, (error as? NodeError)?.unknown == true)
+    }
+
     /// The same task, given again as a new one: what was asked, of whom and where, and which it gives again (your
     /// stepping in, counted on the new one), with what came of it last time (TaskCard.againGoal).
     func giveAgain(_ task: TeamTask, from step: Int? = nil, with client: NodeClient) async {
@@ -110,10 +154,11 @@ import Observation
             // (One in sensitive mode is again, on the same models. `from`: a step of it, its workspace as it stood then.)
             struct From: Encodable { let task: String; let step: Int }
             struct Again: Encodable { let room: String; let assignee: String; let title: String; let goal: String; let dependsOn: [String]; let gates: [String]; let models: [String]?; let from: From?; let again: String }
-            _ = try await client.post("/api/team/tasks", Again(room: task.room, assignee: task.assignee, title: task.title.trimmingCharacters(in: .whitespaces), goal: TaskCard.againGoal(task), dependsOn: task.dependsOn, gates: task.gates ?? [], models: task.models?.isEmpty == false ? task.models : nil, from: step.map { From(task: task.id, step: $0) }, again: task.id), as: JSONValue.self)
+            repeated = try await client.once(again, "/api/team/tasks", Again(room: task.room, assignee: task.assignee, title: task.title.trimmingCharacters(in: .whitespaces), goal: TaskCard.againGoal(task), dependsOn: task.dependsOn, gates: task.gates ?? [], models: task.models?.isEmpty == false ? task.models : nil, from: step.map { From(task: task.id, step: $0) }, again: task.id), as: JSONValue.self).repeated
+            unsent = nil
             await load(room: view?.id, with: client)
         } catch {
-            problem = error.localizedDescription
+            failed(error)
         }
     }
 

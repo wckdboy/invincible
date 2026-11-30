@@ -120,6 +120,25 @@ private struct KeepingLatest: ViewModifier {
     }
 }
 
+/// What went wrong in a conversation, at its end: why it couldn't be read or a word not sent, in red; a word that may have
+/// gone through, its answer lost, or one that had gone already, in grey.
+struct RoomNote: View {
+    let room: AgentRoom
+    var problem: String? = nil
+
+    var body: some View {
+        if let said = room.unsent?.words ?? problem ?? room.problem {
+            let unknown = room.unsent?.unknown == true
+            Label(said, systemImage: unknown ? "questionmark.circle" : "exclamationmark.triangle.fill")
+                .font(.footnote)
+                .foregroundStyle(unknown ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.danger))
+                .accessibilityIdentifier("room.problem")
+        } else if let repeated = room.repeated {
+            Label(repeated, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("room.repeated")
+        }
+    }
+}
+
 /// The agents an @ being typed may name, above a room's message box: one tap writes its handle.
 struct MentionChoices: View {
     @Binding var draft: String

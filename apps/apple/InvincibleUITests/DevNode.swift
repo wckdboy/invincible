@@ -180,6 +180,9 @@ struct DevNode {
         _ = try fetch("name?name=\(named)", method: "POST")
     }
 
+    /// The next answer of the node's at `path` lost on its way back: it did what it was asked, and the app never hears.
+    func lose(_ path: String) throws { _ = try fetch("lose?path=\(path)", method: "POST") }
+
     /// --heavy's Designer, whose task the chat gave, with a repository or without: with one, what that task changed is read.
     func repository(_ on: Bool) throws { _ = try fetch("repository?on=\(on ? 1 : 0)", method: "POST") }
 

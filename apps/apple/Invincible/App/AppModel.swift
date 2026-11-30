@@ -82,6 +82,7 @@ struct PairedNode: Codable, Equatable, Sendable {
             let store = KeptTable.Store.here
             let kept = store?.load(for: node)
             Self.mark("kept read")
+            Once.forget()
             phase = .paired(Session(key: key, node: node, kept: kept, keeping: store))
             Self.mark("session made")
         } catch {
@@ -94,6 +95,7 @@ struct PairedNode: Codable, Equatable, Sendable {
         // Another pairing's kept team goes: what is kept from now is this one's. So do the web apps' floors (WebBundle).
         KeptTable.Store.here?.forget()
         WebBundle.forgetFloors(device: key.device)
+        Once.forget()
         phase = .paired(Session(key: key, node: node, keeping: KeptTable.Store.here))
     }
 

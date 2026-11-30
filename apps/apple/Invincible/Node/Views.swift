@@ -16,6 +16,8 @@ struct WhoAmI: Decodable, Sendable, Equatable {
     let fleetName: String?
     /// What the primary is called, where the node names it (absent: unnamed, "Invincible"; Primary.name).
     var primaryName: String? = nil
+    /// How much of a change's key it takes (ChangeKey; absent from a node from before, which refuses one).
+    var changeKeys: Int? = nil
     /// Asked with a challenge: the node's proof that it is the node `node` names (NodeProof; absent from a node from before it).
     var proof: String? = nil
 }

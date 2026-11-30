@@ -61,9 +61,7 @@ struct RoomView: View {
                 if !writing.isEmpty {
                     WritingLine(words: "\(writing.joined(separator: ", ")) \(writing.count > 1 ? "are" : "is") writing…")
                 }
-                if let problem = problem ?? room.problem {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Color.danger)
-                }
+                RoomNote(room: room, problem: problem)
             }
             .padding(.horizontal, Metrics.margin)
             .padding(.vertical, Space.s3)
@@ -113,7 +111,7 @@ struct RoomView: View {
             }
         }
         .sheet(isPresented: $giving) {
-            GiveTaskSheet(name: name, members: members.map { ($0.id, $0.name) }) { title, goal, gates, assignee, budget in
+            GiveTaskSheet(name: name, members: members.map { ($0.id, $0.name) }, edited: { room.giving.edited() }) { title, goal, gates, assignee, budget in
                 try await room.give(title: title, goal: goal, gates: gates, assignee: assignee, budgetUsd: budget, with: session.client)
             }
         }

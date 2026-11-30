@@ -25,6 +25,8 @@ struct GiveSheet: View {
     @State private var working = false
     @State private var problem: String?
     @State private var given: Given?
+    /// Given once, however often Give is pressed; its words edited, another task (Once).
+    @State private var giving = Once()
 
     var body: some View {
         NavigationStack {
@@ -47,6 +49,7 @@ struct GiveSheet: View {
             }
         }
         .sheetSize(width: 560, height: 640)
+        .onChange(of: [goal, title, gates, budget, repository, desktop ? "desktop" : ""]) { giving.edited() }
     }
 
     private var form: some View {
@@ -149,7 +152,7 @@ struct GiveSheet: View {
         working = true
         defer { working = false }
         do {
-            let given = try await session.client.post("/api/team/give", input, as: Given.self)
+            let given = try await session.client.once(giving, "/api/team/give", input, as: Given.self).value
             self.given = given
             problem = nil
             await session.reread(["team"])

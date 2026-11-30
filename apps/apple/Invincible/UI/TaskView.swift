@@ -35,7 +35,7 @@ import SwiftUI
 
     init(task: TeamTask) {
         id = task.id
-        room = AgentRoom(room: task.room)
+        room = AgentRoom(room: task.room, task: task.id)
     }
 
     private struct Page: Decodable {
@@ -501,6 +501,8 @@ private struct TaskThreadView: View {
                 }
                 .padding(.vertical, Space.s4)
             }
+            // (A word of yours from its box that didn't go, may have gone, or had gone already.)
+            RoomNote(room: thread.room)
         }
     }
 
@@ -607,7 +609,7 @@ private struct TaskThreadView: View {
                             try await session.steer(task: task.id, text)
                             return true
                         } catch {
-                            answers.trouble = "It wasn't steered: \(error.localizedDescription)"
+                            answers.trouble = Unknown.because("It wasn't steered", error)
                             return false
                         }
                     }
@@ -887,7 +889,7 @@ private struct SteerComposer: View {
                     .foregroundStyle(.secondary)
             }
             ComposerBox(composing: composing, wide: !typeSize.isAccessibilitySize) {
-                TextField("Tell \(name)…", text: $room.draft, axis: .vertical)
+                TextField("Tell \(name)…", text: $room.typed, axis: .vertical)
                     .plainField()
                     .lineLimit(1...8)
                     .focused(composing)
@@ -923,7 +925,7 @@ private struct SteerComposer: View {
     private func deliver(_ how: ComposerWords.Action) {
         let words = text
         guard !words.isEmpty, !sending else { return }
-        if how == .steer {
+        if (room.wentAs(words) ?? how) == .steer {
             guard !long, room.outbox.carried.isEmpty, !room.outbox.going else { return }
             sending = true
             Task {
