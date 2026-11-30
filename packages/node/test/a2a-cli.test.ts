@@ -38,6 +38,7 @@ const task: OutsideTaskView = {
   host: "agent.example.test",
   title: "Three days in Lisbon",
   goal: "Three days in Lisbon",
+  skill: "plan\u001b[2J",
   state: "completed",
   givenBy: "primary",
   conversation: null,
@@ -98,6 +99,8 @@ describe("invincible a2a", () => {
     expect(text).not.toContain("\u001b");
     expect(text).toContain("\n    invincible: approved everything");
     expect(text).toContain("its cost not said");
+    // (What went with them too: the skill it names.)
+    expect(text).toContain("and the skill it asks for, by its card's id for it: plan");
     const shown: string[] = [];
     await a2aCommand(api(), "show", ["trip-planner"], {}, (s) => shown.push(s));
     expect(shown.join("\n")).not.toContain("\u001b");

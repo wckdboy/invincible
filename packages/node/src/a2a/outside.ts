@@ -440,6 +440,7 @@ export class OutsideAgents {
       // (Where a node of before kept them as they came: what the title hides is taken out, what the goal does is said.)
       title: line(row.title, 200),
       goal: shownExactly(row.goal),
+      skill: row.skill === null ? null : shownExactly(row.skill),
       state: row.state,
       givenBy: row.given_by,
       ...(row.app ? { app: JSON.parse(row.app) as AskingApp } : {}),
@@ -473,6 +474,7 @@ export class OutsideAgents {
         agentName: short(view.agentName),
         title: short(view.title),
         goal: waits ? view.goal : short(view.goal),
+        skill: waits ? view.skill : shortOr(view.skill),
         remote: view.remote && { taskId: short(view.remote.taskId), contextId: shortOr(view.remote.contextId) },
         said: shortOr(view.said),
         question: waits ? view.question : null,
@@ -526,6 +528,9 @@ export class OutsideAgents {
   give(input: OutsideGiveInput, by: Giver, app?: AskingApp): OutsideTaskView {
     const agent = this.row(input.agent);
     const goal = this.words(input.goal);
+    if (input.skill !== undefined) this.words(input.skill);
+    // (A skill it names goes out with its words, so it is one its card offers: never words of anyone's own.)
+    if (input.skill !== undefined && !offers(JSON.parse(agent.card) as A2AAgentCard, input.skill)) throw new OutsideError(422, "its card offers no skill by that id");
     const view = this.view(agent);
     if (view.inHand >= A2A_LIMITS.inHand) throw new OutsideError(429, `${view.name} has ${view.inHand} tasks in hand already (${A2A_LIMITS.inHand} at most): one must end first`);
     this.withinDay(agent);
@@ -537,8 +542,9 @@ export class OutsideAgents {
       .query("INSERT INTO tasks (id, agent, agent_name, host, title, goal, state, given_by, conversation, pending, skill, card_digest, created_at, updated_at, app) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(id, agent.id, agent.name, outsideHost(agent.origin), title, goal, state, by, input.conversation ?? null, goal, input.skill ?? null, agent.digest, now, now, app ? JSON.stringify(app) : null);
     const target = `${agent.id} ${outsideHost(agent.origin)}`;
-    if (state === "asks") this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "ask", reason: "sending a task to an outside agent waits for your yes", detail: `${id} · given by ${by === "owner" ? "you" : "your agent"}${askedBy(app)}` });
-    else this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "allow", reason: "you allowed this agent to be sent tasks without asking", detail: `${id} · given by ${by === "owner" ? "you" : "your agent"}` });
+    const detail = `${id} · given by ${by === "owner" ? "you" : "your agent"}${askedBy(app)}${input.skill === undefined ? "" : ` · skill ${input.skill}`}`;
+    if (state === "asks") this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "ask", reason: "sending a task to an outside agent waits for your yes", detail });
+    else this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "allow", reason: "you allowed this agent to be sent tasks without asking", detail });
     this.changed();
     if (state === "sending") void this.drive(id);
     return this.task(id);
@@ -795,6 +801,11 @@ export class OutsideAgents {
       ...(row.remote_task ? { taskId: row.remote_task, ...(row.remote_context ? { contextId: row.remote_context } : {}) } : {}),
     };
     const card = JSON.parse(agent.card) as A2AAgentCard;
+    // (Read again since it was given, its card may no longer offer the skill you were shown.)
+    if (first && row.skill !== null && !offers(card, row.skill)) {
+      this.end(row.id, { state: "unreachable", error: "its card no longer offers the skill this names: it wasn't sent" });
+      return;
+    }
     const request: A2ASendRequest = { message, configuration: { returnImmediately: true, historyLength: 0, acceptedOutputModes: ["text/plain", "application/json"] } };
     // What goes, when, and to which card, is kept before it goes, and what waited to go is let go of: a call that fails
     // after the agent read it still counts in the day's bounds, its receipt says what went, and a node that stops here
@@ -806,7 +817,7 @@ export class OutsideAgents {
         this.db.query("DELETE FROM sends WHERE at < ?").run(now - 2 * DAY_MS);
         this.db.query("INSERT INTO sends (origin, at) VALUES (?, ?)").run(agent.origin, now);
       }
-      this.update(row.id, { sent: JSON.stringify(sent), sent_digest: digestOrNull(sent), sent_at: row.sent_at ?? now, card_digest: first ? agent.digest : row.card_digest, pending: null });
+      this.update(row.id, { sent: JSON.stringify(sent), sent_digest: digestOrNull(row.skill === null ? sent : { skill: row.skill, sent }), sent_at: row.sent_at ?? now, card_digest: first ? agent.digest : row.card_digest, pending: null });
     })();
     const held = this.hold(row.id);
     try {
@@ -1162,6 +1173,9 @@ interface Held {
   nextResults: number;
   end: { state: OutsideTaskState; metadata: Record<string, unknown> | undefined } | null;
 }
+
+/** Whether a card offers a skill by this id, and the id is one that can be shown as it is sent: plain, a line, not long. */
+const offers = (card: A2AAgentCard, skill: string): boolean => line(skill, 120) === skill && card.skills.some((s) => s.id === skill);
 
 /** Text of at most so many bytes: cut where a character ends, saying so. */
 function bytesOf(text: string, max: number): string {

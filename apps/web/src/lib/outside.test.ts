@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { OutsideTaskView } from "@invincible/core/a2a-words";
 import { givenHead, givenRows } from "./given.ts";
-import { outsideAsks, outsideAskWords, outsideCalled, outsideEcho, outsideGivenBy, outsideGivenRow, outsideLine, outsideUnsendable, outsideWho, signatureWords } from "./outside.ts";
+import { outsideAsks, outsideAskWords, outsideCalled, outsideEcho, outsideGivenBy, outsideGivenRow, outsideLine, outsideSent, outsideUnsendable, outsideWho, signatureWords } from "./outside.ts";
 
 const task = (over: Partial<OutsideTaskView> = {}): OutsideTaskView => ({
   id: "ot_abcdefghijkl",
@@ -10,6 +10,7 @@ const task = (over: Partial<OutsideTaskView> = {}): OutsideTaskView => ({
   host: "agent.example.test",
   title: "Three days in Lisbon",
   goal: "Three days in Lisbon",
+  skill: null,
   state: "working",
   givenBy: "primary",
   conversation: "cv_1",
@@ -67,6 +68,11 @@ describe("outside agents in the app", () => {
     for (const char of "❛❜❝❞❟❠❮❯″‴⁗‵‶‷′ʹʺʻʼʽˊˋ˝ˮ˶״׳՚ߴߵ´`ʹ΄᾽᾿`´῾〃Ꞌꞌ🙶🙷🙸〝〞〟＂") expect([char, outsideCalled(`a${char} at your.bank`)]).toEqual([char, "Outside agent “a' at your.bank”"]);
     for (const two of ["''", "’’", "`´", "'’\"", "′′", "ʼʼ"]) expect([two, outsideCalled(`a${two} at your.bank`)]).toEqual([two, "Outside agent “a' at your.bank”"]);
     expect([outsideCalled("D’Arcy O'Neil"), outsideCalled("研究員"), outsideCalled("5 < 6 & (7)")]).toEqual(["Outside agent “D'Arcy O'Neil”", "Outside agent “研究員”", "Outside agent “5 < 6 & (7)”"]);
+  });
+
+  test("what goes is said whole: the skill a task names goes with its words, so it is said with them (S1)", () => {
+    expect(outsideSent(task())).toEqual({ head: "Sent, exactly (given by your agent)", skill: null });
+    expect(outsideSent(task({ givenBy: "owner", skill: "plan" }))).toEqual({ head: "Sent, exactly (given by you)", skill: "And the skill it asks for, by its card's id for it: plan" });
   });
 
   test("what waits on you, in words that say whose words follow", () => {

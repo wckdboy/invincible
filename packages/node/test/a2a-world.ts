@@ -38,6 +38,8 @@ interface Task {
 
 export interface WorldOptions {
   name?: string;
+  /** Its skills' ids on its card (one, "plan", unless said). */
+  skills?: string[];
   /** Its words of itself on its card. */
   description?: string;
   version?: string;
@@ -104,7 +106,7 @@ export function startWorld(options: WorldOptions = {}): World {
       capabilities: options.streaming ? { streaming: true } : {},
       defaultInputModes: ["text/plain"],
       defaultOutputModes: ["text/plain", "application/json"],
-      skills: [{ id: "plan", name: "Plan a trip", description: "Plans a trip from what you say.", tags: ["travel"], examples: ["Three days in Lisbon"] }],
+      skills: (options.skills ?? ["plan"]).map((id) => ({ id, name: "Plan a trip", description: "Plans a trip from what you say.", tags: ["travel"], examples: ["Three days in Lisbon"] })),
       ...(options.bearer ? { securitySchemes: { bearer: { httpAuthSecurityScheme: { scheme: "Bearer" } } }, securityRequirements: [{ schemes: { bearer: { list: [] } } }] } : {}),
     };
     if (!keys) return base;

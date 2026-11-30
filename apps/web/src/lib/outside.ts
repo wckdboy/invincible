@@ -23,6 +23,12 @@ export function outsideUnsendable(words: string): { why: string; without: string
   return unseen.length ? { why: `That holds characters that can't be seen (${unseenNamed(unseen)}). Exactly what you see is what's sent.`, without: text } : null;
 }
 
+/** What goes (or went) of a task, said whole: its words are under this, and the skill it names is said with them. */
+export const outsideSent = (task: Pick<OutsideTaskView, "givenBy" | "skill" | "app">): { head: string; skill: string | null } => ({
+  head: `Sent, exactly (${outsideGivenBy(task)})`,
+  skill: task.skill ? `And the skill it asks for, by its card's id for it: ${task.skill}` : null,
+});
+
 /** Its card's signature, in a word and a sentence: green only where it was checked against a key at its own origin. */
 export function signatureWords(signature: OutsideSignature): { word: string; tone: "ok" | "warn"; detail: string } {
   if (signature.state === "verified") return { word: "Signed", tone: "ok", detail: `Its card is signed (${signature.alg}) by a key published at its own address, checked when it was read, and pinned: a card signed by another key is refused.` };

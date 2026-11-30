@@ -26,7 +26,7 @@ export function appAskLines(task: TeamTask, snapshot: Pick<TeamSnapshot, "agents
 /** The whole of what would go to an outside agent in an app's words, or null (no app's). */
 export function outsideAskLines(task: OutsideTaskView): string[] | null {
   const ask = outsideAppAsk(task, outsideInWords(task.agentName));
-  return ask && [`${plainLine(ask.line)}: ${plainLine(task.title)}`, plainLine(ask.note), ...within(shownExactly(task.goal))];
+  return ask && [`${plainLine(ask.line)}: ${plainLine(task.title)}`, plainLine(ask.note), ...within(shownExactly(task.goal)), ...(task.skill ? [`And the skill it asks for, by its card's id for it: ${shownExactly(task.skill)}`] : [])];
 }
 
 /** The whole of an app's call that waits, or null (no app's): what it would call, and everything it would send. */

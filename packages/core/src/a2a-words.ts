@@ -133,8 +133,8 @@ export interface OutsideArtifactView {
 
 /** What a task given to an outside agent proved and cost, as far as it is known. */
 export interface OutsideReceipt {
-  /** SHA-256 of what was sent (the goal and every answer, in order; null: nothing yet), and of what came back (its
-   * artifacts, canonical), each taken once, as it happened, and kept. */
+  /** SHA-256 of what was sent (the goal and every answer, in order, and the skill named with them; null: nothing yet), and
+   * of what came back (its artifacts, canonical), each taken once, as it happened, and kept. */
   sent: string | null;
   got: string | null;
   /** Why a digest is missing where one would be (what came back couldn't be digested), or null. */
@@ -154,8 +154,9 @@ export interface OutsideTaskView {
   agentName: string;
   host: string;
   title: string;
-  /** Exactly what was (or will be) sent. */
+  /** Exactly what was (or will be) sent: its words, and the skill it names with them (its card's id for it), if it does. */
   goal: string;
+  skill: string | null;
   state: OutsideTaskState;
   /** Who gave it: you, or your agent on its own word. */
   givenBy: "owner" | "primary";

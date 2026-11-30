@@ -63,6 +63,7 @@ export function taskLine(t: OutsideTaskView): string {
 function showTask(t: OutsideTaskView, print: (s: string) => void): void {
   print(taskLine(t));
   print(`  sent, exactly:\n${shownExactly(t.goal).split("\n").map((l) => `    ${l}`).join("\n")}`);
+  if (t.skill) print(`  and the skill it asks for, by its card's id for it: ${shownExactly(t.skill)}`);
   if (t.said) print(`  it said (its words, not Invincible's):\n${indent(t.said)}`);
   if (t.question) print(`  it asks you (answer with invincible a2a answer ${t.id} "…"):\n${indent(t.question)}`);
   if (t.signIn) print(`  it needs you to sign in${t.signIn.url ? ` at ${t.signIn.url}` : ""} (then invincible a2a signed-in ${t.id}):\n${indent(t.signIn.what)}`);

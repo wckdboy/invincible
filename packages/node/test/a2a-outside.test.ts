@@ -7,7 +7,7 @@ import { newNodeIdentity } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import type { LedgerEntryInput } from "@invincible/sandbox";
 import { OutsideAgents, OutsideError } from "../src/a2a/outside.ts";
-import { startWorld, type World } from "./a2a-world.ts";
+import { digestOf, startWorld, type World } from "./a2a-world.ts";
 
 /*
  * Outside agents as delegates (A2A slice 1), against the in-process reference agent (a2a-world.ts, built from the spec):
@@ -149,6 +149,49 @@ describe("a task given to an outside agent", () => {
     const plain = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
     await settle(outside, plain.id);
     expect(JSON.stringify(w.taken.at(-2)!.body)).not.toContain("skill");
+  });
+
+  test("a skill it names is one its card offers, plain, and nothing that looks like a key: it goes out with your words, so it is held to what they are (S1)", async () => {
+    // (Shaped as a key is, made here: no such key.)
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    const w = world();
+    w.options.skills = ["plan", token, "bad\u202eid", " padded ", "no\u00a0break", "two\nlines", "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}"];
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
+    expect(() => outside.give({ agent: "trip-planner", goal: "Three days in Lisbon", skill: "bad\u202eid" }, "primary")).toThrow(/can't be seen \(U\+202E\)/);
+    // (Nor one its card calls so, which isn't shown as it is sent.)
+    for (const skill of ["nothing", "Plan", "padded", " padded ", "no\u00a0break", "two\nlines", "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}"]) expect(() => outside.give({ agent: "trip-planner", goal: "Three days in Lisbon", skill }, "primary")).toThrow(/offers no skill/);
+    // (Even where its card calls a skill so: a card can be written to draw one out.)
+    expect(() => outside.give({ agent: "trip-planner", goal: "Three days in Lisbon", skill: token }, "primary")).toThrow(/looks like it holds a key/);
+    expect(outside.tasks()).toEqual([]);
+    await outside.tick({ force: true });
+    expect(w.taken.filter((t) => t.path === "/rpc")).toEqual([]);
+  });
+
+  test("a skill it names is in the ask, the list, the ledger and the receipt, and goes only where its card still offers it as it goes (S1)", async () => {
+    const w = world();
+    const { outside, ledger } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon", skill: "plan" }, "primary");
+    expect([given.skill, outside.tasks()[0]!.skill]).toEqual(["plan", "plan"]);
+    expect(ledger.find((l) => l.resource === "a2a" && l.verdict === "ask")!.detail).toContain("skill plan");
+    outside.decide({ task: given.id, approve: true }, "owner");
+    const done = await settle(outside, given.id);
+    // (Its receipt is of all that went; one that named no skill is of its words alone, as ever.)
+    expect(done.receipt.sent).toBe(digestOf({ skill: "plan", sent: ["Three days in Lisbon"] }));
+    const plain = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
+    outside.decide({ task: plain.id, approve: true }, "owner");
+    expect((await settle(outside, plain.id)).receipt.sent).toBe(digestOf(["Three days in Lisbon"]));
+    expect(outside.task(plain.id).skill).toBeNull();
+    // (Its card read again before your yes: the skill you were shown is gone.)
+    const late = outside.give({ agent: "trip-planner", goal: "And back", skill: "plan" }, "primary");
+    w.options.skills = ["other"];
+    await outside.refresh("trip-planner");
+    const before = w.taken.filter((t) => t.path === "/rpc").length;
+    outside.decide({ task: late.id, approve: true }, "owner");
+    expect(await settle(outside, late.id)).toMatchObject({ state: "unreachable", error: expect.stringContaining("no longer offers the skill"), receipt: { sent: null } });
+    expect(w.taken.filter((t) => t.path === "/rpc").length).toBe(before);
   });
 
   test("sending is outward: it asks you, and nothing leaves until you say yes", async () => {

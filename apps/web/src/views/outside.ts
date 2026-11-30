@@ -1,6 +1,6 @@
 import { A2A_LIMITS, type A2AServeStatus, type OutsideAgentView, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a-words";
 import { type Ctx, errorMessage } from "../context.ts";
-import { outsideAskWords, outsideCalled, outsideEcho, outsideGivenBy, outsideLine, outsideUnsendable, signatureWords } from "../lib/outside.ts";
+import { outsideAskWords, outsideCalled, outsideEcho, outsideLine, outsideSent, outsideUnsendable, signatureWords } from "../lib/outside.ts";
 import { relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, field, list, listRow, section, switchControl } from "../ui/controls.ts";
 import { confirmAction, openSheet } from "../ui/dialog.ts";
@@ -18,6 +18,12 @@ import { toast } from "../ui/toast.ts";
 /** An outside agent's face: the same for all of them, so none passes for one of yours. */
 export function outsideFace(size = 24): HTMLElement {
   return h("span", { class: "outside-face", style: `--outside-size: ${size}px`, "aria-hidden": "true" }, icon("globe", { size: Math.round(size * 0.58) }));
+}
+
+/** The skill a task names, under its words: it goes with them. */
+function withSkill(task: OutsideTaskView): HTMLElement | null {
+  const { skill } = outsideSent(task);
+  return skill ? h("p", { class: "meta outside-skill" }, skill) : null;
 }
 
 /** Its words, quoted: never markup, never Invincible's. */
@@ -311,7 +317,7 @@ export function openOutsideTask(ctx: Ctx, id: string): void {
       body,
       h("header", { class: "outside-head" }, outsideFace(40), h("div", { class: "outside-head-text" }, h("h3", {}, task.title), h("p", { class: "meta" }, `${task.agentName} · `, h("span", { class: "tech" }, task.host), ` · ${outsideStateWords(task.state)}`))),
       outsideAskBody(ctx, task),
-      h("div", { class: "stack tight" }, h("p", { class: "eyebrow" }, `Sent, exactly (${outsideGivenBy(task)})`), quoted(task.goal)),
+      h("div", { class: "stack tight" }, h("p", { class: "eyebrow" }, outsideSent(task).head), quoted(task.goal), withSkill(task)),
       task.said && task.state !== "input-required" ? h("div", { class: "stack tight" }, h("p", { class: "eyebrow" }, "It said (its words)"), quoted(task.said)) : null,
       ...task.artifacts.map((artifact) =>
         h(
@@ -368,6 +374,8 @@ export function outsideAskBody(ctx: Ctx, task: OutsideTaskView): HTMLElement | n
   const parts: Child[] = [h("p", {}, words.lede)];
   if (task.state === "asks") {
     parts.push(quoted(task.goal));
+    const named = withSkill(task);
+    if (named) parts.push(named);
     if (admin)
       parts.push(
         h(
