@@ -41,6 +41,9 @@ const schemeOf = (url: URL): string => url.protocol.slice(0, -1);
  */
 const asWritten = (raw: string, url: URL): boolean => url.href === raw || url.origin === raw;
 
+/** What is said of an https address a browser would write another way. */
+const NOT_AS_WRITTEN = "it isn't written as a browser writes it (https://host/path)";
+
 /** An app's own scheme in its one form: `scheme://host/path`, and a query it may have, exactly as they are written back. */
 function strictApp(raw: string, url: URL): boolean {
   if (url.href !== raw || url.port || raw.endsWith("?")) return false;
@@ -61,7 +64,7 @@ export function redirectProblem(raw: string, schemes: readonly string[] = APP_SC
   if (url.hash || raw.includes("#")) return "it has a fragment";
   if (url.username || url.password || /^[a-z]+[a-z0-9+.-]*:\/\/[^/?]*@/i.test(raw)) return "it carries credentials";
   if (raw.includes("*")) return "it has a wildcard";
-  if (scheme === "https") return asWritten(raw, url) ? null : "it isn't written as a browser writes it (https://host/path)";
+  if (scheme === "https") return asWritten(raw, url) ? null : NOT_AS_WRITTEN;
   if (scheme === "http") return LOOPBACK_REDIRECT.test(raw) ? null : "plain http is taken only at this computer's own address (localhost, 127.0.0.1, [::1])";
   return strictApp(raw, url) ? null : `an app's own address is ${scheme}://host/path, exactly as it is written back`;
 }
@@ -76,12 +79,13 @@ export function returnProblem(raw: string, schemes: readonly string[] = APP_SCHE
 
 /**
  * What a client's redirects come to (a registration's, a metadata document's). One with an app's own scheme that isn't
- * on the list is left out, never used (RFC 7591 §3.2.1: what a server registers, its answer says); anything else that
- * can't be one, or nothing left, refuses them all.
+ * on the list, and an https one written another way than a browser does, is left out, named and never used (RFC 7591
+ * §3.2.1: what a server registers, its answer says); anything else that can't be one, or nothing left, refuses them all.
  */
-export function redirectsKept(uris: readonly string[], schemes: readonly string[] = APP_SCHEMES): { kept: string[]; problem: string | null } {
+export function redirectsKept(uris: readonly string[], schemes: readonly string[] = APP_SCHEMES): { kept: string[]; left: string[]; problem: string | null } {
   const kept: string[] = [];
-  let left: string | null = null;
+  const left: string[] = [];
+  let why: string | null = null;
   for (const uri of uris) {
     const problem = redirectProblem(uri, schemes);
     if (problem === null) {
@@ -89,10 +93,11 @@ export function redirectsKept(uris: readonly string[], schemes: readonly string[
       continue;
     }
     const url = parsed(uri);
-    if (!url || NOT_AN_APP.has(schemeOf(url)) || schemes.includes(schemeOf(url))) return { kept: [], problem };
-    left ??= problem;
+    if (!url || (problem !== NOT_AS_WRITTEN && (NOT_AN_APP.has(schemeOf(url)) || schemes.includes(schemeOf(url))))) return { kept: [], left: [], problem };
+    left.push(uri);
+    why ??= problem;
   }
-  return kept.length ? { kept, problem: null } : { kept, problem: left ?? "it names none" };
+  return { kept, left, problem: kept.length ? null : (why ?? "it names none") };
 }
 
 /** Whether a page may open this at the end (a redirect with the code or the refusal in its query). */

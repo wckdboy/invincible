@@ -16,14 +16,16 @@ const SITE = "https://app.example.test/cb";
 const VERIFIER = "v".repeat(48);
 const CHALLENGE = createHash("sha256").update(VERIFIER).digest("base64url");
 
-/** Apps' own schemes, none of them on the list: left out where something usable is beside them. */
+/** Apps' own schemes, none of them on the list, and https written another way: left out where something usable is beside them. */
 const LEFT_OUT = [
   "cursor:opaque", "cursor:/cb", "cursor:///cb", "cursor://h/../x", "cursor://h/%2e%2e/x", "cursor://h/a//b", "cursor://h/*", "cursor://*/cb",
   "cursor://anysphere.cursor-mcp/oauth/callback", "vscode://vendor.ext/cb", "vscode-insiders://vendor.ext/cb", "windsurf://h/cb", "zed://h/cb",
   "facetime:x", "shell:x", "ssh://h", "ms-settings:x", "x-apple.systempreferences:x",
+  // https, written another way than a browser does.
+  "https://APP.example.test/cb", "https://app.example.test:443/cb", "https://app.example.test%2eevil.example.test/cb", "https://app.example.test/a/../cb",
 ];
 /** What no app returns to: they refuse the whole client. */
-const REFUSED = ["javascript:alert(1)", "data:text/html,x", "intent://h/x", "https://*.example.test/cb", "https://app.example.test/*", "http://127.0.0.1:5000/*", "http://app.example.test/cb", "https://u:p@app.example.test/cb", "https://app.example.test/cb#f", "https:///app.example.test@evil.example.test/cb", "https:////app.example.test:x@evil.example.test/cb", "https://app.example.test%2eevil.example.test/cb"];
+const REFUSED = ["javascript:alert(1)", "data:text/html,x", "intent://h/x", "https://*.example.test/cb", "https://app.example.test/*", "http://127.0.0.1:5000/*", "http://app.example.test/cb", "https://u:p@app.example.test/cb", "https://app.example.test/cb#f", "https:///app.example.test@evil.example.test/cb", "https:////app.example.test:x@evil.example.test/cb"];
 
 function world(redirects: string[] = [SITE]) {
   const clock = { now: Date.UTC(2026, 10, 30, 12) };
@@ -54,8 +56,13 @@ describe("a registration", () => {
     const w = world();
     for (const uri of LEFT_OUT) {
       const answer = await w.register([uri, SITE, "http://localhost:8787/callback"]);
-      expect([uri, answer.status, ((await answer.json()) as { redirect_uris: string[] }).redirect_uris]).toEqual([uri, 201, [SITE, "http://localhost:8787/callback"]]);
+      const body = (await answer.json()) as { redirect_uris: string[]; redirect_uris_left_out?: string[] };
+      expect([uri, answer.status, body.redirect_uris, body.redirect_uris_left_out]).toEqual([uri, 201, [SITE, "http://localhost:8787/callback"], [uri]]);
     }
+  });
+
+  test("with all of them usable, nothing is said to be left out", async () => {
+    expect(await (await world().register([SITE])).json()).not.toHaveProperty("redirect_uris_left_out");
   });
 
   test("with nothing usable left, or naming what no app returns to, it is refused whole, saying what to use", async () => {
@@ -91,7 +98,7 @@ describe("an authorization", () => {
       const w = world([uri, SITE]);
       const answer = await w.authorize(uri);
       expect([uri, answer.status, answer.headers.get("location")]).toEqual([uri, 400, null]);
-      expect(await answer.text()).toContain("an app uses https, or an address on this computer");
+      expect(await answer.text()).toContain(uri.startsWith("https") ? "written as a browser writes it" : "an app uses https, or an address on this computer");
       const registered = (await (await w.register([uri, SITE])).json()) as { client_id: string };
       expect([uri, (await w.authorize(uri, registered.client_id)).status, (await w.authorize(SITE, registered.client_id)).status]).toEqual([uri, 400, 303]);
     }

@@ -473,7 +473,7 @@ export class AuthServer {
     // What a document must hold, and must not (MCP 2026-07-28, client registration; the document's own draft, §4.1).
     if (!meta.client_name || !clientWords(meta.client_name)) throw new Error("its metadata document gives no client_name");
     if ("client_secret" in meta || "client_secret_expires_at" in meta || /^client_secret/.test(meta.token_endpoint_auth_method ?? "")) throw new Error("its metadata document names a shared secret, which one can't hold");
-    // An app's own scheme in it is ignored, where something usable is beside it (core's redirectsKept).
+    // An app's own scheme in it, and an https address written another way, is ignored, where something usable is beside it (core's redirectsKept).
     const { kept: redirects, problem } = redirectsKept(meta.redirect_uris);
     if (problem) throw new Error(`a redirect it names can't be one: ${problem}`);
     const client: AuthClient = { id: url, kind: "metadata", name: nameOf(meta), redirectUris: redirects };
@@ -520,8 +520,9 @@ export class AuthServer {
     } catch {
       return json({ error: "invalid_client_metadata", error_description: "a registration is JSON with redirect_uris, within 16 KB and 16 levels deep" }, 400);
     }
-    // What is registered is what its answer says (RFC 7591 §3.2.1): an app's own scheme is left out of it.
-    const { kept: redirects, problem } = redirectsKept(meta.redirect_uris);
+    // What is registered is what its answer says (RFC 7591 §3.2.1): an app's own scheme, and an https address written another
+    // way than a browser does, is left out of it, and named.
+    const { kept: redirects, left, problem } = redirectsKept(meta.redirect_uris);
     if (problem) return json({ error: "invalid_redirect_uri", error_description: `that redirect can't be one: ${problem}` }, 400);
     if (meta.grant_types?.some((g) => g !== "authorization_code" && g !== "refresh_token")) return json({ error: "invalid_client_metadata", error_description: "only authorization_code and refresh_token" }, 400);
     if (meta.response_types?.some((r) => r !== "code")) return json({ error: "invalid_client_metadata", error_description: "only the code response type" }, 400);
@@ -532,7 +533,7 @@ export class AuthServer {
     const count = this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM oauth_clients").get()!.n;
     if (count > OAUTH_LIMITS.registeredMax) this.db.query("DELETE FROM oauth_clients WHERE id IN (SELECT id FROM oauth_clients WHERE used_at IS NULL ORDER BY created_at LIMIT ?)").run(count - OAUTH_LIMITS.registeredMax);
     return json(
-      { client_id: id, client_id_issued_at: Math.floor(now / 1000), ...kept, grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" },
+      { client_id: id, client_id_issued_at: Math.floor(now / 1000), ...kept, ...(left.length ? { redirect_uris_left_out: left } : {}), grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" },
       201,
     );
   }

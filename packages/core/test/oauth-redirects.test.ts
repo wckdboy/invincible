@@ -38,7 +38,19 @@ describe("a redirect", () => {
   });
 
   test("https is taken as a browser writes it and no other way: no credentials however many slashes, no other spelling of its host", () => {
-    for (const no of DISGUISED) expect([no, redirectProblem(no) === null, returnProblem(no) === null, mayOpen(no), redirectsKept(["https://app.example.test/cb", no]).kept]).toEqual([no, false, false, false, []]);
+    for (const no of DISGUISED) expect([no, redirectProblem(no) === null, returnProblem(no) === null, mayOpen(no)]).toEqual([no, false, false, false]);
+  });
+
+  // The third review's L5: one of a client's written some other way refused its whole registration.
+  test("one of a client's that is written another way is left out, and named; one with credentials refuses them all", () => {
+    const https = "https://app.example.test/cb";
+    for (const no of DISGUISED) {
+      const credentials = no.includes("@");
+      expect([no, redirectsKept([https, no])]).toEqual([no, credentials ? { kept: [], left: [], problem: redirectProblem(no) } : { kept: [https], left: [no], problem: null }]);
+      expect([no, redirectsKept([no])]).toEqual([no, { kept: [], left: credentials ? [] : [no], problem: redirectProblem(no) }]);
+    }
+    expect(redirectsKept([https, "https://*.example.test/cb"]).kept).toEqual([]);
+    expect(redirectsKept([https, "https://APP.example.test/cb#f"]).kept).toEqual([]);
   });
 
   test("a native app's document may leave its port out (RFC 8252 §7.3); where it returns names one", () => {
@@ -70,9 +82,10 @@ describe("what a client's redirects come to", () => {
     // (The three Cursor's staff say it registers at once.)
     expect(redirectsKept(["cursor://anysphere.cursor-mcp/oauth/callback", "https://www.cursor.example.test/agents/mcp/oauth/callback", "http://localhost:8787/callback"])).toEqual({
       kept: ["https://www.cursor.example.test/agents/mcp/oauth/callback", "http://localhost:8787/callback"],
+      left: ["cursor://anysphere.cursor-mcp/oauth/callback"],
       problem: null,
     });
-    for (const left of ["facetime:x", "shell:x", "ssh://h", "ms-settings:x", "x-apple.systempreferences:x", "cursor:opaque"]) expect([left, redirectsKept([left, https])]).toEqual([left, { kept: [https], problem: null }]);
+    for (const left of ["facetime:x", "shell:x", "ssh://h", "ms-settings:x", "x-apple.systempreferences:x", "cursor:opaque"]) expect([left, redirectsKept([left, https])]).toEqual([left, { kept: [https], left: [left], problem: null }]);
   });
 
   test("with nothing usable left, it is refused", () => {
@@ -81,11 +94,11 @@ describe("what a client's redirects come to", () => {
 
   test("what no app returns to refuses them all: a scheme that is no app's, or an address badly written", () => {
     for (const bad of ["javascript:alert(1)", "data:text/html,x", "intent://h/x", "file:///x", "vbscript:x", "blob:https://a.example.test/x", "http://app.example.test/cb", "https://*.example.test/cb", "https://app.example.test/cb#f", "https://u:p@app.example.test/cb", "not an address", "/cb"]) {
-      expect([bad, redirectsKept([https, bad])]).toEqual([bad, { kept: [], problem: redirectProblem(bad)! }]);
+      expect([bad, redirectsKept([https, bad])]).toEqual([bad, { kept: [], left: [], problem: redirectProblem(bad)! }]);
     }
     // One on the list, in another form than its one, too.
-    expect(redirectsKept([https, "example-app:opaque"], ONE)).toEqual({ kept: [], problem: redirectProblem("example-app:opaque", ONE)! });
-    expect(redirectsKept([https, "example-app://host/cb"], ONE)).toEqual({ kept: [https, "example-app://host/cb"], problem: null });
+    expect(redirectsKept([https, "example-app:opaque"], ONE)).toEqual({ kept: [], left: [], problem: redirectProblem("example-app:opaque", ONE)! });
+    expect(redirectsKept([https, "example-app://host/cb"], ONE)).toEqual({ kept: [https, "example-app://host/cb"], left: [], problem: null });
   });
 });
 

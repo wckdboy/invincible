@@ -1821,9 +1821,9 @@ internet, so it is off until you open it, and small.
   stay exact, the code is bound to the port asked, and where it returns names one). One on the list, were there any, is
   taken in one form: `scheme://host/path` exactly as it is written back, with no port, dot or empty segment, or
   percent-encoding. A client that names an app's own scheme not on the list has it left out of what is registered
-  (Cursor's staff say it registers one beside its others), and its answer says what was kept; with nothing left, or
-  naming what no app returns to (`javascript:`, `data:`, plain http elsewhere), it is refused whole. Held at the
-  registration, the metadata document, the authorization and the return itself, and by the page before it opens it.
+  (Cursor's staff say it registers one beside its others), as has one whose https is written another way, and its answer
+  says what was kept and what was left out; with nothing left, or naming what no app returns to (`javascript:`, `data:`,
+  plain http elsewhere, an address with credentials), it is refused whole. Held at the registration, the metadata document, the authorization and the return itself, and by the page before it opens it.
   A failure before you are asked is a page of the node's, never a redirect, but for a client you allowed already, at that
   very redirect (RFC 9700 §4.11.2); every answer to a client carries its `state` and `iss` (RFC 9207). Each parameter is
   taken once: a repeated one is refused.
