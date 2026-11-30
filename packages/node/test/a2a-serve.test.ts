@@ -527,6 +527,22 @@ describe("what a caller's message becomes", () => {
     }
   });
 
+  test("cut off as it was asked, a message is never asked again: it is told that it may have been, in this node's fixed words", async () => {
+    const path = at();
+    let asks = 0;
+    const first = world({ path, dailyUsd: 10, throws: () => (asks++, first.server.close(), null) });
+    const said = (await (await first.say("good", "Fix it", { id: "m-1" })).json()) as any;
+    expect([said.error.code, asks, first.asked.length]).toEqual([-32603, 1, 1]);
+    const again = world({ path, dailyUsd: 10 });
+    for (let i = 0; i < 2; i++) {
+      const task = await again.send("good", "Fix it", { id: "m-1" });
+      expect(task.status).toMatchObject({ state: "TASK_STATE_FAILED", message: { parts: [{ text: "This node stopped as it was asked, so it may have been asked. Look with its owner before you ask it in a new message." }] } });
+    }
+    expect(again.asked).toEqual([]);
+    // (Another message is another task.)
+    expect((await again.send("good", "Fix it", { id: "m-2" })).status.state).toBe("TASK_STATE_SUBMITTED");
+  });
+
   test("a caller cancels its own task: the proposal, or your agent's work on it, is stopped", async () => {
     const w = world();
     for (const status of ["proposed", "running"] as const) {

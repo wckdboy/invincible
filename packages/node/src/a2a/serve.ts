@@ -617,6 +617,8 @@ export class A2AServer {
     if (push) this.pushRoom(grant);
     const id = randomUUID();
     const context = message.contextId ?? randomUUID();
+    // (Kept as asked before it is, so one this node stops in the middle of is never asked again: the same message is told so.)
+    this.db.query("INSERT INTO served (id, grant, message, context, agent, team_task, rejected, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)").run(id, grant.id, message.messageId, context, agent, REJECTED.unknown, this.now());
     const asked = this.asking(grant, () => apps.ask(grant, {
       agent,
       // (This node's own words: a stranger's first line would be read in your lists as your agent's.)
@@ -626,7 +628,7 @@ export class A2AServer {
       // would find none of these under this node's own), and what your agent is given, fenced as the app's.)
       goal: words,
     }));
-    this.db.query("INSERT INTO served (id, grant, message, context, agent, team_task, rejected, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(id, grant.id, message.messageId, context, agent, asked.ok ? asked.task.id : null, asked.ok ? null : asked.said, this.now());
+    this.db.query("UPDATE served SET team_task = ?, rejected = ? WHERE id = ?").run(asked.ok ? asked.task.id : null, asked.ok ? null : asked.said, id);
     if (!asked.ok) this.db.query("DELETE FROM served WHERE grant = ?1 AND rejected IS NOT NULL AND id NOT IN (SELECT id FROM served WHERE grant = ?1 AND rejected IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT ?2)").run(grant.id, SERVE_LIMITS.rejected);
     this.record(grant, agent, asked.ok ? "ask" : "deny", asked.ok ? "a connected app asked an agent you offer for a task: a proposal that waits for you" : "a connected app asked past what its grant allows", `SendMessage ${id}${asked.ok ? ` → ${asked.task.id} · $${budgetUsd}` : ""}`);
     this.changed();
@@ -662,7 +664,7 @@ export class A2AServer {
     const at = new Date(task?.updatedAt ?? row.created_at).toISOString();
     const status = (state: A2ATaskState, words: string) => ({ state, message: { messageId: `${row.id}-${state}`, role: "ROLE_AGENT", parts: [{ text: words }], taskId: row.id, contextId: row.context } satisfies A2AMessage, timestamp: at });
     const base = { id: row.id, contextId: row.context };
-    if (row.rejected) return { ...base, status: status("TASK_STATE_REJECTED", row.rejected) };
+    if (row.rejected) return { ...base, status: status(row.rejected === REJECTED.unknown ? "TASK_STATE_FAILED" : "TASK_STATE_REJECTED", row.rejected) };
     if (!task) return { ...base, status: status("TASK_STATE_FAILED", "Its task is no longer on this node.") };
     const state = stateOf(task);
     if (!A2A_TERMINAL.has(state)) return { ...base, status: status(state, STATUS[task.status]) };
@@ -950,7 +952,11 @@ const appCalled = (name: string): string => `${CONNECTED_APP} ${appName(plainLin
 const why = (error: unknown): string => plainLine(String((error as Error | null)?.message ?? error)).slice(0, 300);
 
 /** What a caller is told of an ask that wasn't taken: these words and no others. */
-const REJECTED = { limits: "It is past what this node's owner allows this app now.", failed: "It can't be taken now." } as const;
+const REJECTED = {
+  limits: "It is past what this node's owner allows this app now.",
+  failed: "It can't be taken now.",
+  unknown: "This node stopped as it was asked, so it may have been asked. Look with its owner before you ask it in a new message.",
+} as const;
 /** What a caller is told in place of what its agent said, where that looks like it holds a key. */
 const WITHHELD = "What it said is kept for this node's owner.";
 const EVENTS = "text/event-stream";
