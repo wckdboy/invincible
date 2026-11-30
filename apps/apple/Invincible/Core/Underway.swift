@@ -25,6 +25,9 @@ struct UnderwayView: Decodable, Sendable, Equatable {
 
     let tasks: [Task]
     let looks: [Look]
+    /// Every task the chat gave and when (the latest fifty; absent from a node before them): the card under the answer
+    /// that gave them (TasksGiven).
+    var given: [GivenTask]? = nil
 
     static let none = UnderwayView(tasks: [], looks: [])
     var isEmpty: Bool { tasks.isEmpty && looks.isEmpty }
