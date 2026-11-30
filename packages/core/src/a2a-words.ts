@@ -229,5 +229,15 @@ export function outsideStateWords(state: OutsideTaskState): string {
   }
 }
 
+/** Whether this node serves your agents over A2A, and why not (served: false), as Settings and the CLI say it. */
+export interface A2AServeStatus {
+  on: boolean;
+  served: boolean;
+  why: string | null;
+  origin: string | null;
+  card: string | null;
+  exposed: { agent: string; description: string; exposedAt: number }[];
+}
+
 /** Whether it waits on you (an ask in Needs you): to send it, an answer, or a sign-in. */
 export const outsideNeedsYou = (state: OutsideTaskState): boolean => state === "asks" || state === "input-required" || state === "auth-required";

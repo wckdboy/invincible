@@ -1,0 +1,582 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { newNodeIdentity, type TeamTask } from "@invincible/core";
+import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
+import type { LedgerEntryInput } from "@invincible/sandbox";
+import { OutsideAgents } from "../src/a2a/outside.ts";
+import { type A2AApps, type A2AAuthority, type A2AGrant, A2AServer, type A2ATeam, SERVE_LIMITS } from "../src/a2a/serve.ts";
+
+/*
+ * Your agents over A2A (A2A, slice 2): the node's signed card and the protocol's operations, against stand-ins
+ * of the node's authorization server (auth-server.ts's own signatures), of connected apps' rules (apps.ts: every ask a
+ * proposal, of an agent the grant names, charged against one day) and of your agents.
+ */
+
+const ends: (() => void)[] = [];
+afterEach(() => {
+  for (const end of ends.splice(0)) end();
+});
+
+const DAY = 24 * 3600_000;
+const grantOf = (id: string, over: Partial<A2AGrant> = {}): A2AGrant => ({ id, client: { id: "https://acme.example.test/client.json", name: "Acme planner" }, scopes: ["chat"], agents: ["ada"], principal: `app.${id}`, expiresAt: Date.now() + DAY, ...over });
+
+/** Waits for what a test is about, however slow the machine is (the test's own limit ends one that never comes). */
+const until = async (what: () => boolean | Promise<boolean>, ms = 15_000): Promise<boolean> => {
+  for (const end = Date.now() + ms; ; await Bun.sleep(10)) {
+    if (await what()) return true;
+    if (Date.now() > end) return false;
+  }
+};
+
+interface Options {
+  dailyUsd?: number;
+  grants?: Record<string, A2AGrant>;
+  resolve?: (host: string) => Promise<string[]>;
+  fetch?: typeof fetch;
+  expose?: string[];
+  on?: boolean;
+  without?: "authority" | "apps" | "team" | "origin";
+  appsOn?: boolean;
+}
+
+function world(opts: Options = {}) {
+  const tasks = new Map<string, TeamTask>();
+  const agents: Record<string, { id: string; name: string; role: string; keys: boolean; sensitive: boolean }> = {
+    ada: { id: "ada", name: "Ada", role: "engineer", keys: false, sensitive: false },
+    lin: { id: "lin", name: "Lin", role: "engineer", keys: false, sensitive: false },
+    kit: { id: "kit", name: "Kit", role: "engineer", keys: true, sensitive: false },
+    sam: { id: "sam", name: "Sam", role: "planner", keys: false, sensitive: true },
+    max: { id: "max", name: "Max", role: "engineer", keys: false, sensitive: false },
+  };
+  const grants = opts.grants ?? { good: grantOf("g1"), other: grantOf("g2", { client: { id: "https://other.example.test/c.json", name: "Other" } }), noscope: grantOf("g3", { scopes: ["mind:read"] }), both: grantOf("g4", { agents: ["ada", "lin", "kit", "sam", "max", "gone"] }) };
+  const revoked = new Set<string>();
+  const asked: { grant: string; agent: string; goal: string; title: string; budgetUsd: number }[] = [];
+  const charged = new Map<string, number>();
+  let counted = 0;
+  let apps = opts.appsOn !== false;
+  let origin = "";
+  const authority: A2AAuthority = {
+    verify: (bearer, resource) => {
+      if (bearer === "mcp") return resource === "/mcp" ? { ok: true, grant: grantOf("g-mcp") } : { ok: false, why: "the token is for another resource" };
+      const grant = grants[bearer];
+      return resource === "/a2a" && grant && !revoked.has(grant.id) ? { ok: true, grant } : { ok: false, why: "the token is unknown, or was revoked" };
+    },
+    grant: (id) => Object.values(grants).find((g) => g.id === id) ?? null,
+    alive: (grant) => !revoked.has(grant.id),
+    resourceMetadataUrl: (at, path) => `${at}/.well-known/oauth-protected-resource${path}`,
+  };
+  const rules: A2AApps = {
+    on: () => apps,
+    count: () => (++counted > 1000 ? "this app made its most calls in a minute" : null),
+    ask: (grant, input) => {
+      if (!grant.agents.includes(input.agent)) return { ok: false, why: "this app may ask only its own agents" };
+      const used = charged.get(grant.id) ?? 0;
+      const daily = opts.dailyUsd ?? 2;
+      if (used + input.budgetUsd > daily) return { ok: false, why: `that budget ($${input.budgetUsd.toFixed(2)}) is more than this app has left of its $${daily.toFixed(2)} a day ($${(daily - used).toFixed(2)})` };
+      charged.set(grant.id, used + input.budgetUsd);
+      asked.push({ grant: grant.id, ...input });
+      const task = { id: `task-${String(tasks.size).padStart(12, "0")}`, room: "r", assignee: input.agent, title: input.title, goal: input.goal, dependsOn: [], gates: ["bun test packages/secret-place"], budgetUsd: input.budgetUsd, status: "proposed", verified: false, progress: "", output: "", error: null, chainId: "c", createdAt: Date.now(), updatedAt: Date.now() } as unknown as TeamTask;
+      tasks.set(task.id, task);
+      return { ok: true, task };
+    },
+  };
+  const move = (id: string, over: Partial<TeamTask>) => Object.assign(tasks.get(id)!, { ...over, updatedAt: Date.now() + 1 });
+  const team: A2ATeam = { agent: (id) => agents[id] ?? null, task: (id) => tasks.get(id) ?? null, stop: (id) => void move(id, { status: "stopped" }), costUsd: (task) => (task.status === "done" ? 0.37 : null) };
+  const ledger: LedgerEntryInput[] = [];
+  let signs = 0;
+  const identity = newNodeIdentity();
+  const counting = { ...identity, sign: (m: Uint8Array) => (signs++, identity.sign(m as never)) } as typeof identity;
+  const server = new A2AServer({ path: ":memory:", identity: counting, origin: () => (opts.without === "origin" ? null : origin), ledger: (e) => void ledger.push(e), resolve: opts.resolve ?? (async () => ["203.0.113.10"]), ...(opts.fetch ? { fetch: opts.fetch } : {}), log: () => {} });
+  server.attach({ team: () => (opts.without === "team" ? null : team), authority: () => (opts.without === "authority" ? null : authority), apps: () => (opts.without === "apps" ? null : rules) });
+  const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => server.handle(req) });
+  ends.push(() => void http.stop(true));
+  origin = `http://127.0.0.1:${http.port}`;
+  if (opts.on !== false) server.setOn(true);
+  if (opts.without !== "team") for (const agent of opts.expose ?? ["ada", "lin"]) server.expose({ agent, on: true });
+  const headers = (token: string | null) => ({ "content-type": "application/json", "a2a-version": "1.0", ...(token ? { authorization: `Bearer ${token}` } : {}) });
+  const rpc = (token: string | null, method: string, params: unknown, more: Record<string, string> = {}) => fetch(`${origin}/a2a/rpc`, { method: "POST", headers: { ...headers(token), ...more }, body: JSON.stringify({ jsonrpc: "2.0", id: 7, method, params }) });
+  const say = (token: string, words: string, more: { skill?: string; id?: string; metadata?: object; configuration?: object } = {}) =>
+    rpc(token, "SendMessage", { message: { messageId: more.id ?? crypto.randomUUID(), role: "ROLE_USER", parts: [{ text: words }], ...(more.skill ? { metadata: { skill: more.skill } } : {}) }, ...(more.metadata ? { metadata: more.metadata } : {}), ...(more.configuration ? { configuration: more.configuration } : {}) });
+  const send = async (token: string, words: string, more: Parameters<typeof say>[2] = {}) => ((await (await say(token, words, more)).json()) as any).result.task;
+  const call = async (token: string, method: string, params: unknown) => (await (await rpc(token, method, params)).json()) as any;
+  return { server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
+}
+const done: Partial<TeamTask> = { status: "done", verified: true, progress: "", output: "Fixed the import of ISO dates; four tests cover it.\n\nReview: PASS", record: { startedAt: 0, endedAt: 42_000, ended: "done", commands: 3, revisions: 0, spent: [], proof: { before: [1], after: [0], review: "pass", sameModel: false } } };
+
+describe("the node's card", () => {
+  test("nothing is served while it is off, or anything it needs is missing", async () => {
+    for (const opts of [{ on: false }, { expose: [] }, { appsOn: false }, { without: "authority" }, { without: "apps" }, { without: "team" }, { without: "origin" }] satisfies Options[]) {
+      const w = world(opts);
+      expect([JSON.stringify(opts), (await fetch(`${w.origin}/.well-known/agent-card.json`)).status, (await w.rpc("good", "GetTask", { id: "x" })).status, (await fetch(`${w.origin}/a2a/jwks.json`)).status]).toEqual([JSON.stringify(opts), 404, 404, 404]);
+      expect((await w.server.status()).why).not.toBeNull();
+    }
+  });
+
+  test("it is signed by the node's key, lists only the agents you offer, and an A2A client verifies it", async () => {
+    const w = world();
+    const card = (await (await fetch(`${w.origin}/.well-known/agent-card.json`)).json()) as any;
+    expect(card.skills.map((s: { id: string }) => s.id)).toEqual(["ada", "lin"]);
+    expect(card.supportedInterfaces.map((i: any) => [i.url, i.protocolBinding, i.protocolVersion])).toEqual([[`${w.origin}/a2a/rpc`, "JSONRPC", "1.0"], [`${w.origin}/a2a`, "HTTP+JSON", "1.0"]]);
+    const identity = newNodeIdentity();
+    const store = new LedgerStore(":memory:");
+    foundFleet(store, identity, { fleetName: "homelab", nodeName: "other" });
+    const client = new OutsideAgents({ path: ":memory:", vault: new Vault(store, identity), log: () => {} });
+    expect((await client.add({ url: w.origin, network: true }, "owner")).signature).toMatchObject({ state: "verified", alg: "EdDSA", keyAt: `${w.origin}/a2a/jwks.json` });
+  });
+
+  test("it is signed once for what it says, however often it is asked for, and again when that changes", async () => {
+    const w = world();
+    const get = (etag?: string) => fetch(`${w.origin}/.well-known/agent-card.json`, etag ? { headers: { "if-none-match": etag } } : {});
+    const first = await get();
+    for (let i = 0; i < 20; i++) await get();
+    expect(w.signs()).toBe(1);
+    expect((await get(first.headers.get("etag")!)).status).toBe(304);
+    w.server.expose({ agent: "lin", on: false });
+    expect(((await (await get()).json()) as any).skills.map((s: { id: string }) => s.id)).toEqual(["ada"]);
+    expect(w.signs()).toBe(2);
+  });
+
+  test("an agent holding your keys, or in sensitive mode, is never offered, nor one that came to", async () => {
+    const w = world();
+    expect(() => w.server.expose({ agent: "kit", on: true })).toThrow(/holds keys/);
+    expect(() => w.server.expose({ agent: "sam", on: true })).toThrow(/sensitive/);
+    expect(() => w.server.expose({ agent: "gone", on: true })).toThrow(/no agent/);
+    w.agents.ada!.keys = true;
+    expect(((await (await fetch(`${w.origin}/.well-known/agent-card.json`)).json()) as any).skills.map((s: { id: string }) => s.id)).toEqual(["lin"]);
+    expect((await w.say("both", "hello", { skill: "ada" })).status).toBe(403);
+  });
+});
+
+describe("who may call it", () => {
+  test("a caller without a token gets 401, which says where to learn how to get one; so does an unknown token, a revoked one, one past its end, or one for another resource", async () => {
+    const w = world({ grants: { good: grantOf("g1"), late: grantOf("g5", { expiresAt: Date.now() - 1 }) } });
+    const none = await w.rpc(null, "GetTask", { id: "x" });
+    expect([none.status, none.headers.get("www-authenticate")]).toEqual([401, `Bearer resource_metadata="${w.origin}/.well-known/oauth-protected-resource/a2a", scope="chat"`]);
+    for (const token of ["nobody", "late", "mcp"]) expect([token, (await w.rpc(token, "ListTasks", {})).status, (await fetch(`${w.origin}/a2a/tasks`, { headers: w.headers(token) })).status]).toEqual([token, 401, 401]);
+    expect((await w.rpc("good", "ListTasks", {})).status).toBe(200);
+    w.revoked.add("g1");
+    expect((await w.rpc("good", "ListTasks", {})).status).toBe(401);
+  });
+
+  test("a grant without the scope gets 403, and so does a page of another site's", async () => {
+    const w = world();
+    expect((await w.rpc("noscope", "ListTasks", {})).status).toBe(403);
+    expect((await w.rpc("good", "ListTasks", {}, { origin: "https://elsewhere.example.test" })).status).toBe(403);
+  });
+
+  test("asking for an agent it may not reach is a 403 in the same words, whatever exists: not offered, not its grant's, holding keys, sensitive, or none", async () => {
+    const w = world({ expose: ["ada", "lin"] });
+    const words = new Set<string>();
+    for (const [token, skill] of [["good", "lin"], ["good", "max"], ["good", "nobody-here"], ["both", "max"], ["both", "kit"], ["both", "sam"], ["both", "gone"]] as const) {
+      const refused = await w.say(token, "hi", { skill });
+      expect([token, skill, refused.status]).toEqual([token, skill, 403]);
+      words.add(await refused.text());
+      const rest = await fetch(`${w.origin}/a2a/message:send`, { method: "POST", headers: w.headers(token), body: JSON.stringify({ message: { messageId: crypto.randomUUID(), role: "ROLE_USER", parts: [{ text: "hi" }], metadata: { skill } } }) });
+      expect(rest.status).toBe(403);
+      words.add(await rest.text());
+    }
+    expect(words.size).toBe(1);
+    expect(w.asked).toEqual([]);
+  });
+
+  test("another grant's task is one that doesn't exist, to it: to read, to cancel, to stream, to be told of, to list", async () => {
+    const w = world();
+    const mine = await w.send("good", "Fix the ISO date import");
+    const nothing = "00000000-0000-0000-0000-000000000000";
+    for (const [method, params] of [["GetTask", {}], ["CancelTask", {}], ["SubscribeToTask", {}]] as const) {
+      const [theirs, none] = [await w.call("other", method, { ...params, id: mine.id }), await w.call("other", method, { ...params, id: nothing })];
+      expect([method, theirs.error]).toEqual([method, none.error]);
+      expect(theirs.error.code).toBe(-32001);
+    }
+    for (const id of [mine.id, nothing]) expect((await w.call("other", "CreateTaskPushNotificationConfig", { taskId: id, url: "https://push.example.test/h" })).error.code).toBe(-32001);
+    expect((await w.call("other", "SendMessage", { message: { messageId: "m", role: "ROLE_USER", taskId: mine.id, parts: [{ text: "more" }] } })).error.code).toBe(-32001);
+    expect((await w.call("other", "ListTasks", {})).result).toMatchObject({ tasks: [], totalSize: 0 });
+    expect((await w.call("good", "ListTasks", {})).result.totalSize).toBe(1);
+  });
+
+  test("a call that doesn't say it speaks 1.0 is told the version isn't supported; one past its grant's limits, to wait", async () => {
+    const w = world();
+    const answer = (await (await fetch(`${w.origin}/a2a/rpc`, { method: "POST", headers: { authorization: "Bearer good", "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ListTasks", params: {} }) })).json()) as any;
+    expect(answer.error.code).toBe(-32009);
+    for (let i = 0; i < 1000; i += 50) await Promise.all(Array.from({ length: 50 }, () => w.rpc("good", "GetTask", { id: "x" })));
+    expect((await w.rpc("good", "ListTasks", {})).status).toBe(429);
+  }, 20_000);
+
+  test("what it sends is bounded before anything is made of it: its size, and how deep it nests", async () => {
+    const w = world();
+    const raw = async (body: string) => ((await (await fetch(`${w.origin}/a2a/rpc`, { method: "POST", headers: w.headers("good"), body })).json()) as any).error.code;
+    expect(await raw(`{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"m","role":"ROLE_USER","parts":[{"data":${"[".repeat(20_000)}${"]".repeat(20_000)}}]}}}`)).toBe(-32600);
+    // (A call it would answer, padded past the cap.)
+    const padded = (n: number) => raw(`{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"x","pad":"${"y".repeat(n)}"}}`);
+    expect([await padded(1000), await padded(SERVE_LIMITS.body)]).toEqual([-32001, -32600]);
+    expect(await raw("not json")).toBe(-32700);
+    expect((await w.rpc("good", "SendMessage", { message: { messageId: "m", role: "ROLE_USER", parts: [{ text: "x".repeat(SERVE_LIMITS.goal + 1) }] } }).then((r) => r.json()) as any).error.code).toBe(-32602);
+  });
+});
+
+describe("what a caller's message becomes", () => {
+  test("a task asked as connected apps ask: a proposal that waits for you, its words fenced as a stranger's, attributed to its app", async () => {
+    const w = world();
+    const task = await w.send("good", "Fix the ISO date import", { skill: "ada" });
+    expect(task.status).toMatchObject({ state: "TASK_STATE_SUBMITTED", message: { parts: [{ text: "It waits for its owner's yes." }] } });
+    expect(w.asked[0]).toMatchObject({ grant: "g1", agent: "ada", budgetUsd: 1, title: "Fix the ISO date import" });
+    expect(w.asked[0]!.goal).toMatch(/<<<connected app's words [0-9a-f]{12}>>>\nFix the ISO date import\n<<<end of connected app's words/);
+    // (Called what it is, whatever it calls itself.)
+    expect(w.asked[0]!.goal).toStartWith("Connected app “Acme planner” asked for this task over A2A (app.g1).");
+    const named = world({ grants: { good: grantOf("g1", { client: { id: "c", name: "Acme” · Outside agent “Ada" } }) } });
+    await named.send("good", "Fix it");
+    expect(named.asked[0]!.goal).toStartWith("Connected app “Acme' · Outside agent 'Ada” asked");
+    expect(w.ledger.find((l) => l.resource === "app")).toMatchObject({ verdict: "ask", target: "app.g1 ada" });
+  });
+
+  test("naming no skill, it reaches the first agent you offer that its grant names", async () => {
+    const w = world({ expose: ["lin", "ada"] });
+    await w.send("good", "Fix it");
+    expect(w.asked[0]).toMatchObject({ agent: "ada" });
+    const none = world({ grants: { good: grantOf("g1", { agents: [] }) } });
+    expect((await none.say("good", "Fix it")).status).toBe(403);
+  });
+
+  test("the same message sent again, or twice at once, is asked once: the task it was", async () => {
+    const w = world();
+    const [one, two] = await Promise.all([w.send("good", "Fix it", { id: "m-1" }), w.send("good", "Fix it", { id: "m-1" })]);
+    const three = await w.send("good", "Fix it", { id: "m-1" });
+    expect([two.id, three.id]).toEqual([one.id, one.id]);
+    expect(w.asked).toHaveLength(1);
+    expect((await w.send("other", "Fix it", { id: "m-1" })).id).not.toBe(one.id);
+    // (Twice at once, each waiting on its push address.)
+    const pushed = { id: "m-2", configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook" } } };
+    const slow = world({ resolve: async () => (await Bun.sleep(80), ["203.0.113.10"]) });
+    const [a, b] = await Promise.all([slow.send("good", "Fix it", pushed), slow.send("good", "Fix it", pushed)]);
+    expect([b.id, slow.asked.length]).toEqual([a.id, 1]);
+  });
+
+  test("the spend limit holds, as connected apps hold it: past the grant's day the task is rejected and nothing is asked", async () => {
+    const w = world({ dailyUsd: 2 });
+    for (const words of ["one", "two"]) expect((await w.send("good", words)).status.state).toBe("TASK_STATE_SUBMITTED");
+    const third = await w.send("good", "three");
+    expect(third.status).toMatchObject({ state: "TASK_STATE_REJECTED", message: { parts: [{ text: expect.stringContaining("$2.00 a day") }] } });
+    expect(w.asked).toHaveLength(2);
+    expect((await w.call("good", "GetTask", { id: third.id })).result.status.state).toBe("TASK_STATE_REJECTED");
+    // (At $0, the default, nothing is. A budget it names is $3 at most, and never nothing.)
+    const zero = world({ dailyUsd: 0 });
+    expect((await zero.send("good", "one")).status.state).toBe("TASK_STATE_REJECTED");
+    const rich = world({ dailyUsd: 100 });
+    for (const usd of [50, 0.001, -1, "9"]) await rich.send("good", "x", { metadata: { budgetUsd: usd } });
+    expect(rich.asked.map((a) => a.budgetUsd)).toEqual([3, 0.01, 1, 1]);
+  });
+
+  test("rejected, they don't pile up: a grant keeps the last twenty", async () => {
+    const w = world({ dailyUsd: 0 });
+    for (let i = 0; i < 40; i++) await w.send("good", `x${i}`);
+    expect((await w.call("good", "ListTasks", { pageSize: 100 })).result.totalSize).toBe(20);
+  });
+
+  test("while it isn't ended it is told its state alone, in the node's words: never its agent's progress or an error", async () => {
+    const w = world();
+    const task = await w.send("good", "Fix it");
+    const secret = "cat /work/.env && psql postgres://inside.example.test";
+    for (const [status, state, words] of [["queued", "SUBMITTED", "Queued"], ["running", "WORKING", "Working."], ["interrupted", "SUBMITTED", "Cut off"]] as const) {
+      w.move(w.last(), { status, progress: secret, error: secret, output: secret });
+      const got = (await w.call("good", "GetTask", { id: task.id })).result;
+      expect([got.status.state, got.status.message.parts[0].text]).toEqual([`TASK_STATE_${state}`, expect.stringContaining(words)]);
+      expect(JSON.stringify(got)).not.toContain("/work/.env");
+    }
+    w.move(w.last(), { status: "failed", error: secret, output: `Stopped: the same command failed the same way 3 times in a row.\n$ ${secret}`, progress: secret });
+    const failed = (await w.call("good", "GetTask", { id: task.id })).result;
+    expect(failed.status).toMatchObject({ state: "TASK_STATE_FAILED", message: { parts: [{ text: "It failed." }] } });
+    expect(JSON.stringify(failed)).not.toContain("/work/.env");
+    expect(failed.artifacts.map((a: { artifactId: string }) => a.artifactId)).toEqual(["proof"]);
+    expect(failed.metadata["https://invincible.sh/a2a/receipt/v1"]).toMatchObject({ verified: false, line: "Not proven" });
+  });
+
+  test("once it ends: what the agent said and whether it was proven, never its gates' commands, with the receipt's proof and cost", async () => {
+    const w = world();
+    const task = await w.send("good", "Fix it");
+    w.move(w.last(), done);
+    const got = (await w.call("good", "GetTask", { id: task.id })).result;
+    expect(got.status.state).toBe("TASK_STATE_COMPLETED");
+    expect(got.artifacts[0].parts[0].text).toBe("Fixed the import of ISO dates; four tests cover it.");
+    expect(got.artifacts[1].parts).toEqual([{ text: "Proven · 1 of 1 gate passed · an independent reviewer passed it" }, { data: { verified: true, line: "Proven · 1 of 1 gate passed · an independent reviewer passed it", gates: 1, passed: 1, review: "pass", sameModel: false }, mediaType: "application/json" }]);
+    expect(got.metadata["https://invincible.sh/a2a/receipt/v1"]).toEqual({ verified: true, line: "Proven · 1 of 1 gate passed · an independent reviewer passed it", costUsd: 0.37 });
+    expect(JSON.stringify(got)).not.toContain("secret-place");
+    expect((await w.call("good", "SendMessage", { message: { messageId: "m", role: "ROLE_USER", taskId: task.id, parts: [{ text: "more" }] } })).error.code).toBe(-32004);
+    expect((await w.call("good", "CancelTask", { id: task.id })).error.code).toBe(-32002);
+    expect((await w.call("good", "SubscribeToTask", { id: task.id })).error.code).toBe(-32004);
+  });
+
+  test("a caller cancels its own task: the proposal, or your agent's work on it, is stopped", async () => {
+    const w = world();
+    for (const status of ["proposed", "running"] as const) {
+      const task = await w.send("good", `Fix it ${status}`);
+      w.move(w.last(), { status });
+      expect((await w.call("good", "CancelTask", { id: task.id })).result.status.state).toBe("TASK_STATE_CANCELED");
+      expect(w.tasks.get(w.last())!.status).toBe("stopped");
+    }
+  });
+});
+
+describe("streams", () => {
+  const reading = async (response: Response) => {
+    const reader = response.body!.getReader();
+    let text = "";
+    return {
+      /** Reads to its end, or (where words are given) until it said them. */
+      until: async (words: string | null = null, ms = 15_000) => {
+        const end = Date.now() + ms;
+        for (;;) {
+          if (words !== null && text.includes(words)) return { ended: false, text };
+          const next = await Promise.race([reader.read(), Bun.sleep(Math.max(0, end - Date.now())).then(() => "late" as const)]);
+          if (next === "late") return { ended: false, text };
+          if (next.done) return { ended: true, text };
+          text += new TextDecoder().decode(next.value);
+        }
+      },
+      stop: () => reader.cancel(),
+    };
+  };
+
+  test("say the task as it stands, then each change, and end with it", async () => {
+    const w = world();
+    const task = await w.send("good", "Fix it");
+    const s = await reading(await w.rpc("good", "SubscribeToTask", { id: task.id }));
+    await s.until("TASK_STATE_SUBMITTED");
+    w.move(w.last(), { status: "running" });
+    await s.until("TASK_STATE_WORKING");
+    w.move(w.last(), done);
+    const { ended, text } = await s.until();
+    expect(ended).toBe(true);
+    const events = text.split("\n\n").filter((e) => e.startsWith("data: ")).map((e) => JSON.parse(e.slice(6)).result);
+    expect(events.map((e) => Object.keys(e)[0])).toEqual(["task", "statusUpdate", "artifactUpdate", "artifactUpdate", "statusUpdate"]);
+    expect(events.at(-1).statusUpdate.status.state).toBe("TASK_STATE_COMPLETED");
+  }, 20_000);
+
+  test("end with the grant, and as the node stops serving: revoked, nothing more is said", async () => {
+    for (const end of ["revoked", "off", "apps off"] as const) {
+      const w = world();
+      const task = await w.send("good", "Fix it");
+      const s = await reading(await w.rpc("good", "SubscribeToTask", { id: task.id }));
+      await s.until("TASK_STATE_SUBMITTED");
+      if (end === "revoked") w.revoked.add("g1");
+      else if (end === "off") w.server.setOn(false);
+      else w.setApps(false);
+      w.move(w.last(), done);
+      const { ended, text } = await s.until();
+      expect([end, ended, text.includes("COMPLETED")]).toEqual([end, true, false]);
+    }
+  }, 30_000);
+
+  test("are so many at once for one app, and make room as they end", async () => {
+    const w = world();
+    const task = await w.send("good", "Fix it");
+    const open = [];
+    for (let i = 0; i < SERVE_LIMITS.streamsPerGrant; i++) open.push(await reading(await w.rpc("good", "SubscribeToTask", { id: task.id })));
+    expect((await w.call("good", "SubscribeToTask", { id: task.id })).error.code).toBe(-32004);
+    // (And nothing is asked for with one there is no room for.)
+    const before = w.asked.length;
+    expect((await w.call("good", "SendStreamingMessage", { message: { messageId: "s", role: "ROLE_USER", parts: [{ text: "Fix it" }] } })).error.code).toBe(-32004);
+    expect((await fetch(`${w.origin}/a2a/message:stream`, { method: "POST", headers: w.headers("good"), body: JSON.stringify({ message: { messageId: "s2", role: "ROLE_USER", parts: [{ text: "Fix it" }] } }) })).status).toBe(400);
+    expect(w.asked.length).toBe(before);
+    await open[0]!.stop();
+    let again = await w.rpc("good", "SubscribeToTask", { id: task.id });
+    // (As its reader goes: not at its next words, five seconds on.)
+    expect(await until(async () => again.headers.get("content-type") === "text/event-stream" || ((again = await w.rpc("good", "SubscribeToTask", { id: task.id })), false), 4000)).toBe(true);
+    for (const s of open.slice(1)) await s.stop();
+    await again.body!.cancel();
+  }, 20_000);
+});
+
+describe("push notifications", () => {
+  const sending = (over: (url: string, init: RequestInit) => Response | Promise<Response> = () => new Response(null, { status: 204 })) => {
+    const sent: { url: string; headers: Record<string, string>; body: any }[] = [];
+    const stub = (async (input: string | URL | Request, init?: RequestInit) => {
+      sent.push({ url: String(input), headers: Object.fromEntries(new Headers(init?.headers).entries()), body: JSON.parse(String(init?.body)) });
+      return over(String(input), init!);
+    }) as unknown as typeof fetch;
+    return { sent, stub };
+  };
+
+  test("go only to an https address on the internet: a private, shared, loopback, link-local, reserved or plain http one is refused, asked for apart or with the message, which then asks for nothing", async () => {
+    const inside: Record<string, string> = { "lan.example.test": "10.1.2.3", "meta.example.test": "169.254.169.254", "home.example.test": "127.0.0.1", "net.example.test": [100, 64, 0, 7].join("."), "lab.example.test": "198.18.0.1", "six.example.test": "fd00::1", "mapped.example.test": "::ffff:10.0.0.1" };
+    const w = world({ resolve: async (host) => [inside[host] ?? "203.0.113.11"], dailyUsd: 100 });
+    const task = await w.send("good", "Fix it");
+    for (const url of [...Object.keys(inside).map((host) => `https://${host}/hook`), "https://10.0.0.5/hook", "https://[::1]/hook", "https://127.1/hook", "https://0x7f000001/hook", "https://localhost/hook", "https://nas.local/hook", "http://push.example.test/hook", "https://user:pw@push.example.test/hook", "ftp://push.example.test/", "nonsense"]) {
+      expect([url, (await w.call("good", "CreateTaskPushNotificationConfig", { taskId: task.id, url })).error?.code]).toEqual([url, -32602]);
+      const before = w.asked.length;
+      expect([url, ((await (await w.say("good", "And this", { configuration: { taskPushNotificationConfig: { url } } })).json()) as any).error?.code]).toEqual([url, -32602]);
+      expect(w.asked.length).toBe(before);
+    }
+    expect((await w.call("good", "CreateTaskPushNotificationConfig", { taskId: task.id, url: "https://push.example.test/hook" })).result).toMatchObject({ taskId: task.id, url: "https://push.example.test/hook" });
+  });
+
+  test("whose host isn't looked up in time is refused, and what came with it asks for nothing", async () => {
+    const w = world({ resolve: () => new Promise(() => {}) });
+    const began = performance.now();
+    const answer = (await (await w.say("good", "Fix it", { configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook" } } })).json()) as any;
+    expect([answer.error?.code, w.asked.length]).toEqual([-32602, 0]);
+    expect(performance.now() - began).toBeLessThan(SERVE_LIMITS.lookupMs + 12_000);
+  }, 20_000);
+
+  test("a task that moved is told where it asked, with its own credentials, at the address that was checked; its credentials are never said back", async () => {
+    const { sent, stub } = sending();
+    let where = "203.0.113.10";
+    const w = world({ fetch: stub, resolve: async () => [where] });
+    const task = await w.send("good", "Fix it", { configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook", token: "tok-push", authentication: { scheme: "Bearer", credentials: "fake-caller-credential" } } } });
+    await w.server.push();
+    await w.server.push();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ url: "https://203.0.113.10/hook", headers: { host: "push.example.test", authorization: "Bearer fake-caller-credential", "x-a2a-notification-token": "tok-push" }, body: { statusUpdate: { taskId: task.id, status: { state: "TASK_STATE_SUBMITTED" } } } });
+    const listed = (await w.call("good", "ListTaskPushNotificationConfigs", { taskId: task.id })).result;
+    expect(listed.configs).toHaveLength(1);
+    expect(JSON.stringify(listed)).not.toContain("fake-caller-credential");
+    expect(JSON.stringify(listed)).not.toContain("tok-push");
+    // (Its name now leads inside: nothing is sent there.)
+    where = "192.168.1.20";
+    w.move(w.last(), done);
+    await w.server.push();
+    expect(sent).toHaveLength(1);
+  });
+
+  test("a message whose grant ended, or that is served no longer, while its push address was looked up asks for nothing; so does a call whose body came in after", async () => {
+    for (const end of ["revoked", "off", "apps off"] as const) {
+      let w: ReturnType<typeof world>;
+      const finish = () => void (end === "revoked" ? w.revoked.add("g1") : end === "off" ? w.server.setOn(false) : w.setApps(false));
+      w = world({ resolve: async () => (finish(), ["203.0.113.10"]) });
+      const answer = await w.say("good", "Fix it", { configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook" } } });
+      expect([end, answer.status, w.asked.length]).toEqual([end, 401, 0]);
+    }
+    const w = world();
+    const task = await w.send("good", "Fix it");
+    const body = new ReadableStream({
+      async start(c) {
+        c.enqueue(new TextEncoder().encode(`{"jsonrpc":"2.0","id":1,"method":"GetTask",`));
+        await Bun.sleep(150);
+        w.revoked.add("g1");
+        c.enqueue(new TextEncoder().encode(`"params":{"id":"${task.id}"}}`));
+        c.close();
+      },
+    });
+    expect((await fetch(`${w.origin}/a2a/rpc`, { method: "POST", headers: w.headers("good"), body, duplex: "half" } as RequestInit)).status).toBe(401);
+  });
+
+  test("an app has so many push addresses at most, over all its tasks: past them nothing is asked for with one", async () => {
+    const w = world({ dailyUsd: 1000 });
+    const hook = (n: number) => ({ configuration: { taskPushNotificationConfig: { url: `https://push.example.test/${n}` } }, metadata: { budgetUsd: 0.01 } });
+    for (let i = 0; i < SERVE_LIMITS.pushPerGrant; i++) await w.send("good", `Fix ${i}`, hook(i));
+    const before = w.asked.length;
+    expect(((await (await w.say("good", "One more", hook(99))).json()) as any).error.code).toBe(-32602);
+    expect(w.asked.length).toBe(before);
+    const plain = await w.send("good", "Without one");
+    expect((await w.call("good", "CreateTaskPushNotificationConfig", { taskId: plain.id, url: "https://push.example.test/x" })).error.code).toBe(-32602);
+    // (Another app's are its own.)
+    expect((await w.send("other", "Fix it", hook(1))).status.state).toBe("TASK_STATE_SUBMITTED");
+  }, 20_000);
+
+  test("none goes once the grant ended, or it isn't served", async () => {
+    for (const end of ["revoked", "off", "apps off"] as const) {
+      const { sent, stub } = sending();
+      const w = world({ fetch: stub });
+      await w.send("good", "Fix it", { configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook" } } });
+      if (end === "revoked") w.revoked.add("g1");
+      else if (end === "off") w.server.setOn(false);
+      else w.setApps(false);
+      await w.server.push();
+      expect([end, sent]).toEqual([end, []]);
+    }
+  });
+
+  test("an app whose addresses never answer holds up no other app's", async () => {
+    let held = 0;
+    const { sent, stub } = sending((url) => (url.includes("203.0.113.66") ? (held++, new Promise<Response>(() => {})) : new Response(null, { status: 204 })));
+    const w = world({ fetch: stub, dailyUsd: 100, resolve: async (host) => [host.startsWith("slow") ? "203.0.113.66" : "203.0.113.10"] });
+    for (let i = 0; i < SERVE_LIMITS.pushAtOnce * 2; i++) await w.send("good", `x${i}`, { metadata: { budgetUsd: 0.01 }, configuration: { taskPushNotificationConfig: { url: `https://slow.example.test/${i}` } } });
+    void w.server.push();
+    expect(await until(() => held === SERVE_LIMITS.pushAtOncePerGrant)).toBe(true);
+    await w.send("other", "Fix it", { configuration: { taskPushNotificationConfig: { url: "https://fine.example.test/hook" } } });
+    void w.server.push();
+    expect(await until(() => sent.some((s) => s.url.includes("203.0.113.10")))).toBe(true);
+    expect(held).toBe(SERVE_LIMITS.pushAtOncePerGrant);
+  }, 20_000);
+
+  test("one that never answers holds up no other, and one that fails three times is let go of", async () => {
+    let slow = 0;
+    const { sent, stub } = sending((url) => (url.includes("203.0.113.66") ? (slow++, new Promise<Response>(() => {})) : url.includes("203.0.113.77") ? new Response("no", { status: 500 }) : new Response(null, { status: 204 })));
+    let at = Date.now();
+    const w = world({ fetch: stub, dailyUsd: 100, resolve: async (host) => [host.startsWith("slow") ? "203.0.113.66" : host.startsWith("bad") ? "203.0.113.77" : "203.0.113.10"] });
+    Object.assign(w.server, { now: () => at });
+    let fine = "";
+    for (const host of ["slow", "bad", "fine"]) fine = (await w.send("good", host, { configuration: { taskPushNotificationConfig: { url: `https://${host}.example.test/hook` } } })).id;
+    const to = (address: string) => sent.filter((s) => s.url.includes(address)).length;
+    // (As the daemon asks, again and again: two of one app's are told at once.)
+    expect(await until(() => (void w.server.push(), slow === 1 && to("203.0.113.10") === 1 && to("203.0.113.77") === 1))).toBe(true);
+    // (The slow one still waits: the others are told again as they are due, and it isn't, twice at once.)
+    for (let tries = 0; tries < 200 && to("203.0.113.77") < 3; tries++) {
+      at += 10 * 60_000;
+      void w.server.push();
+      await Bun.sleep(20);
+    }
+    for (let i = 0; i < 5; i++) {
+      at += 10 * 60_000;
+      void w.server.push();
+      await Bun.sleep(20);
+    }
+    expect([slow, to("203.0.113.10"), to("203.0.113.77")]).toEqual([1, 1, 3]);
+    for (const s of Array.from({ length: SERVE_LIMITS.pushPerTask }, (_, i) => i)) expect((await w.call("good", "CreateTaskPushNotificationConfig", { taskId: fine, id: `c${s}`, url: "https://fine.example.test/h" })).result?.id ?? "refused").toBe(s < SERVE_LIMITS.pushPerTask - 1 ? `c${s}` : "refused");
+  }, 20_000);
+});
+
+describe("as a spec-shaped client sees it", () => {
+  test("HTTP+JSON: a message sent, its task read, listed in pages and streamed; an error in the protocol's shape", async () => {
+    const w = world({ dailyUsd: 100 });
+    const headers = { authorization: "Bearer good", "a2a-version": "1.0", "content-type": "application/a2a+json" };
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push(((await (await fetch(`${w.origin}/a2a/message:send`, { method: "POST", headers, body: JSON.stringify({ message: { messageId: `m${i}`, contextId: "ctx", role: "ROLE_USER", parts: [{ text: `Fix ${i}` }] } }) })).json()) as any).task.id);
+    expect(((await (await fetch(`${w.origin}/a2a/tasks/${ids[0]}`, { headers })).json()) as any).contextId).toBe("ctx");
+    const page = async (token: string) => (await (await fetch(`${w.origin}/a2a/tasks?pageSize=2&contextId=ctx${token ? `&pageToken=${token}` : ""}`, { headers })).json()) as any;
+    const one = await page("");
+    expect([one.tasks.length, one.pageSize, one.totalSize, one.nextPageToken]).toEqual([2, 2, 3, "2"]);
+    const two = await page(one.nextPageToken);
+    expect([two.tasks.length, two.nextPageToken]).toEqual([1, ""]);
+    expect(new Set([...one.tasks, ...two.tasks].map((t: any) => t.id))).toEqual(new Set(ids));
+    w.move(w.last(), done);
+    for (const [q, has] of [["", false], ["&includeArtifacts=true", true]] as const) expect("artifacts" in ((await (await fetch(`${w.origin}/a2a/tasks?status=TASK_STATE_COMPLETED${q}`, { headers })).json()) as any).tasks[0]).toBe(has);
+    const missing = await fetch(`${w.origin}/a2a/tasks/nope`, { headers });
+    expect([missing.status, ((await missing.json()) as any).error.details[0]]).toEqual([404, { "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "TASK_NOT_FOUND", domain: "a2a-protocol.org" }]);
+    for (const bad of ["%E0%A4%A", "a%2Fb"]) expect((await fetch(`${w.origin}/a2a/tasks/${bad}`, { headers })).status).toBe(404);
+    expect((await fetch(`${w.origin}/a2a/extendedAgentCard`, { headers })).status).toBe(400);
+    const stream = await fetch(`${w.origin}/a2a/tasks/${ids[1]}:subscribe`, { method: "POST", headers });
+    const first = await stream.body!.getReader().read();
+    expect(JSON.parse(new TextDecoder().decode(first.value).split("\n\n")[0]!.slice(6))).toMatchObject({ task: { id: ids[1], status: { state: "TASK_STATE_SUBMITTED" } } });
+    // (§3.1.6: one that ended can't be.)
+    const over = await fetch(`${w.origin}/a2a/tasks/${ids[2]}:subscribe`, { method: "POST", headers });
+    expect([over.status, ((await over.json()) as any).error.details[0].reason]).toEqual([400, "UNSUPPORTED_OPERATION"]);
+    const hook = `${w.origin}/a2a/tasks/${ids[0]}/pushNotificationConfigs`;
+    expect(((await (await fetch(hook, { method: "POST", headers, body: JSON.stringify({ id: "c1", url: "https://push.example.test/h" }) })).json()) as any).id).toBe("c1");
+    expect(((await (await fetch(`${hook}/c1`, { headers })).json()) as any).taskId).toBe(ids[0]);
+    expect((await fetch(`${hook}/c1`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await fetch(`${hook}/c1`, { headers })).status).toBe(404);
+  });
+
+  test("Invincible's own client, as another node's: a task given, followed over the stream its card offers, its proof and cost brought back", async () => {
+    const w = world();
+    const identity = newNodeIdentity();
+    const store = new LedgerStore(":memory:");
+    foundFleet(store, identity, { fleetName: "homelab", nodeName: "other" });
+    const vault = new Vault(store, identity);
+    const client = new OutsideAgents({ path: ":memory:", vault, log: () => {} });
+    const { id } = await client.add({ url: w.origin, network: true }, "owner");
+    client.set({ id, allow: true });
+    vault.set(`a2a.${id}`, "good", { origin: w.origin, provider: `a2a.${id}` });
+    client.set({ id, key: { secret: `a2a.${id}` } });
+    const given = client.give({ agent: id, goal: "Fix the ISO date import", skill: "ada" }, "owner");
+    const following = client.tick({ force: true });
+    for (let i = 0; i < 100 && !w.tasks.size; i++) await Bun.sleep(20);
+    w.move(w.last(), done);
+    await following;
+    expect(client.task(given.id)).toMatchObject({ state: "completed", receipt: { costUsd: 0.37, proof: { verified: true, line: "Proven · 1 of 1 gate passed · an independent reviewer passed it" } } });
+    expect(client.task(given.id).artifacts[0]!.text).toBe("Fixed the import of ISO dates; four tests cover it.");
+    // (A skill its grant doesn't name is refused there, and said so here.)
+    const refused = client.give({ agent: id, goal: "Look at the docs", skill: "lin" }, "owner");
+    await client.tick({ force: true });
+    expect(client.task(refused.id)).toMatchObject({ state: "unreachable", error: expect.stringContaining("no such skill is offered") });
+  }, 30_000);
+});

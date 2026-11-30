@@ -569,6 +569,16 @@ export const OutsideGiveInput = z.strictObject({
 });
 export type OutsideGiveInput = z.infer<typeof OutsideGiveInput>;
 
+/** Your agents over A2A (the node's A2A server): on or off, and which of your agents it offers. */
+export const A2AServeInput = z.strictObject({ on: z.boolean() });
+export const A2AExposeInput = z.strictObject({
+  agent: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
+  on: z.boolean(),
+  /** What its skill says of it, in your words (its card is public): its job is never used, which may be private. */
+  description: z.string().trim().max(300).optional(),
+});
+export type A2AExposeInput = z.infer<typeof A2AExposeInput>;
+
 export const OutsideDecideInput = z.strictObject({
   task: OutsideTaskId,
   approve: z.boolean(),
