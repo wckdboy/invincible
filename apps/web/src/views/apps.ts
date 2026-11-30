@@ -61,11 +61,39 @@ export const scopeWords = (scope: AppScopeName, app: string): string => APP_SCOP
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-/** Where an app returns, in words: a site, this computer, or an app's own address; the two last said loudly. */
+/** Where an app returns: the whole of it, never cut; what isn't https said loudly. */
 export function returnsWords(client: AppRequestView["client"]): { line: string; warn: string | null } {
+  const receives = "and it isn't https: another app on this device could receive it.";
   if (client.returns === "web") return { line: client.returnsTo, warn: null };
-  if (client.returns === "this-computer") return { line: `${client.returnsTo}, on this computer`, warn: `It returns to an address on this computer (${client.returnsTo}), not a website. Allow it only if you started this from an app on this computer just now.` };
-  return { line: `${client.returnsTo}, an app's own address`, warn: `It returns to an app on your device (${client.returnsTo}), not a website. Allow it only if you started this from that app just now.` };
+  if (client.returns === "this-computer") return { line: client.returnsTo, warn: `It returns to this computer, ${receives} Allow it only if you started this yourself just now, from an app on this computer.` };
+  return { line: client.returnsTo, warn: `It returns to an app's own address, ${receives} Allow it only if you started this yourself just now, from that app.` };
+}
+
+/** What is chosen as the page opens: what it asked for that this device may give, but nothing that reads or writes memory. */
+export function preselected(asked: Pick<AppRequestView, "asked" | "offered" | "waits" | "holds">): { chosen: AppScopeName[]; waits: AppScopeName[] } {
+  const memory: readonly AppScopeName[] = ["mind:read", "mind:write"];
+  const plain = asked.asked.filter((s) => !memory.includes(s));
+  return { chosen: plain.filter((s) => asked.offered.includes(s) && !asked.waits.includes(s) && asked.holds.includes(s)), waits: plain.filter((s) => asked.waits.includes(s)) };
+}
+
+/** When a grant ends, beside its days: with the device that allowed it. */
+export const endsWords = (device: string | null): string => `Ends if ${device ?? "the device that allowed it"} is removed.`;
+
+/** How long until Allow answers: a second after the page comes into view (or comes back), so no press meant for another page is one here. */
+export class Held {
+  private since: number;
+  constructor(
+    private readonly ms = 1000,
+    private readonly now: () => number = () => performance.now(),
+  ) {
+    this.since = this.now();
+  }
+  again(): void {
+    this.since = this.now();
+  }
+  left(): number {
+    return Math.max(0, this.ms - (this.now() - this.since));
+  }
 }
 
 // ---- The consent page ---------------------------------------------------------
@@ -90,8 +118,9 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
   const where = returnsWords(asked.client);
   // What its resource grants at once, and what it leaves waiting for your approval (the MCP endpoint's wider scopes).
   const atOnce = asked.offered.filter((s) => !asked.waits.includes(s));
-  const chosen = new Set<AppScopeName>(asked.asked.filter((s) => atOnce.includes(s) && asked.holds.includes(s)));
-  const waits = new Set<AppScopeName>(asked.asked.filter((s) => asked.waits.includes(s)));
+  const first = preselected(asked);
+  const chosen = new Set<AppScopeName>(first.chosen);
+  const waits = new Set<AppScopeName>(first.waits);
   let reads: "memory" | "ledger" = "memory";
   let spend = 0;
   let days: number = APP_LIMITS.defaultDays;
@@ -142,6 +171,11 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
   const allow = button("Allow", {
     variant: "primary",
     onClick: async () => {
+      if (held.left() > 0) return;
+      if (!chosen.size && !waits.size) {
+        problem.textContent = "Choose what it may do first.";
+        return;
+      }
       allow.disabled = true;
       problem.textContent = "";
       try {
@@ -161,6 +195,18 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
       }
     },
   });
+  // Held a second after the page comes into view, and again each time it comes back (Held).
+  const held = new Held();
+  let holding: ReturnType<typeof setTimeout> | undefined;
+  const hold = () => {
+    held.again();
+    clearTimeout(holding);
+    allow.setAttribute("aria-disabled", "true");
+    holding = setTimeout(() => allow.removeAttribute("aria-disabled"), held.left());
+  };
+  hold();
+  window.addEventListener("focus", hold);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && hold());
   const deny = button("Deny", {
     onClick: async () => {
       try {
@@ -179,15 +225,16 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
       ["It calls itself", h("q", { class: "strong" }, name)],
       ["It asks to reach", asked.resource.label === "MCP" ? "your agent's tools, as a remote MCP server" : `your agent, as an ${asked.resource.label} agent`],
       ["Its address", asked.client.idHost ? h("span", { class: "mono" }, asked.client.idHost) : h("span", {}, "registered here, with no address of its own")],
-      ["It returns to", h("span", { class: "mono" }, where.line)],
+      ["Its id", h("span", { class: "mono wrap-anywhere" }, asked.client.id)],
+      ["It returns to", h("span", { class: "mono wrap-anywhere" }, where.line)],
     ]),
-    where.warn ? callout("warn", where.warn) : null,
+    callout(where.warn ? "warn" : "quiet", where.warn ?? "Allow it only if you started this yourself just now."),
     asked.unknown.length ? note(`It also asked for ${asked.unknown.join(", ")}, which no app can have.`) : null,
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "What it may do now"), ...everyday, chosen.size || asked.holds.includes("mind:read") ? field("What it reads", readsChoice.el, { hint: "The ledger alone: the ledger and what needs you, nothing of your memory, archive, skills or kept work." }) : null),
     wider.length ? h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "What waits for your approval"), note("Asked for here, each waits for your approval from a device that holds it: it isn't given by this page."), ...wider) : null,
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Which agents it may ask for work"), agentsBox),
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Its money"), spendChoice, spendNote),
-    h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "For how long"), daysChoice),
+    h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "For how long"), daysChoice, h("p", { class: "small muted" }, endsWords(asked.device))),
     note(APP_NOT_PRIVATE, " Every call it makes to a connected service that does more than read, and every task it asks for, waits for you."),
     problem,
     formActions(deny, allow),
@@ -269,7 +316,7 @@ function grantRow(ctx: Ctx, g: AppGrantView, redraw: () => void): HTMLElement {
   return listRow({
     lead: "plug",
     title: h("q", {}, g.client.name),
-    sub: h("span", {}, `${g.resource.label} · `, g.client.idHost ? h("span", { class: "mono" }, g.client.idHost) : "registered here", " · returns to ", h("span", { class: "mono" }, g.client.returnsTo)),
+    sub: h("span", {}, `${g.resource.label} · `, g.client.idHost ? h("span", { class: "mono" }, g.client.idHost) : "registered here", " · returns to ", h("span", { class: "mono wrap-anywhere" }, g.client.returnsTo)),
     meta: [holds],
     body: h(
       "div",
@@ -280,7 +327,7 @@ function grantRow(ctx: Ctx, g: AppGrantView, redraw: () => void): HTMLElement {
         { class: "small tnum" },
         `${usd(g.committedUsd)} of ${usd(g.dailyUsd)} a day`,
         g.agents.length ? ` · may ask ${g.agents.map((a) => `@${a}`).join(", ")}` : " · may ask no agent",
-        ` · ${used}, ${g.callsToday} calls today · ${ends}`,
+        ` · ${used}, ${g.callsToday} calls today · ${ends}. ${endsWords(g.byName)}`,
       ),
       admin ? h("div", { class: "row wrap" }, button("Change its limit", { size: "sm", variant: "ghost", onClick: () => openLimit(ctx, g, redraw) })) : null,
     ),

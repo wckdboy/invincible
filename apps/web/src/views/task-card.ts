@@ -31,6 +31,8 @@ export interface CardOptions {
   assignee: string | null;
   /** The name of the agent that proposed it, when one did. */
   proposer: string | null;
+  /** An agent's name by its id (a connected app's ask names whom it would reach). */
+  nameOf?: (id: string) => string;
   dependencies: { id: string; title: string; satisfied: boolean }[];
   /** This device may stop, resume and give tasks. */
   canAct: boolean;
@@ -107,7 +109,7 @@ export function taskCard(ctx: Ctx, task: TeamTask, o: CardOptions): HTMLElement 
   const said = saidBesideProof(end?.said);
   const kept = keptChanges(task);
   const shipped = shippedLine(task);
-  const who = whoLine(task, { node: handedNode(task, ctx.live.fleet.value?.devices), proposer: o.proposer });
+  const who = whoLine(task, { node: handedNode(task, ctx.live.fleet.value?.devices), proposer: o.proposer, nameOf: o.nameOf });
   const meta = [who, sensitiveLine(task), task.room !== o.room ? `in ${o.roomName(task.room)}` : null, o.assignee].filter(Boolean).join(" · ");
   const stepped = steppedLine(task);
   const waiting = task.status === "queued" ? o.dependencies.filter((dependency) => !dependency.satisfied) : [];

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { AppRequestView } from "@invincible/core";
-import { consentOf, keepConsent, leave, returnsWords, scopeWords, takeConsent } from "./apps.ts";
+import { consentOf, endsWords, Held, keepConsent, leave, preselected, returnsWords, scopeWords, takeConsent } from "./apps.ts";
 
 /*
  * The consent page's helpers (views/apps.ts): the address the node sends your browser to, the request kept while you sign
@@ -54,10 +54,36 @@ describe("where the page goes at the end", () => {
 
 describe("its words", () => {
   const client = (over: Partial<AppRequestView["client"]>): AppRequestView["client"] => ({ id: "https://app.example.test/c.json", kind: "metadata", name: "Example", idHost: "app.example.test", redirect: "https://app.example.test/cb", returnsTo: "app.example.test", returns: "web", ...over });
-  test("a site's return is said plainly; this computer's and an app's own are said loudly", () => {
-    expect(returnsWords(client({}))).toEqual({ line: "app.example.test", warn: null });
-    expect(returnsWords(client({ returns: "this-computer", returnsTo: "127.0.0.1:47011" })).warn).toContain("on this computer (127.0.0.1:47011), not a website");
-    expect(returnsWords(client({ returns: "app", returnsTo: "cursor://anysphere.cursor-mcp" })).warn).toContain("an app on your device (cursor://anysphere.cursor-mcp)");
+  test("where it returns is said whole; what isn't https is said loudly", () => {
+    expect(returnsWords(client({ returnsTo: "https://app.example.test/cb?from=mcp" }))).toEqual({ line: "https://app.example.test/cb?from=mcp", warn: null });
+    expect(returnsWords(client({ returns: "this-computer", returnsTo: "http://127.0.0.1:47011/cb" }))).toEqual({ line: "http://127.0.0.1:47011/cb", warn: "It returns to this computer, and it isn't https: another app on this device could receive it. Allow it only if you started this yourself just now, from an app on this computer." });
+    expect(returnsWords(client({ returns: "app", returnsTo: "example-app://host/cb" }))).toEqual({ line: "example-app://host/cb", warn: "It returns to an app's own address, and it isn't https: another app on this device could receive it. Allow it only if you started this yourself just now, from that app." });
+  });
+  test("what it may do starts unchosen where it is memory, its own or the archive's: you choose it", () => {
+    expect(preselected({ asked: ["mind:read", "chat", "mind:write", "connect"], offered: ["mind:read", "chat", "mind:write", "connect", "sandbox"], waits: ["mind:write", "connect", "sandbox"], holds: ["mind:read", "chat", "connect"] })).toEqual({ chosen: ["chat"], waits: ["connect"] });
+    expect(preselected({ asked: ["mind:read"], offered: ["mind:read"], waits: [], holds: ["mind:read"] })).toEqual({ chosen: [], waits: [] });
+    expect(preselected({ asked: ["chat"], offered: ["mind:read", "chat"], waits: [], holds: ["mind:read"] })).toEqual({ chosen: [], waits: [] });
+  });
+  test("when a grant ends is said with the device it ends with", () => {
+    expect(endsWords("Ada's phone")).toBe("Ends if Ada's phone is removed.");
+    expect(endsWords(null)).toBe("Ends if the device that allowed it is removed.");
+  });
+});
+
+describe("Allow", () => {
+  test("is held a second after the page comes into view, again each time it does", () => {
+    const clock = { now: 0 };
+    const hold = new Held(1000, () => clock.now);
+    expect(hold.left()).toBe(1000);
+    clock.now = 999;
+    expect(hold.left()).toBe(1);
+    clock.now = 1000;
+    expect(hold.left()).toBe(0);
+    clock.now = 5000;
+    hold.again();
+    expect(hold.left()).toBe(1000);
+    clock.now = 6000;
+    expect(hold.left()).toBe(0);
   });
   test("reading says what goes to the app's company, and names it", () => {
     expect(scopeWords("mind:read", "Example")).toContain("What it reads goes to the company behind “Example”");

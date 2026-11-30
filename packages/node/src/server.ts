@@ -1682,6 +1682,7 @@ export function createApp(ctx: AppContext) {
       db: ctx.appsDb,
       auth: authServer,
       origin: publicOrigin,
+      nameOf: (device) => ctx.store.device(device)?.name ?? null,
       agents: () => (ctx.team ? ctx.team.store.agents().map((a) => ({ id: a.id, name: a.name })) : []),
       ownTools: appTools(""),
       // (An embedder that can't be told to be yours counts as paid.)

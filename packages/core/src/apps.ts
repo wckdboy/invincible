@@ -68,7 +68,7 @@ export interface AppClientView {
   /** The host its client_id names (a metadata document's), in full; null for a registered one. */
   idHost: string | null;
   redirect: string;
-  /** Where it returns, in full: a site's host and port, or an app's scheme. */
+  /** Where it returns, whole (scheme, host, path and query), as a browser writes it: what its page shows, never cut. */
   returnsTo: string;
   returns: "web" | "this-computer" | "app";
 }
@@ -98,6 +98,8 @@ export interface AppRequestView {
   admin: boolean;
   /** Your agents, to choose which it may ask for work. */
   agents: { id: string; name: string }[];
+  /** This device, by its name: what it allows ends if it is removed. */
+  device: string;
 }
 
 /** What your consent came to: where your browser goes back to the app, and the grant it made. */
@@ -121,8 +123,9 @@ export interface AppGrantView {
   /** What it committed in the last 24 hours, at whichever resource: the budgets of the tasks it asked for (those you declined aside) and what it spent. */
   committedUsd: number;
   createdAt: number;
-  /** The device that consented. */
+  /** The device that consented, and its name where it is known: the grant ends if that device is removed. */
   by: string;
+  byName: string | null;
   expiresAt: number;
   lastUsedAt: number | null;
   callsToday: number;

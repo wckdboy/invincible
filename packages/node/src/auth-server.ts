@@ -977,7 +977,7 @@ function nameOf(meta: ClientMetadata): string {
   return first && redirectProblem(first) === null ? `an app returning to ${placeOf(first)}` : "an app with no name";
 }
 
-/** Where a client returns, as a page says it. */
+/** Where a client returns, as a page says it: whole, as a browser writes it. */
 export function returnOf(redirect: string): { returnsTo: string; returns: Returns } {
-  return { returnsTo: placeOf(redirect), returns: returnsOf(redirect) };
+  return { returnsTo: new URL(redirect).href, returns: returnsOf(redirect) };
 }

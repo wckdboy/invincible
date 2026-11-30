@@ -1,4 +1,4 @@
-import { type ActionView, callerName, plainLine, type TeamSnapshot, type TeamTask } from "@invincible/core";
+import { actionAppAsk, type ActionView, appName, callerName, plainLine, taskAppAsk, type TeamSnapshot, type TeamTask } from "@invincible/core";
 import { hlcMs } from "../../../../apps/web/src/lib/time.ts";
 import { CliError, EXIT, usageError } from "./exit.ts";
 import type { Command } from "./io.ts";
@@ -26,7 +26,7 @@ function askerOf(by: string, primary: string): string {
 export function askView(item: ActionView | TeamTask, snapshot: Pick<TeamSnapshot, "tasks">, whoami: Pick<Whoami, "primaryName"> | null = null): AskView {
   if ("assignee" in item) {
     const inputs = { title: item.title, goal: item.goal, ...(item.gates.length ? { gates: item.gates } : {}), ...(item.budgetUsd !== undefined ? { budgetUsd: item.budgetUsd } : {}) };
-    const view: AskView = { id: item.id, kind: "proposal", op: "task.start", inputs, class: "proposal", by: item.proposedBy ?? item.assignee, task: item.id, title: plainLine(item.title), why: null, expires: null, hidden: 0 };
+    const view: AskView = { id: item.id, kind: "proposal", op: "task.start", inputs, class: "proposal", by: item.app ? `${appName(item.app.name)} (outside app)` : (item.proposedBy ?? item.assignee), ...(item.app ? { app: item.app } : {}), task: item.id, title: plainLine(item.title), why: null, expires: null, hidden: 0 };
     return { ...view, hidden: hiddenIn(view).length };
   }
   const agent = askingAgent(item);
@@ -37,7 +37,8 @@ export function askView(item: ActionView | TeamTask, snapshot: Pick<TeamSnapshot
     op: `${item.connector}.${item.tool}`,
     inputs: item.args,
     class: item.class,
-    by: askerOf(item.by, primaryName(whoami)),
+    by: item.app ? `${appName(item.app.name)} (outside app)` : askerOf(item.by, primaryName(whoami)),
+    ...(item.app ? { app: item.app } : {}),
     task: working?.id ?? null,
     title: working ? plainLine(working.title) : null,
     why: item.why,
@@ -113,7 +114,8 @@ export const allowCommand: Command = async (conn, args, flags, io) => {
   const item = named(args[0], actions, snapshot.tasks, usage);
   if ("assignee" in item) {
     if (flags.forTask) throw usageError("--for-task is for an approval; a proposal is allowed to start: inv allow <task>");
-    await client.call("controlTeam", { task: item.id, action: "approve" });
+    if (item.app && !flags.json) io.out(`${plainLine(taskAppAsk(item, (id) => snapshot.agents.find((one) => one.id === id)?.name ?? id)!.line)}: from an app you connected, not your agent.\n`);
+    await client.call("controlTeam", { task: item.id, action: "approve", ...(item.app ? { app: item.app.id } : {}) });
     if (flags.json) io.out(`${JSON.stringify({ task: item.id, state: "queued" })}\n`);
     else io.out(`Allowed: ${plainLine(item.title)} starts when ${item.assignee} is free (${item.id}).\n`);
     return EXIT.ok;
@@ -126,7 +128,8 @@ export const allowCommand: Command = async (conn, args, flags, io) => {
     state = action?.state ?? "approved";
     if (!flags.json) io.out(`Allowed: ${item.connector}.${item.tool}. ${askingAgent(item)}'s same call goes out without asking for a day (order ${order.id}: invincible order revoke ${order.id} ends it).\n`);
   } else {
-    const { action } = await client.call<{ action: ActionView }>("decideAction", { id: item.id, approve: true });
+    if (item.app && !flags.json) io.out(`${plainLine(actionAppAsk(item, item.connector)!.line)}: from an app you connected, not your agent.\n`);
+    const { action } = await client.call<{ action: ActionView }>("decideAction", { id: item.id, approve: true, ...(item.app ? { app: item.app.id } : {}) });
     state = action.state;
     if (!flags.json) io.out(`Allowed: ${item.connector}.${item.tool}. The node that asked sends it once.\n`);
   }

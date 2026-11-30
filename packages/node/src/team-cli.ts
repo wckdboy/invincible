@@ -1,4 +1,4 @@
-import { AT_MOST_NOTE, beginsByKind, KIND_WORDS, moneyLabel, moneyPrices, routingReport, spendLabel, spendLineLabel, type RoutingReport, type RoutingTally, capLabel, TEAM_LIMITS, interventionWords, agentFromFile, agentToFile, plainLine, plainText, type Prices, type TeamChangesView, type TeamFilesView, type TeamFileView, type RouteName, taskRecordFacts, type TeamModelChoice, type TeamSnapshot, type TeamTrailEntry, type TeamRoomView, type TeamRoom, type TeamTask, type Agent, type TeamCheckpoint, mergeRepository } from "@invincible/core";
+import { appName, AT_MOST_NOTE, beginsByKind, KIND_WORDS, moneyLabel, moneyPrices, routingReport, spendLabel, spendLineLabel, type RoutingReport, type RoutingTally, capLabel, TEAM_LIMITS, interventionWords, agentFromFile, agentToFile, plainLine, plainText, type Prices, taskAppAsk, type TeamChangesView, type TeamFilesView, type TeamFileView, type RouteName, taskRecordFacts, type TeamModelChoice, type TeamSnapshot, type TeamTrailEntry, type TeamRoomView, type TeamRoom, type TeamTask, type Agent, type TeamCheckpoint, mergeRepository } from "@invincible/core";
 import { MARK_PALETTE } from "@invincible/core/agent-mark";
 import { GLASS_RAMPS, GLASS_SHAPES, glassOf, readGlassProfile } from "@invincible/core/glass";
 import { a2aCommand } from "./a2a-cli.ts";
@@ -171,7 +171,7 @@ export async function teamCommand(api: Api, sub: string | undefined, args: strin
     for (const r of state.rooms) print(`${r.id} · ${plainLine(r.name)} · ${r.members.join(", ")}${r.paused ? " · paused" : ""}`);
     // (Money is at your prices, as the node's own is, asked for only when a task here has a record to price.)
     const prices: Prices = state.tasks.some((t) => t.record) ? await yourMoney(api) : {};
-    for (const t of state.tasks) print(`${t.id} · ${t.status}${t.verified ? " (verified)" : ""} · ${t.assignee} · ${plainLine(t.title)}${taskRecordLine(t, prices)}${taskChangesLine(t)}${t.status === "proposed" && t.proposedBy ? ` · proposed by ${t.proposedBy}: invincible agents approve ${t.id}` : ""}${interventionWords(t.interventions) ? ` · you stepped in: ${interventionWords(t.interventions)}` : ""}`);
+    for (const t of state.tasks) print(`${t.id} · ${t.status}${t.verified ? " (verified)" : ""} · ${t.assignee} · ${t.app ? `${plainLine(appName(t.app.name))} (outside app): ` : ""}${plainLine(t.title)}${taskRecordLine(t, prices)}${taskChangesLine(t)}${t.status === "proposed" && t.proposedBy ? ` · proposed by ${t.proposedBy}: invincible agents approve ${t.id}` : ""}${interventionWords(t.interventions) ? ` · you stepped in: ${interventionWords(t.interventions)}` : ""}`);
     // The mandate's north star (#28): how often you stepped in, per task done and verified.
     const star = state.northStar;
     if (star?.ended) print(`You stepped in ${star.interventions} time${star.interventions === 1 ? "" : "s"} on the ${star.ended} task${star.ended === 1 ? "" : "s"} that ended in the last 30 days${star.perCompleted === null ? ", and none was done and verified." : `: ${star.perCompleted.toFixed(1)} a task done and verified (${star.completed}).`}`);
@@ -590,10 +590,19 @@ export async function teamCommand(api: Api, sub: string | undefined, args: strin
   // (An agent by either word: `agent` is what the command took before it was called agents.)
   // A task an agent proposed: it runs once you approve it; declined, it never runs.
   if ((sub === "approve" || sub === "decline") && args[0]) {
-    await api.call("controlTeam", { action: sub === "approve" ? "approve" : "stop", task: args[0] }); print(`${sub === "approve" ? "approved" : "declined"}: task ${args[0]}`); return;
+    // (A connected app's is said as the app's before your yes names it.)
+    const snapshot = sub === "approve" ? await api.call<TeamSnapshot>("team") : null;
+    const task = snapshot?.tasks.find((one) => one.id === args[0]);
+    if (task?.app) {
+      const ask = taskAppAsk(task, (id) => snapshot!.agents.find((one) => one.id === id)?.name ?? id)!;
+      print(`${plainLine(ask.line)}: ${plainLine(task.title)}\n${plainLine(ask.note)}`);
+    }
+    await api.call("controlTeam", { action: sub === "approve" ? "approve" : "stop", task: args[0], ...(task?.app ? { app: task.app.id } : {}) }); print(`${sub === "approve" ? "approved" : "declined"}: task ${args[0]}`); return;
   }
   if (["pause", "resume", "stop"].includes(sub) && ["room", "agent", "task"].includes(args[0] ?? "")) {
-    await api.call("controlTeam", { action: sub, [args[0]!]: args[1] }); print(`${sub}: ${args[0]} ${args[1]}`); return;
+    const resumed = sub === "resume" && args[0] === "task" ? (await api.call<TeamSnapshot>("team")).tasks.find((one) => one.id === args[1]) : undefined;
+    if (resumed?.app && !resumed.app.approved) print(`${appName(resumed.app.name)}, an app you connected, asked for this: resuming it approves it.`);
+    await api.call("controlTeam", { action: sub, [args[0]!]: args[1], ...(resumed?.app ? { app: resumed.app.id } : {}) }); print(`${sub}: ${args[0]} ${args[1]}`); return;
   }
   if (sub === "remove") {
     const state = await api.call<TeamSnapshot>("team");

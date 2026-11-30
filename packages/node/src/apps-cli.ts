@@ -31,7 +31,7 @@ export function grantLines(g: AppGrantView, now: number): string[] {
   return [
     `  ${bold(g.id)}  "${plainLine(g.client.name)}"  ${g.resource.label}  ${dim(`${from} · returns to ${g.client.returnsTo}`)}`,
     `      ${g.scopes.join(", ") || "nothing"}${g.waiting.length ? `  · waits for your approval: ${g.waiting.join(", ")}` : ""}${g.reads === "ledger" ? "  · reads the ledger alone" : ""}`,
-    `      ${g.agents.length ? `may ask ${g.agents.join(", ")}` : "may ask no agent"} · $${g.committedUsd.toFixed(2)} of $${g.dailyUsd.toFixed(2)} a day · ${g.lastUsedAt ? `used ${ago(g.lastUsedAt, now)}` : "never used"}, ${g.callsToday} calls today · ${state}`,
+    `      ${g.agents.length ? `may ask ${g.agents.join(", ")}` : "may ask no agent"} · $${g.committedUsd.toFixed(2)} of $${g.dailyUsd.toFixed(2)} a day · ${g.lastUsedAt ? `used ${ago(g.lastUsedAt, now)}` : "never used"}, ${g.callsToday} calls today · ${state}${g.state === "active" ? `, and ends if ${plainLine(g.byName ?? "the device that allowed it")} is removed` : ""}`,
   ];
 }
 

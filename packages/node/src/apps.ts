@@ -91,6 +91,8 @@ export interface AppsOptions {
   db: Database;
   auth: AuthServer;
   origin: () => Promise<string | null> | string | null;
+  /** A device of yours by its name, or null. */
+  nameOf?: (device: string) => string | null;
   /** Your agents, to name which an app may ask for work. */
   agents: () => { id: string; name: string }[];
   /** The tools an app may be given, beyond the primary's own: its own (team_ask, team_asked, needs_you). */
@@ -196,6 +198,7 @@ export class Apps {
       holds: APP_SCOPES.filter((s) => p.scopes.includes(s)),
       admin: p.scopes.includes("fleet:admin"),
       agents: this.opts.agents(),
+      device: this.opts.nameOf?.(p.device) ?? "this device",
     };
   }
 
@@ -304,6 +307,7 @@ export class Apps {
       committedUsd: this.opts.auth.committed(grant.id),
       createdAt: grant.createdAt,
       by: grant.by,
+      byName: this.opts.nameOf?.(grant.by) ?? null,
       expiresAt: grant.expiresAt,
       lastUsedAt: grant.usedAt,
       callsToday: this.opts.db.query<{ n: number }, [string, number]>("SELECT n FROM app_calls WHERE grant_id = ? AND day = ?").get(grant.id, day(this.now()))?.n ?? 0,

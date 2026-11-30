@@ -1,3 +1,5 @@
+import { appName } from "@invincible/core/app-ask";
+import { actionAppAsk, actionEcho } from "../lib/app-asks.ts";
 import type { ActionView, LoopDraftView, LoopView, QuestionField, QuestionView, ScreenSessionView } from "@invincible/core";
 import { type Ctx, errorMessage } from "../context.ts";
 import { callerName, defaultLabel, deleteName, rowsFromCall } from "../lib/orders.ts";
@@ -152,7 +154,7 @@ function openEdit(ctx: Ctx, action: ActionView, node: string): void {
         }
         void busy(send, async () => {
           try {
-            const { action: sent } = await ctx.api.post<{ action: ActionView }>("/api/actions/decide", { id: action.id, approve: true, edits });
+            const { action: sent } = await ctx.api.post<{ action: ActionView }>("/api/actions/decide", { id: action.id, approve: true, edits, ...actionEcho(action) });
             sheet.close();
             toast("Approved as you edited it", { tone: "ok", description: `${node} sends your version once, now (${sent.id}).` });
           } catch (error) {
@@ -167,7 +169,7 @@ function openEdit(ctx: Ctx, action: ActionView, node: string): void {
     status,
     formActions(button("Cancel", { onClick: () => sheet.close() }), send),
   );
-  const sheet = openSheet({ title: "Edit, then approve", description: `${action.connector}.${action.tool}, asked by ${callerName(action.by)}`, body: form, size: "wide", initialFocus: () => fields[0]?.area });
+  const sheet = openSheet({ title: "Edit, then approve", description: `${action.connector}.${action.tool}, asked by ${action.app ? `${appName(action.app.name)}, an outside app` : callerName(action.by)}`, body: form, size: "wide", initialFocus: () => fields[0]?.area });
 }
 
 /**
@@ -178,7 +180,7 @@ export async function answerAction(ctx: Ctx, action: ActionView, yes: boolean, t
   const node = deviceName(ctx, action.node);
   await busy(trigger, async () => {
     try {
-      await ctx.api.post("/api/actions/decide", { id: action.id, approve: yes });
+      await ctx.api.post("/api/actions/decide", { id: action.id, approve: yes, ...(yes ? actionEcho(action) : {}) });
       toast(yes ? "Approved" : "Declined", {
         tone: yes ? "ok" : "info",
         description: yes ? `${node} sends it once, now.` : "Nothing was sent.",
@@ -199,6 +201,7 @@ export async function approveAction(ctx: Ctx, action: ActionView, trigger: HTMLB
   const ok = await confirmAction({
     title: destructive ? "Approve this delete?" : "Approve and send?",
     body: [
+      action.app ? h("p", {}, h("strong", {}, `${appName(action.app.name)}, an outside app`), " asked for this, not your agent.") : null,
       h("p", {}, h("span", { class: "mono strong wrap-anywhere" }, action.target), ` through ${action.connector}.`),
       h(
         "p",
@@ -249,15 +252,17 @@ export function actionCard(ctx: Ctx, action: ActionView): HTMLElement {
   decline.addEventListener("click", () => void answerAction(ctx, action, false, decline, problem));
   similar.addEventListener("click", () => allowSimilar(ctx, action));
 
+  const app = actionAppAsk(action, action.connector);
   return card(
-    { tone: destructive ? "danger" : "accent", label: `${primaryName()} asks to ${info?.label.toLowerCase() ?? action.class}: ${action.target}` },
+    { tone: destructive ? "danger" : "accent", label: app ? `${app.line}: ${action.target}` : `${primaryName()} asks to ${info?.label.toLowerCase() ?? action.class}: ${action.target}` },
+    app ? callout("warn", app.note, { title: app.line }) : null,
     listRow({
-      lead: "mark",
-      leadTone: "agent",
+      lead: app ? "plug" : "mark",
+      ...(app ? {} : { leadTone: "agent" as const }),
       top: true,
       title: h("span", { class: "row wrap" }, h("span", { class: "mono" }, `${action.connector}.${action.tool}`), info ? badge(info.label.toLowerCase(), info.tone, info.icon) : badge(action.class, "warn")),
       sub: h("span", { class: "mono" }, action.target),
-      meta: [h("span", {}, "Asked by ", askedBy(action.by)), h("span", {}, `on ${node}`), asked ? h("span", { title: new Date(asked).toLocaleString() }, relativeTime(asked)) : null],
+      meta: [h("span", {}, "Asked by ", app ? h("strong", {}, `${app.app} (outside app)`) : askedBy(action.by)), h("span", {}, `on ${node}`), asked ? h("span", { title: new Date(asked).toLocaleString() }, relativeTime(asked)) : null],
     }),
     action.why ? h("div", { class: "quote small" }, action.why) : null,
     argsList(action.args),
@@ -270,7 +275,8 @@ export function actionCard(ctx: Ctx, action: ActionView): HTMLElement {
         : "Outward actions (posting, sending, pushing, the physical world) ask you, unless a standing order of yours covers them, or they are its own work on GitHub, which it approves itself: its and its agents' work in the repositories you gave them (a push built where GitHub says your default branch stands, or where it last pushed, changing none of their CI; a branch alone asks), and its words on its own threads there and in a private repository of yours. A line a bot reads as a command (/deploy, @mergifyio queue, a merge bot's r+) asks.",
     ),
     admin
-      ? formActions(decline, similar, edit, approve)
+      ? // (No standing order from an app's ask: one reaches an app only where it names that app, which is yours to write.)
+        formActions(decline, app ? null : similar, edit, approve)
       : callout("quiet", h("span", {}, "This device can't answer (no fleet:admin scope). Answer from one that can, or on a node: ", h("code", {}, `invincible action approve ${action.id}`))),
     outcome,
   );
@@ -406,7 +412,7 @@ export function decidedRow(ctx: Ctx, action: ActionView): HTMLElement {
     title: h("span", { class: "row wrap" }, h("span", { class: "mono" }, `${action.connector}.${action.tool}`), badge(state.label, state.tone)),
     sub: h("span", { class: "mono" }, action.target),
     meta: [
-      h("span", {}, "asked by ", askedBy(action.by)),
+      h("span", {}, "asked by ", action.app ? `${appName(action.app.name)} (outside app)` : askedBy(action.by)),
       asked ? h("span", {}, relativeTime(asked)) : null,
       action.order
         ? h("span", { class: "row tight" }, icon("scroll", { size: 12 }), `answered by your standing order "${action.order.label}"`)

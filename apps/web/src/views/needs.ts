@@ -1,3 +1,4 @@
+import { actionAppAsk, namesIn, taskAppAsk, taskEcho } from "../lib/app-asks.ts";
 import type { ActionView, ConnectorView, MemoryView, NoticeView } from "@invincible/core";
 import { handedFrom } from "@invincible/core/handoff-words";
 import { isNotifyActionId } from "@invincible/core/notify-payload";
@@ -119,11 +120,13 @@ function approvalNeed(ctx: Ctx, action: ActionView, row: WorkRow | null): Need {
   const destructive = action.class === "delete";
   const admin = ctx.can("fleet:admin");
   const whole = inSheet(`${info?.label ?? "An action"}: ${action.target}`, () => actionCard(ctx, action));
+  // (A connected app's: the app first and marked, never your agent's or an agent's of yours. core's app-ask.ts.)
+  const app = actionAppAsk(action, labelFor(ctx, action.connector) ?? action.connector);
   return {
     key: `action:${action.id}`,
     kind: "action",
-    lead: row ? face(row) : leadIcon(info?.icon ?? "shield"),
-    who: row ? `${row.agent.name} · ${row.title}` : `${askerName(ctx, action.by)} asks`,
+    lead: app ? leadIcon("plug") : row ? face(row) : leadIcon(info?.icon ?? "shield"),
+    who: app ? app.line : row ? `${row.agent.name} · ${row.title}` : `${askerName(ctx, action.by)} asks`,
     // (In plain words, "Post to Forge: “…”" (lib/asks.ts askPlain); the call itself, its class, connector, tool and target,
     // is in its whole card, a tap away.)
     what: askPlain(action, labelFor(ctx, action.connector)),
@@ -154,13 +157,12 @@ function taskNeed(ctx: Ctx, row: WorkRow): Need {
     trigger.disabled = true;
     void controlTeam(ctx, change).finally(() => (trigger.disabled = false));
   };
-  // (Another node's, handed over beyond your grant, is asked by its node: a machine's mark, no agent's face.)
-  const task = row.word === "Approve?" ? ctx.live.team.value?.tasks.find((one) => one.id === row.id) : undefined;
-  const asker = task ? askerWords(task, row.agent.name, handedNode(task, ctx.live.fleet.value?.devices)) : `${row.agent.name} proposes`;
-  const handed = handedFrom(task?.proposedBy) !== null;
-  const base = { key: `task:${row.id}`, lead: handed ? leadIcon("server") : face(row), what: row.title, open: hashOf("task", { task: row.id }) };
-  if (row.word === "Approve?") return { ...base, kind: "proposal", who: asker, answer: canAct ? { label: "Approve", run: control({ task: row.id, action: "approve" }) } : null, rest: canAct ? [{ label: "Decline", icon: "x", run: control({ task: row.id, action: "stop" }) }] : [] };
-  if (row.word === "Interrupted") return { ...base, kind: "interrupted", who: `${row.agent.name} · interrupted`, answer: canAct ? { label: "Resume", run: control({ task: row.id, action: "resume" }) } : null, rest: [] };
+  // (A connected app's is asked by the app, another node's, handed over beyond your grant, by its node: each has a mark of its own, no agent's face.)
+  const task = ctx.live.team.value?.tasks.find((one) => one.id === row.id);
+  const waits = row.word === "Approve?" ? task : undefined;
+  const base = { key: `task:${row.id}`, lead: waits?.app ? leadIcon("plug") : handedFrom(waits?.proposedBy) !== null ? leadIcon("server") : face(row), what: row.title, open: hashOf("task", { task: row.id }) };
+  if (row.word === "Approve?") return { ...base, kind: "proposal", who: task ? askerWords(task, row.agent.name, handedNode(task, ctx.live.fleet.value?.devices), namesIn(ctx.live.team.value)) : `${row.agent.name} proposes`, answer: canAct ? { label: "Approve", run: control({ task: row.id, action: "approve", ...(task ? taskEcho(task) : {}) }) } : null, rest: canAct ? [{ label: "Decline", icon: "x", run: control({ task: row.id, action: "stop" }) }] : [] };
+  if (row.word === "Interrupted") return { ...base, kind: "interrupted", who: `${row.agent.name} · interrupted`, answer: canAct ? { label: "Resume", run: control({ task: row.id, action: "resume", ...(task ? taskEcho(task) : {}) }) } : null, rest: [] };
   if (row.word === "Agent paused") return { ...base, kind: "paused", who: `${row.agent.name} is paused`, answer: canAct ? { label: "Resume", run: control({ agent: row.agent.id, action: "resume" }) } : null, rest: [] };
   return { ...base, kind: "task", who: row.agent.name, answer: null, rest: [] };
 }
@@ -327,18 +329,20 @@ export function askItem(ctx: Ctx, action: ActionView, row: WorkRow | null): HTML
   const info = CLASS_INFO[action.class as ActionClass];
   const destructive = action.class === "delete";
   const outward = action.class === "outward";
-  const asker = row ? `${row.agent.name} · ${row.title}` : `${askerName(ctx, action.by)} asks`;
+  const app = actionAppAsk(action, labelFor(ctx, action.connector) ?? action.connector);
+  const asker = app ? app.line : row ? `${row.agent.name} · ${row.title}` : `${askerName(ctx, action.by)} asks`;
   const admin = ctx.can("fleet:admin");
   const allow = button(destructive ? "Allow delete…" : "Allow once", { variant: "primary", size: "sm" });
   const deny = button("Deny", { size: "sm" });
   const more = button("More", { variant: "ghost", size: "sm", iconOnly: true, icon: "more", label: "Everything about it, a standing order, or your own words in it", onClick: inSheet(`${info?.label ?? "An action"}: ${action.target}`, () => actionCard(ctx, action)) });
   const outcome = h("div", { class: "need-outcome" });
-  const lead = row ? agentFace({ id: row.agent.id, profile: row.agent.avatar, size: 20 }) : h("span", { class: "need-icon", "aria-hidden": "true" }, icon("mark", { size: 14 }));
+  const lead = app ? h("span", { class: "need-icon", "aria-hidden": "true" }, icon("plug", { size: 14 })) : row ? agentFace({ id: row.agent.id, profile: row.agent.avatar, size: 20 }) : h("span", { class: "need-icon", "aria-hidden": "true" }, icon("mark", { size: 14 }));
   const shown = h(
     "article",
     { class: "need", "data-kind": "action" },
     h("div", { class: "need-who" }, lead, h("span", { class: "ellipsis" }, asker)),
     h("div", { class: "need-what" }, h("span", {}, `${info?.label ?? action.class} · `), h("span", { class: "mono wrap-anywhere" }, `${action.connector}.${action.tool}`), " ", h("span", { class: "mono wrap-anywhere need-target" }, action.target)),
+    app ? h("p", { class: "need-note is-warn" }, app.note) : null,
     h("p", { class: cx("need-note", (destructive || outward) && "is-warn") }, destructive ? "It can't be brought back once deleted." : outward ? "Others can see it once it's sent." : "", h("span", { class: "tnum expires", "data-expires": String(action.expires) }, ` Expires ${relativeTime(action.expires)}; no answer means no.`)),
     h("div", { class: "need-acts" }, ...(admin ? [allow, deny, more] : [more])),
     outcome,

@@ -49,3 +49,14 @@ export function appAsk(app: AskingApp, of: AppAskOf): AppAsk {
     echo: app.id,
   };
 }
+
+/** A task of a connected app's, as it asks, or null (no app's). `nameOf`: an agent's name by its id. */
+export function taskAppAsk(task: { app?: AskingApp; assignee: string; proposedBy?: string }, nameOf: (id: string) => string): AppAsk | null {
+  if (!task.app) return null;
+  // Its own ask is proposed by `app:<grant>`; one that an agent wrote as it worked for the app, by that agent.
+  const passedOn = task.proposedBy && !task.proposedBy.startsWith("app:") && task.proposedBy !== "primary" ? nameOf(task.proposedBy) : null;
+  return appAsk(task.app, { kind: "task", agent: nameOf(task.assignee), passedOn });
+}
+
+/** An approval a connected app asked for, or null (no app's). `service`: the connector as it is shown. */
+export const actionAppAsk = (action: { app?: AskingApp }, service: string): AppAsk | null => (action.app ? appAsk(action.app, { kind: "call", service }) : null);

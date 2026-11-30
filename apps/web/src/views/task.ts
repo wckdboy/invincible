@@ -1,3 +1,4 @@
+import { askedByApp, namesIn, taskAppAsk, taskEcho } from "../lib/app-asks.ts";
 import type { TeamChangesView } from "@invincible/core";
 import { handedFrom } from "@invincible/core/handoff-words";
 import { findSecrets } from "@invincible/core/secret-scan";
@@ -597,7 +598,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
                 : action === "again"
                   ? button("Give again…", { variant: verified ? "default" : "primary", size: "sm", icon: "retry", onClick: () => room && giveTask(ctx, room, giveAgain(task)) })
                   : action === "resume"
-                    ? button("Resume", { size: "sm", icon: "play", onClick: () => void controlTeam(ctx, { task: task.id, action: "resume" }) })
+                    ? button("Resume", { size: "sm", icon: "play", onClick: () => void controlTeam(ctx, { task: task.id, action: "resume", ...taskEcho(task) }) })
                     : null,
             ),
             // Verified work with nothing to ship (no repository, or shipped already) can still be given again, revised.
@@ -679,9 +680,9 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
         : s.next === "again"
           ? button("Give again…", { variant: "primary", icon: "retry", onClick: then(() => room && giveTask(ctx, room, giveAgain(task))) })
           : s.next === "resume"
-            ? button("Resume", { variant: "primary", icon: "play", onClick: then(() => void controlTeam(ctx, { task: task.id, action: "resume" })) })
+            ? button("Resume", { variant: "primary", icon: "play", onClick: then(() => void controlTeam(ctx, { task: task.id, action: "resume", ...taskEcho(task) })) })
             : s.next === "approve"
-              ? button("Approve", { variant: "primary", onClick: then(() => void controlTeam(ctx, { task: task.id, action: "approve" })) })
+              ? button("Approve", { variant: "primary", onClick: then(() => void controlTeam(ctx, { task: task.id, action: "approve", ...taskEcho(task) })) })
               : s.next === "shipped" && s.shipped
                 ? h("a", { class: "btn primary", href: s.shipped.url, target: "_blank", rel: "noopener noreferrer" }, icon("external", { size: 16 }), h("span", {}, s.shipped.text))
                 : null
@@ -765,8 +766,8 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     const version = JSON.stringify([task, entries.length, entries.at(-1)?.n, asks.map((a) => a.id), talk.map((m) => m.id), Boolean(prices), changes?.files.length, summaryShown(), n.name, n.project.name, dependents.map((d) => [d.id, d.status]), Math.floor(Date.now() / 60_000)]);
     if (version === threadVersion && !force) return;
     threadVersion = version;
-    const node = handedNode(task, ctx.live.fleet.value?.devices);
     const proposer = task.proposedBy ? (n.snapshot.agents.find((person) => person.id === task.proposedBy)?.name ?? (task.proposedBy === "primary" ? primaryName() : task.proposedBy)) : null;
+    const by = { node: handedNode(task, ctx.live.fleet.value?.devices), proposer, nameOf: namesIn(n.snapshot) };
     const nearEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
     const startedAgo = shortSpan(Date.now() - task.createdAt);
     const facts = [sensitiveLine(task), steppedLine(task), task.outcome ? "A step of an outcome your agent owns" : null, task.fix ? `It fixes pull request ${task.fix.pr ? `#${task.fix.pr}` : task.fix.branch}` : null, task.from ? `Started where step ${task.from.step} of another task left its files` : null].filter(Boolean);
@@ -792,7 +793,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
       replace(
         thread,
         // Who gave it, and how; then the brief itself.
-        h("p", { class: "thread-dispatch" }, task.givenBy === "primary" || task.proposedBy === "primary" ? orb({ size: 18 }) : icon(handedFrom(task.givenBy) !== null ? "server" : task.proposedBy ? "lightbulb" : "layers", { size: 15 }), h("span", {}, dispatchWords(task, n.name, { node, proposer }), h("span", { class: "subtle" }, " · "), h("time", { class: "subtle", datetime: new Date(task.createdAt).toISOString(), title: new Date(task.createdAt).toLocaleString() }, relativeTime(task.createdAt)))),
+        h("p", { class: "thread-dispatch" }, task.app ? icon("plug", { size: 15 }) : task.givenBy === "primary" || task.proposedBy === "primary" ? orb({ size: 18 }) : icon(handedFrom(task.givenBy) !== null ? "server" : task.proposedBy ? "lightbulb" : "layers", { size: 15 }), h("span", {}, dispatchWords(task, n.name, by), h("span", { class: "subtle" }, " · "), h("time", { class: "subtle", datetime: new Date(task.createdAt).toISOString(), title: new Date(task.createdAt).toLocaleString() }, relativeTime(task.createdAt)))),
         h("section", { class: "thread-brief", "aria-label": "The brief" }, h("p", { class: "pre-wrap" }, task.goal)),
         facts.length ? h("p", { class: "thread-facts subtle" }, facts.join(" · ")) : null,
         dependents.length ? h("p", { class: "thread-facts subtle" }, `${dependents.map((other) => `“${other.title}”`).join(", ")} ${dependents.length === 1 ? "waits" : "wait"} on it.`) : null,
@@ -800,13 +801,13 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
         // An outward step asks here, in place: Allow once, or Deny.
         ...asks.map((action) => h("div", { class: "thread-ask" }, askItem(ctx, action, null))),
         task.status === "proposed" && canAct
-          ? h("div", { class: "thread-ask" }, callout("accent", askWords(task, n.name, { node, proposer }), { actions: [button("Approve", { variant: "primary", size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "approve" }) }), button("Decline", { size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "stop" }) })] }))
+          ? h("div", { class: "thread-ask" }, callout(task.app ? "warn" : "accent", askWords(task, n.name, by), { ...(task.app ? { title: taskAppAsk(task, namesIn(n.snapshot))!.line } : {}), actions: [button("Approve", { variant: "primary", size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "approve", ...taskEcho(task) }) }), button("Decline", { size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "stop" }) })] }))
           : null,
         task.status === "interrupted" && canAct
-          ? h("div", { class: "thread-ask" }, callout("warn", "The node was cut off while this ran. Look at what it did, then resume it, or give it again.", { actions: [button("Resume", { variant: "primary", size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "resume" }) })] }))
+          ? h("div", { class: "thread-ask" }, callout("warn", "The node was cut off while this ran. Look at what it did, then resume it, or give it again.", { actions: [button("Resume", { variant: "primary", size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "resume", ...taskEcho(task) }) })] }))
           : null,
         task.status === "stopped"
-          ? h("div", { class: "thread-ask" }, callout("quiet", "Stopped before it was done.", { actions: canAct ? [button("Resume", { size: "sm", icon: "play", onClick: () => void controlTeam(ctx, { task: task.id, action: "resume" }) }), button("Give again…", { size: "sm", icon: "retry", onClick: () => { const where = n.snapshot.rooms.find((one) => one.id === task.room); if (where) giveTask(ctx, where, giveAgain(task)); } })] : undefined }))
+          ? h("div", { class: "thread-ask" }, callout("quiet", "Stopped before it was done.", { actions: canAct ? [button("Resume", { size: "sm", icon: "play", onClick: () => void controlTeam(ctx, { task: task.id, action: "resume", ...taskEcho(task) }) }), button("Give again…", { size: "sm", icon: "retry", onClick: () => { const where = n.snapshot.rooms.find((one) => one.id === task.room); if (where) giveTask(ctx, where, giveAgain(task)); } })] : undefined }))
           : null,
         task.status === "queued" && canAct
           ? h("div", { class: "thread-ask" }, button("Stop it", { variant: "ghost", size: "sm", icon: "stop", onClick: () => void controlTeam(ctx, { task: task.id, action: "stop" }) }))

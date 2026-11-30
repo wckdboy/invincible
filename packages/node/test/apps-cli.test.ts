@@ -7,7 +7,7 @@ import { appsCommand } from "../src/apps-cli.ts";
 const at = Date.UTC(2026, 10, 30, 12, 0);
 const grant = (over: Partial<AppGrantView> = {}): AppGrantView => ({
   id: "ag_AAAAAAAAAAAAAAAAAAAAAA",
-  client: { id: "https://app.example.test/oauth/client.json", kind: "metadata", name: "Example App", idHost: "app.example.test", redirect: "https://app.example.test/cb", returnsTo: "app.example.test", returns: "web" },
+  client: { id: "https://app.example.test/oauth/client.json", kind: "metadata", name: "Example App", idHost: "app.example.test", redirect: "https://app.example.test/cb", returnsTo: "https://app.example.test/cb", returns: "web" },
   resource: { path: "/mcp", label: "MCP" },
   scopes: ["mind:read", "chat"],
   waiting: ["sandbox"],
@@ -17,6 +17,7 @@ const grant = (over: Partial<AppGrantView> = {}): AppGrantView => ({
   committedUsd: 1.5,
   createdAt: at - 86_400_000,
   by: "c_device",
+  byName: "Ada's phone",
   expiresAt: at + 29 * 86_400_000,
   lastUsedAt: at - 120_000,
   callsToday: 12,
@@ -60,6 +61,8 @@ describe("invincible apps", () => {
     expect(out).toContain("$1.50 of $5.00 a day");
     expect(out).toContain("used 2 min ago, 12 calls today");
     expect(out).toContain("1 more ended");
+    expect(out).toContain("returns to https://app.example.test/cb");
+    expect(out).toContain("ends if Ada's phone is removed");
     // Which resource each is for.
     expect(out).toContain('"Evil[2JApp"  MCP');
     expect(out).toContain("can't use your mail, Drive, Home Assistant or books");

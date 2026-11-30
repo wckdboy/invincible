@@ -227,7 +227,7 @@ describe("an app connects", () => {
   test("by its metadata document: the SDK's client through the whole flow, its tools cut to what you gave it", async () => {
     const provider = new Provider(CIMD);
     const { client, grant } = await connected(provider, { scopes: ["mind:read", "chat"] });
-    expect(grant.client).toMatchObject({ id: CIMD, kind: "metadata", name: "Test App", idHost: "app.example.test", returns: "this-computer", returnsTo: "127.0.0.1:47011" });
+    expect(grant.client).toMatchObject({ id: CIMD, kind: "metadata", name: "Test App", idHost: "app.example.test", returns: "this-computer", returnsTo: "http://127.0.0.1:47011/callback" });
     expect(grant.resource).toEqual({ path: "/mcp", label: "MCP" });
     const tools = await names(client);
     // What mind:read and chat give, and its own; never decide, the primary's own, nor what needs other scopes.

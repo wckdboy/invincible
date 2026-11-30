@@ -1,3 +1,4 @@
+import { taskAppAsk } from "./app-asks.ts";
 import { avatarExpression, type AvatarExpression } from "@invincible/core/avatar";
 import type { TeamDelivery, TeamMessage, TeamRoom, TeamSnapshot, TeamTask, Agent } from "@invincible/core/team";
 import type { AgentState } from "./agent-state.ts";
@@ -116,15 +117,20 @@ const handing = (task: TeamTask, nodes: RosterInput["nodes"]): string | null => 
 };
 
 /** What waits for your approval, in a line: who proposes it (`by` names them, null: the row's own agent), and what. */
-function proposing(proposed: TeamTask[], by: (id: string) => string | null, nodes: RosterInput["nodes"]): string {
+function proposing(proposed: TeamTask[], by: (id: string) => string | null, nodes: RosterInput["nodes"], nameOf: (id: string) => string): string {
   const latest = proposed[0]!;
+  // (A connected app's, named as the app's: never the agent's own, nor whoever's passed it on.)
+  const app = taskAppAsk(latest, nameOf);
+  if (app) return `${app.line}: ${titled(latest)}${proposed.length > 1 ? `, and ${proposed.length - 1} more` : ""}`;
   const who = latest.proposedBy ? by(latest.proposedBy) : null;
   return `${handing(latest, nodes) ?? `${who ? `${who} proposes` : "Proposes"} ${titled(latest)}`}${proposed.length > 1 ? `, and ${proposed.length - 1} more` : ""}`;
 }
 
 /** The same as it would ask it (RosterRow.plain): its own, a question; another's, who suggests it. */
-function proposingPlain(proposed: TeamTask[], by: (id: string) => string | null, nodes: RosterInput["nodes"]): string {
+function proposingPlain(proposed: TeamTask[], by: (id: string) => string | null, nodes: RosterInput["nodes"], nameOf: (id: string) => string): string {
   const latest = proposed[0]!;
+  const app = taskAppAsk(latest, nameOf);
+  if (app) return `${app.line}: ${titled(latest)}`;
   const who = latest.proposedBy ? by(latest.proposedBy) : null;
   return handing(latest, nodes) ?? (who ? `${who} suggests ${titled(latest)}` : `Shall I start ${titled(latest)}?`);
 }
@@ -173,7 +179,8 @@ function agentRow(person: Agent, input: RosterInput): RosterRow {
   // What only you can answer comes first: it is what the row is marked for.
   if (asked[0]) return say(`Asks for approval: ${asked[0].connector}.${asked[0].tool}${asked.length > 1 ? `, and ${asked.length - 1} more` : ""}`, true, "needs", `Asks to use ${asked[0].connector}.${asked[0].tool}`);
   const proposer = (id: string): string | null => (id === person.id ? null : named(snapshot, id));
-  if (proposed[0]) return say(proposing(proposed, proposer, input.nodes), true, "needs", proposingPlain(proposed, proposer, input.nodes));
+  const nameOf = (id: string): string => named(snapshot, id);
+  if (proposed[0]) return say(proposing(proposed, proposer, input.nodes, nameOf), true, "needs", proposingPlain(proposed, proposer, input.nodes, nameOf));
   const running = jobs.find((job) => job.status === "running" && job.task);
   if (running?.task) return say(firstLine(running.progress) ? `${running.title} · ${firstLine(running.progress)}` : `Working on ${titled(running)}`, false, "working", `Working on ${titled(running)}`);
   if (jobs.some((job) => job.status === "running")) return say("Writing a reply", false, "working");
@@ -210,7 +217,7 @@ function roomRow(room: TeamRoom, input: RosterInput): RosterRow {
   const say = (line: string, needs = false, plain = line): RosterRow => ({ key: `room:${room.id}`, kind: "room", id: room.id, name: room.name, room: room.id, line, plain, needs, unread: fresh !== undefined });
 
   const proposed = proposals(jobs);
-  if (proposed[0]) return say(proposing(proposed, nameOf, input.nodes), true, proposingPlain(proposed, nameOf, input.nodes));
+  if (proposed[0]) return say(proposing(proposed, nameOf, input.nodes, nameOf), true, proposingPlain(proposed, nameOf, input.nodes, nameOf));
 
   const working = jobs.filter((job) => job.status === "running" && job.task) as (TeamTask & { task: true })[];
   if (working[0]) return say(`${working.length > 1 ? `${working.length} at work` : nameOf(working[0].assignee)} · ${working[0].title}`, false, `${working.length > 1 ? `${working.length} are` : `${nameOf(working[0].assignee)} is`} working on ${titled(working[0])}`);

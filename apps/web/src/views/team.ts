@@ -1,3 +1,4 @@
+import { taskAppAsk, taskEcho } from "../lib/app-asks.ts";
 import type { SandboxView } from "@invincible/core";
 import { outcomeBar, isOutcomeRoom } from "./outcome-bar.ts";
 import { findSecrets } from "@invincible/core/secret-scan";
@@ -296,7 +297,7 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
       const where = snapshot?.rooms.find((candidate) => candidate.id === task.room) ?? room;
       if (where) giveTask(ctx, where, giveAgain(task));
     } else if (action === "ship") void shipTask(ctx, task);
-    else void control({ task: task.id, action: action === "decline" ? "stop" : action });
+    else void control({ task: task.id, action: action === "decline" ? "stop" : action, ...taskEcho(task) });
   }
 
   function taskEl(task: TeamTask): HTMLElement {
@@ -306,6 +307,7 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
       roomName,
       assignee: room!.direct ? null : nameOf(task.assignee),
       proposer: task.proposedBy ? nameOf(task.proposedBy) : null,
+      nameOf,
       dependencies: taskDependencies(task, snapshot?.tasks ?? []),
       canAct: canChat,
       act: (action) => act(task, action),
@@ -324,25 +326,27 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
   }
 
   /** A proposal as a phone's chat says it: an ask, in a bubble beside whoever proposed it (its own agent, or another, your
-   * agent among them; a machine's mark where another node hands it over: no agent of yours speaks), its first line of goal
+   * agent among them; a mark where another node hands it over, or a connected app asks: no agent of yours speaks), its first line of goal
    * under it, and Approve and Decline. */
   function proposalEl(task: TeamTask): HTMLElement {
-    const ask = proposalAsk(task, nameOf(task.assignee), handedNode(task, ctx.live.fleet.value?.devices));
+    const ask = proposalAsk(task, nameOf(task.assignee), handedNode(task, ctx.live.fleet.value?.devices), nameOf);
     const goal = task.goal.split("\n")[0]?.trim() ?? "";
     const face =
-      ask.asker === null
+      ask.app
+        ? h("span", { class: "machine-face", "aria-hidden": "true" }, icon("plug", { size: 15 }))
+        : ask.asker === null
         ? h("span", { class: "machine-face", "aria-hidden": "true" }, icon("server", { size: 15 }))
         : ask.asker === PRIMARY
           ? orb({ size: 40 })
           : workerAvatar({ id: ask.asker, name: nameOf(ask.asker), profile: personOf(ask.asker)?.avatar, still: true });
     return h(
       "article",
-      { class: "team-message team-ask", "aria-label": ask.by ?? `${nameOf(ask.asker!)} asks` },
+      { class: "team-message team-ask", "aria-label": ask.app?.line ?? ask.by ?? `${nameOf(ask.asker!)} asks` },
       face,
       h(
         "div",
         { class: "team-message-body" },
-        h("a", { class: "md team-ask-words", href: `#/task/${task.id}` }, ask.by ? h("p", { class: "small subtle" }, ask.by) : null, h("p", {}, ask.words), goal && goal !== task.title ? h("p", { class: "small subtle" }, goal) : null),
+        h("a", { class: "md team-ask-words", href: `#/task/${task.id}` }, ask.by ? h("p", { class: "small subtle" }, ask.by) : null, h("p", {}, ask.words), ask.app ? h("p", { class: "small" }, ask.app.note) : null, goal && goal !== task.title ? h("p", { class: "small subtle" }, goal) : null),
         canChat ? h("div", { class: "row team-ask-answers" }, button("Approve", { size: "sm", onClick: () => act(task, "approve") }), button("Decline", { size: "sm", variant: "ghost", onClick: () => act(task, "decline") })) : null,
       ),
     );

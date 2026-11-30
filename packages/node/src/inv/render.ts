@@ -261,6 +261,8 @@ export interface AskView {
   class: string;
   /** Who asks: an agent's handle, your agent ("primary"), a loop, you. */
   by: string;
+  /** The connected app that asks, by its grant and name; absent: none does. */
+  app?: { id: string; name: string };
   task: string | null;
   title: string | null;
   why: string | null;
@@ -285,7 +287,8 @@ export function askLines(ask: AskView, style: Style): string[] {
   const label = (char: string) => visibleText(char).text;
   const head = `${plainLine(ask.by)} asks${ask.task ? ` · task ${ask.task}${ask.title ? ` “${plainLine(ask.title)}”` : ""}` : ""}`;
   const body: string[] = [];
-  if (ask.kind === "proposal") body.push("to start a task it proposed");
+  if (ask.app) body.push(paint(style, "needs", "from an app you connected, not your agent"));
+  if (ask.kind === "proposal") body.push(ask.app ? "to have a task started" : "to start a task it proposed");
   else body.push(`${visibleText(ask.op).text} (${ask.class})`);
   for (const [key, value] of Object.entries(ask.inputs)) {
     const [first = "", ...more] = shown(value).text.split("\n");

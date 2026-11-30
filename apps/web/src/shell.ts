@@ -1,3 +1,4 @@
+import { actionAppAsk } from "@invincible/core/app-ask";
 import type { ActionView, PairingView } from "@invincible/core";
 import { type Api, nodeReachable, setAccessExpiredHandler, setNetworkHandler, setRepeatedHandler, setUnknownHandler } from "./api.ts";
 import type { Ctx, NavigateOptions, Route, View } from "./context.ts";
@@ -136,12 +137,14 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
     onNewAction(action: ActionView) {
       if (current === "inbox") return;
       // Who asks, by name and with their orb, still: an agent while its task runs, else the primary (its loops are its).
-      const agent = agentOfCaller(action.by);
+      // (A connected app's: the app, marked, never your agent.)
+      const app = actionAppAsk(action, action.connector);
+      const agent = app ? null : agentOfCaller(action.by);
       const mate = agent ? live.team.value?.agents.find((one) => one.id === agent) : undefined;
       const who = agent ? (mate?.name ?? agent) : primaryName();
-      toast(action.class === "delete" ? `${who} asks to delete something` : `${who} asks for your approval`, {
+      toast(app ? app.line : action.class === "delete" ? `${who} asks to delete something` : `${who} asks for your approval`, {
         description: `${action.connector}.${action.tool}: ${action.target}`,
-        lead: agent ? agentFace({ id: agent, profile: mate?.avatar, size: 28 }) : orb({ size: 28 }),
+        lead: agent ? agentFace({ id: agent, profile: mate?.avatar, size: 28 }) : app ? h("span", { class: "decision-icon", "aria-hidden": "true" }, icon("plug", { size: 15 })) : orb({ size: 28 }),
         action: { label: "Review", run: () => ctx.navigate("inbox") },
         duration: 12_000,
       });

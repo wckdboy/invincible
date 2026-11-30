@@ -350,6 +350,13 @@ describe("a row's plain line, as a phone's list says it (phone-gaps: what was la
     expect(ada({}, { asks: [{ by: "arm:team.0123456789.ada", connector: "github", tool: "merge" }, { by: "arm:team.0123456789.ada", connector: "forge", tool: "post" }] }).plain).toBe("Asks to use github.merge");
   });
 
+  test("what a connected app asked for, as the app's: never the agent's own question, nor a suggestion of whoever passed it on", () => {
+    const app = { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude" };
+    const its = task("ada", "proposed", { givenBy: `app:${app.id}`, proposedBy: `app:${app.id}`, app, title: "Tidy" });
+    expect(ada({ tasks: [its] })).toMatchObject({ line: "“Claude” (outside app) asks Ada for a task: “Tidy”", plain: "“Claude” (outside app) asks Ada for a task: “Tidy”", needs: true });
+    expect(forge({ tasks: [task("ada", "proposed", { room: "forge", proposedBy: "lin", app, title: "Tidy" })] })).toMatchObject({ line: "“Claude” (outside app) asks Ada for a task, passed on by Lin: “Tidy”", plain: "“Claude” (outside app) asks Ada for a task, passed on by Lin: “Tidy”" });
+  });
+
   test("what was last said: its own words as they are, yours after You", () => {
     expect(ada({}, { said: new Map([["dm-ada", { speaker: "ada", speakerName: "Ada", text: "The gate passes.\nDetails follow.", createdAt: 50 }]]) }).plain).toBe("The gate passes.");
     expect(ada({}, { said: new Map([["dm-ada", { speaker: "owner", speakerName: "You", text: "Start with the parser", createdAt: 50 }]]) }).plain).toBe("You: Start with the parser");
