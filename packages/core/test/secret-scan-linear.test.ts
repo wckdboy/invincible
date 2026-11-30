@@ -11,7 +11,8 @@ import { LONGEST, WORST } from "./secret-scan-worst.ts";
  * would have taken a quarter of an hour on half a megabyte), and finds what it always found. Its measure is the scan as it
  * stood before (secret-scan-oracle.ts), on tens of thousands of texts made to tell the two apart: the same findings, each
  * at its place, and the same text left by redact(). Past its two bounds (SCAN_LIMIT, LOOKS) it may find more, never less;
- * and of a text that holds what is never drawn, it finds what that scan finds in it as it is written and as it is shown.
+ * and of a text that holds what is never drawn, it finds what that scan finds in it as it is written and as it is shown
+ * (its tokens of no kind that is known by name, as it is shown but for its controls, which part them).
  */
 
 /** The same texts each time (a failure says which), and others where a seed is given. */
@@ -76,13 +77,13 @@ const text = (c: Chance): string => Array.from({ length: 1 + c.below(9) }, () =>
 /** Whether a character is never drawn, as Unicode says what it is (plain.test.ts): the tab, and what ends a line, apart. */
 const undrawn = (char: string): boolean => !/[\t\n\r\u0085]/.test(char) && !/[\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u{110bd}\u{110cd}]/u.test(char) && /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Cf}\p{Cc}\u2800\u{1d159}]/u.test(char);
 const hides = (text: string): boolean => [...text].some((char) => undrawn(char) || char === "\u0085");
-/** A text as it is shown, and where each of its characters is, worked out one character at a time. */
-function shownAs(text: string): { text: string; from: number[] } {
+/** A text as it is shown (or but for its controls, which are left), and where each of its characters is, worked out one character at a time. */
+function shownAs(text: string, controls = false): { text: string; from: number[] } {
   let shown = "";
   const from: number[] = [];
   let at = 0;
   for (const char of text) {
-    if (!undrawn(char) && !(char === "\r" && text[at + 1] === "\n")) {
+    if ((controls && /\p{Cc}/u.test(char)) || (!undrawn(char) && !(char === "\r" && text[at + 1] === "\n"))) {
       shown += /[\r\u0085\u2028\u2029]/.test(char) ? "\n" : char;
       for (let unit = 0; unit < char.length; unit++) from.push(at + unit);
     }
@@ -90,14 +91,30 @@ function shownAs(text: string): { text: string; from: number[] } {
   }
   return { text: shown, from };
 }
+const TOKEN = "high-entropy token";
 const placed = (found: readonly SecretFinding[], from: readonly number[]): SecretFinding[] => found.map((f) => ({ kind: f.kind, index: from[f.index]!, length: from[f.index + f.length - 1]! + 1 - from[f.index]! }));
+/** Each token of no kind that is known by name in a text (a run of its characters, 32 to 200 of them, of three kinds and well mixed), by its own measure. */
+function tokensIn(text: string, opts: ScanOptions): SecretFinding[] {
+  return [...text.matchAll(/[A-Za-z0-9_+/=.-]+/g)].flatMap(({ 0: run, index }) => {
+    if (run.length < 32 || run.length > 200 || run.includes(".") || /^[nc]_/.test(run) || opts.isPublic?.(run)) return [];
+    if (/^(?:sha256-.{44}|sha384-.{64}|sha512-.{88})$/.test(run) && /^\w+-[A-Za-z0-9+/]+={0,2}$/.test(run)) return [];
+    const bits = [...new Set(run)].map((char) => (run.split(char).length - 1) / run.length).reduce((sum, p) => sum - p * Math.log2(p), 0);
+    return /[a-z]/.test(run) && /[A-Z]/.test(run) && /[0-9]/.test(run) && bits > 4.2 ? [{ kind: TOKEN, index, length: run.length }] : [];
+  });
+}
+/** What the scan of before finds in a text as it is shown, its tokens as they are but for its controls, where it is written. */
+function foundShown(text: string, opts: ScanOptions = {}): SecretFinding[] {
+  const [shown, parted] = [shownAs(text), shownAs(text, true)];
+  const said = placed(before.findSecrets(shown.text, opts), shown.from).filter((f) => f.kind !== TOKEN);
+  const tokens = placed(tokensIn(parted.text, opts), parted.from).filter((f) => !said.some((o) => o.index < f.index + f.length && f.index < o.index + o.length));
+  return [...said, ...tokens].sort((a, b) => a.index - b.index);
+}
 /** What the scan of before finds in a text as it is written and as it is shown: each, but one within another of its kind. */
 function bothWays(text: string, opts: ScanOptions = {}): SecretFinding[] {
   const written = before.findSecrets(text, opts);
   if (!hides(text)) return written;
-  const shown = shownAs(text);
   const inside = (f: SecretFinding, others: SecretFinding[]) => others.some((o) => o.kind === f.kind && o.index <= f.index && f.index + f.length <= o.index + o.length);
-  const more = placed(before.findSecrets(shown.text, opts), shown.from).filter((f) => !inside(f, written));
+  const more = foundShown(text, opts).filter((f) => !inside(f, written));
   return [...written.filter((f) => !inside(f, more)), ...more].sort((a, b) => a.index - b.index || b.length - a.length);
 }
 /** What is left of a text once each known value, and all that, is taken out. */
@@ -168,14 +185,18 @@ describe("the scan finds what it found before", () => {
       const often = c.pick([0.02, 0.2, 1]);
       const spelled = [...it].map((char) => (c.next() < often ? char + c.pick(UNDRAWN) : char)).join("");
       const shown = shownAs(spelled);
-      const missed = within(placed(before.findSecrets(shown.text), shown.from), findSecrets(spelled));
+      const missed = within(foundShown(spelled), findSecrets(spelled));
       if (missed.length) expect({ spelled, missed }).toEqual({ spelled, missed: [] });
       if (hides(it) || it.includes("\r") || /[\u2028\u2029]/.test(it)) continue;
       expect(shown.text).toBe(it);
       const old = before.findSecrets(it);
       if (old.length) found++;
       const left = redact(spelled);
-      for (const f of old) if (f.kind !== "password assignment" && left.includes(spelled.slice(shown.from[f.index]!, shown.from[f.index + f.length - 1]! + 1))) expect({ spelled, left, f }).toBeNull();
+      for (const f of old) {
+        const whole = spelled.slice(shown.from[f.index]!, shown.from[f.index + f.length - 1]! + 1);
+        if (f.kind === "password assignment" || (f.kind === TOKEN && /\p{Cc}/u.test(whole))) continue;
+        if (left.includes(whole)) expect({ spelled, left, f }).toBeNull();
+      }
     }
     expect(found).toBeGreaterThan(5_000);
   }, 120_000);
@@ -305,8 +326,7 @@ describe("a literal may go on past its line's end (a backslash before the newlin
       for (let back = 1; back <= end.length; back += 7) {
         const it = `${"\n".repeat(SCAN_LIMIT - back)}${end}and after it\n`;
         const [got, left] = [findSecrets(it), redact(it)];
-        const shown = shownAs(it.slice(SCAN_LIMIT - back));
-        const old = placed(before.findSecrets(shown.text), shown.from).map((f) => ({ ...f, index: f.index + SCAN_LIMIT - back }));
+        const old = foundShown(it.slice(SCAN_LIMIT - back)).map((f) => ({ ...f, index: f.index + SCAN_LIMIT - back }));
         expect({ end, back, missed: within(old, got) }).toEqual({ end, back, missed: [] });
         for (const part of ["FAKEfirstline", "hunter2", "F\u200bA\u200bK\u200bE"]) expect({ end, back, shown: left.includes(part) }).toEqual({ end, back, shown: false });
         const rest = got.find((f) => f.kind === "text too long to scan")!;
@@ -337,8 +357,7 @@ describe("a literal may go on past its line's end (a backslash before the newlin
         if (missed.length) expect({ it, missed }).toEqual({ it, missed: [] });
         // As it is shown, too: whatever is put between its characters, what is found in it as it stands is found whole.
         const spelled = [...it].map((char) => (c.below(9) ? char : char + c.pick(UNDRAWN))).join("");
-        const shown = shownAs(spelled);
-        const unseen = within(placed(before.findSecrets(shown.text), shown.from), small.findSecrets(spelled));
+        const unseen = within(foundShown(spelled), small.findSecrets(spelled));
         if (unseen.length) expect({ spelled, unseen }).toEqual({ spelled, unseen: [] });
         if (spelled.length > limit) over++;
       }

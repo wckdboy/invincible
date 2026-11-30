@@ -33,16 +33,30 @@ export const spacedLine = (text: string): string => text.replace(HIDDEN, (_, emo
 const BETWEEN = `${classOf(HIDDEN_RANGES.filter(([first]) => first !== 0x0d && first !== 0x85))}\\ufe0f`;
 const ANY_HIDDEN = new RegExp(`[${BETWEEN}\\u0085]`, "u");
 const TAKEN_OUT = new RegExp(`(?:[${BETWEEN}]|\\r(?=\\n))+`, "gu");
+/** The same, but the controls (Cc): what sets one field of a tool's output apart from the next. */
+const UNDRAWN = new RegExp(`[${classOf(HIDDEN_RANGES.filter(([first]) => first > 0x9f))}\\ufe0f]+`, "gu");
 
 /** Whether a text holds anything that hides (the carriage returns of its lines' ends apart). One look through it. */
 export const holdsHidden = (text: string): boolean => ANY_HIDDEN.test(text);
 
+/** A text as it is read another way than it is written, and where in the text each of its characters is. */
+export interface Reading {
+  text: string;
+  from: Uint32Array;
+}
+
 /**
- * A text as it is shown (plainText, an emoji's selector gone too: its place is kept, not its look), and where in the text
- * each of its characters is: for what must be found as it is shown and taken out as it is written (secret-scan.ts). In time
- * in step with the text's length, and four bytes for each of its characters.
+ * A text as it is shown (plainText, an emoji's selector gone too: its place is kept, not its look): for what must be found
+ * as it is shown and taken out as it is written (secret-scan.ts). In time in step with the text's length, and four bytes for
+ * each of its characters.
  */
-export function withoutHidden(text: string): { text: string; from: Uint32Array } {
+export const withoutHidden = (text: string): Reading => without(text, TAKEN_OUT);
+
+/** The same with its controls left where they are: what is parted by one stays parted. */
+export const withControls = (text: string): Reading => without(text, UNDRAWN);
+
+/** A text without what `hidden` matches, each kind of line's end a newline. */
+function without(text: string, hides: RegExp): Reading {
   const from = new Uint32Array(text.length);
   const kept: string[] = [];
   let length = 0;
@@ -51,7 +65,7 @@ export function withoutHidden(text: string): { text: string; from: Uint32Array }
     kept.push(text.slice(at, to));
     while (at < to) from[length++] = at++;
   };
-  for (const hidden of text.matchAll(TAKEN_OUT)) {
+  for (const hidden of text.matchAll(hides)) {
     keep(hidden.index);
     at += hidden[0].length;
   }

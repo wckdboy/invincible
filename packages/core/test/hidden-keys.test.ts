@@ -49,6 +49,11 @@ describe("a key with what is never drawn between its characters", () => {
       for (const spelled of [apart(key, hidden), ...Array.from({ length: key.length - 1 }, (_one, i) => key.slice(0, i + 1) + hidden + key.slice(i + 1))]) {
         const text = `say ${spelled} now`;
         const found = findSecrets(text);
+        // (A token of no kind that is known by name, a control alone parts still: hidden-output.test.ts says why.)
+        if (kind === "high-entropy token" && /\p{Cc}/u.test(hidden)) {
+          expect([spelled, found]).toEqual([spelled, []]);
+          continue;
+        }
         expect([spelled, found.map((f) => f.kind)]).toEqual([spelled, expect.arrayContaining([kind])]);
         expect([spelled, covers(text, spelled, found)]).toEqual([spelled, true]);
         const left = redact(text);

@@ -1,4 +1,4 @@
-import { holdsHidden, withoutHidden } from "./hidden.ts";
+import { holdsHidden, type Reading, withControls, withoutHidden } from "./hidden.ts";
 
 /*
  * Secrets never travel through chat or memory. Chat goes to model providers and
@@ -341,26 +341,30 @@ function highEntropyTokens(text: string, opts: ScanOptions): SecretFinding[] {
   return out;
 }
 
-/** What one reading of a text finds, in order of where it is. */
-function read(text: string, opts: ScanOptions, looks: { left: number }): SecretFinding[] {
-  const findings: SecretFinding[] = [];
+/** Where what was found in a reading of a text is in the text (a reading that is none: as it is written). */
+const placed = (found: readonly SecretFinding[], from: Uint32Array | null): readonly SecretFinding[] =>
+  from === null ? found : found.map(({ kind, index, length }) => ({ kind, index: from[index]!, length: from[index + length - 1]! + 1 - from[index]! }));
+
+/** What one reading of a text finds (its words, and its tokens, each as they are read), in order of where it is in the text. */
+function read(words: { text: string; from: Uint32Array | null }, tokensOf: { text: string; from: Uint32Array | null }, opts: ScanOptions, looks: { left: number }): SecretFinding[] {
+  const named: SecretFinding[] = [];
   for (const [kind, pattern] of PATTERNS) {
-    for (const match of text.matchAll(pattern)) findings.push({ kind, index: match.index!, length: match[0].length });
+    for (const match of words.text.matchAll(pattern)) named.push({ kind, index: match.index!, length: match[0].length });
   }
-  const { out, unread } = assignments(text, looks);
-  for (const finding of out) findings.push(finding);
-  findings.sort((a, b) => a.index - b.index);
+  const { out, unread } = assignments(words.text, looks);
+  for (const finding of out) named.push(finding);
+  const findings = [...placed(named, words.from)].sort((a, b) => a.index - b.index);
   // A token inside what was found already is no finding of its own: both in order of where they are, read side by side.
   const tokens: SecretFinding[] = [];
   let next = 0;
   let covered = 0;
-  for (const token of highEntropyTokens(text, opts)) {
+  for (const token of placed(highEntropyTokens(tokensOf.text, opts), tokensOf.from)) {
     for (; next < findings.length && findings[next]!.index < token.index + token.length; next++) covered = Math.max(covered, findings[next]!.index + findings[next]!.length);
     if (covered <= token.index) tokens.push(token);
   }
   for (const token of tokens) findings.push(token);
   // (Beside the tokens, never in their place: one that lies partly in what wasn't read is found whole, as ever.)
-  for (const finding of unread) findings.push(finding);
+  for (const finding of placed(unread, words.from)) findings.push(finding);
   return findings.sort((a, b) => a.index - b.index);
 }
 
@@ -374,10 +378,9 @@ function outside(some: readonly SecretFinding[], others: readonly SecretFinding[
   });
 }
 
-/** What was found in a text as it is written and as it is shown (placed where it is written): each, but one within another of its kind. */
-function both(written: SecretFinding[], shown: SecretFinding[], from: Uint32Array): SecretFinding[] {
-  const placed = shown.map(({ kind, index, length }) => ({ kind, index: from[index]!, length: from[index + length - 1]! + 1 - from[index]! }));
-  const others = outside(placed, written);
+/** What was found in two readings of a text: each, but one within another of its kind. */
+function both(written: readonly SecretFinding[], shown: readonly SecretFinding[]): SecretFinding[] {
+  const others = outside(shown, written);
   return [...outside(written, others), ...others].sort((a, b) => a.index - b.index || b.length - a.length);
 }
 
@@ -385,27 +388,30 @@ function both(written: SecretFinding[], shown: SecretFinding[], from: Uint32Arra
 export function foundAsShown(text: string, find: (text: string) => SecretFinding[]): SecretFinding[] {
   if (!holdsHidden(text)) return find(text);
   const shown = withoutHidden(text);
-  return both(find(text), find(shown.text), shown.from);
+  return both(find(text), placed(find(shown.text), shown.from));
 }
 
 /**
  * What in a text looks like a secret, in order of where it is. A text that holds what is never drawn (core's plain.ts) is
  * read twice, as it is written and as it is shown: a key with a zero-width space, a tag or a variation selector between its
  * characters is the key it is shown as, found with what hides in it. What is found as it is written is found still: this
- * finds more, never less. (Of one found both ways, the longer.)
+ * finds more, never less. (Of one found both ways, the longer.) The controls alone part tokens of no kind that is known by
+ * name still: tools put them between fields that each look like nothing (git's %x00, what ends in a NUL, a form feed).
  */
 export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFinding[] {
   const cut = scannedTo(whole);
   const text = whole.slice(0, cut);
   const looks = { left: LOOKS.each * text.length + LOOKS.besides };
-  let findings = read(text, opts, looks);
+  const written = { text, from: null };
+  let findings = read(written, written, opts, looks);
   let rest = cut;
   if (holdsHidden(text)) {
     const shown = withoutHidden(text);
     // (Where the text was cut, so is this: an assignment that goes past the cut as it is shown isn't left half read.)
     const end = cut < whole.length ? lineCut(shown.text, shown.text.length) : shown.text.length;
     if (end < shown.text.length) rest = shown.from[end]!;
-    findings = both(findings, read(shown.text.slice(0, end), opts, looks), shown.from);
+    const tokensOf: Reading = withControls(text);
+    findings = both(findings, read({ text: shown.text.slice(0, end), from: shown.from }, tokensOf, opts, looks));
   }
   if (rest < whole.length) findings.push({ kind: "text too long to scan", index: rest, length: whole.length - rest });
   return rest < cut ? findings.sort((a, b) => a.index - b.index) : findings;
