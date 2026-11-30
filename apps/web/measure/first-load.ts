@@ -83,6 +83,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { loadavg, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 import { freePort } from "../../../packages/node/test/ports.ts";
 import { NoScreenshot, SCREENSHOT_MS, screenshot } from "./screenshot.ts";
 import { primaryActionsShown } from "./accents.ts";
@@ -353,6 +354,8 @@ function watchPage(): void {
     /* no layout-shift timing here: none is seen */
   }
   const there = (): boolean => {
+    // (Allowing an app: its own page outside the shell, there once its choices, or why it can't be, are drawn.)
+    if (document.querySelector(".solo-card.consent .consent-scope, .solo-card.consent .callout")) return true;
     const main = document.querySelector(".shell main");
     if (!main || main.querySelector(".skeleton")) return false;
     // (A new chat holds a place for your recent chats until the node has said which they are.)
@@ -1000,6 +1003,24 @@ try {
   // under its answer, the card of what it gave (where the checkout draws one). Made before the kept chat below, so Chat
   // opens that one as it always did; and its agent doesn't write first in it as they end (where the node has the switch).
   if (routes.teamFirst) await admin("teamFirst", { on: false });
+  // Connected apps (where the checkout has them): apps on at the origin the browser comes in at, two allowed (one waiting
+  // for a wider scope), so Settings shows them; a third's request to connect is made as the screenshots begin.
+  const appAt = async (name: string, redirect: string, scope: string): Promise<{ client: string; request: string }> => {
+    const registered = (await (await fetch(`${origin}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: name, redirect_uris: [redirect] }) })).json()) as { client_id: string };
+    const query = new URLSearchParams({ response_type: "code", client_id: registered.client_id, redirect_uri: redirect, code_challenge: createHash("sha256").update("m".repeat(43)).digest("base64url"), code_challenge_method: "S256", resource: `${origin}/mcp`, scope, state: "measure" });
+    const sent = await fetch(`${origin}/oauth/authorize?${query}`, { redirect: "manual" });
+    return { client: registered.client_id, request: sent.headers.get("location")?.split("/#/apps/allow/")[1] ?? "" };
+  };
+  const allowApp = async (request: string, choice: Record<string, unknown>) => {
+    const answered = await fetch(`http://127.0.0.1:${port}${routes.appConsent!.path}`, { method: "POST", headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json", origin }, body: JSON.stringify({ request, allow: true, ...choice }) });
+    if (!answered.ok) throw new Error(`allowing an app: ${answered.status} ${await answered.text()}`);
+  };
+  if (routes.switchApps && routes.appConsent) {
+    await admin("setPublicOrigin", { origin });
+    await admin("switchApps", { on: true });
+    await allowApp((await appAt("Claude", "https://claude.example.test/api/mcp/auth_callback", "mind:read chat")).request, { scopes: ["mind:read", "chat"], agents: ["ada"], spendUsd: 5, days: 30 });
+    await allowApp((await appAt("Cursor", "cursor://anysphere.cursor-mcp/oauth/callback", "mind:read sandbox")).request, { scopes: ["mind:read", "sandbox"], reads: "ledger", days: 7 });
+  }
   const gaveIn = await fetch(`http://127.0.0.1:${port}${routes.chat!.path}`, {
     method: "POST",
     headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" },
@@ -1568,7 +1589,16 @@ try {
     /** A button in Settings' open group, by its words (in the row that names `row`, where one is named). */
     const inPanel = (label: string, row?: string) =>
       `(() => { const rows = [...document.querySelectorAll(".settings-panel .item")].filter((one) => ${JSON.stringify(row ?? "")} === "" || one.querySelector(".item-title")?.textContent.trim() === ${JSON.stringify(row ?? "")}); const el = (rows.length ? rows : [document.querySelector(".settings-panel")]).flatMap((one) => one ? [...one.querySelectorAll("button")] : []).find((b) => b.textContent.trim() === ${JSON.stringify(label)} || b.getAttribute("aria-label") === ${JSON.stringify(label)}) ?? [...document.querySelectorAll(".settings-panel button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)}); if (!el) throw new Error("nothing to press in Settings: " + ${JSON.stringify(label)}); el.click(); })()`;
+    // A request to connect made now, so it is still waiting (ten minutes) when its page is shot.
+    const asking = routes.switchApps ? (await appAt("ChatGPT", "https://chatgpt.example.test/connector/oauth_callback", "mind:read chat connect")).request : "";
     const views: View[] = [
+      // Connected apps (views/apps.ts): the consent page an app sends your browser to, and the apps in Settings → Permissions.
+      ...(asking
+        ? [
+            { name: "apps-consent", hash: `#/apps/allow/${asking}`, wait: ".solo-card.consent .consent-scope" },
+            { name: "settings-apps", hash: "#/settings/permissions", wait: ".settings-panel .item-title q" },
+          ]
+        : []),
       { name: "agents", hash: "#/team" },
       // Settings' ten groups and what its new ones hold, and the sheets they open (the projects page of 28 November 2026),
       // where the checkout has them: at the same addresses an older one shows its own Settings at.
