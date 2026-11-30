@@ -55,9 +55,10 @@ export function visibleText(text: string): { text: string; hidden: string[] } {
 /**
  * What isn't drawn as itself, or may be drawn as nothing: every control, format, unassigned and private-use character, a
  * lone half of a pair, every line and paragraph separator, every space that isn't a plain one, and everything Unicode says
- * is ignored where it isn't known (the variation selectors, the tags and the fillers among them).
+ * is ignored where it isn't known (the variation selectors, the tags and the fillers among them); and the few letters and
+ * marks that are blanks or joiners.
  */
-const UNDRAWN = /[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\u{1d159}]|(?! )\p{Zs}/gu;
+const UNDRAWN = /[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\u{1d159}\u{16fe4}\u{1107f}\u{13440}-\u{13442}]|(?! )\p{Zs}/gu;
 
 /**
  * Someone else's text a person must see all of before they trust it (a package's tools as its review shows them): each

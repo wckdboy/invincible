@@ -368,7 +368,7 @@ export function printReview(r: PackageReviewView): void {
   const ns = r.publisher.namespace;
   // (Each whole, on a line of its own: what it is started with is all of it, and one with a space isn't two.)
   const args = (said: readonly string[], before: string) => {
-    for (const arg of said) console.log(`${before}${JSON.stringify(plainLine(arg))}`);
+    for (const arg of said) console.log(`${before}${JSON.stringify(arg)}`);
   };
   console.log(`${bold(`Review of ${r.id}`)} (${r.kind === "update" ? "an update" : "new"}): ${line(r.label, 64)}${r.description ? dim(` — ${line(r.description, 500)}`) : ""}`);
   console.log(`  package    ${p.registry}:${p.name}${sep}${p.version}`);

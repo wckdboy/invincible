@@ -249,6 +249,9 @@ describe("an image's layers", () => {
     for (const label of ["dev.invincible", "dev.invincible.mcp", "Dev.Invincible.run"]) expect([label, await config(of({ Labels: { [label]: "x" } }))]).toEqual([label, expect.stringContaining("this node's own")]);
     expect(await config(of({ Labels: Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`l${i}`, "x"])) }))).toContain("labels");
     expect(await config(of({ Labels: { "a=b": "x" } }))).toContain("labels");
+    // (Its labels' own names are an image's to choose: two that differ in case are two, to Docker too.)
+    expect(await config(of({ Labels: { Name: "a", name: "b", config: "c", Size: "d" } }))).toMatchObject({ labels: ["Name", "name", "config", "Size"] });
+    expect(await config('{"os":"linux","architecture":"amd64","config":{"Labels":{"a":"1"},"labels":{"dev.invincible.mcp":"x"}}}')).toContain("can't be read");
     expect(await config(JSON.stringify({ os: "windows", architecture: "amd64", config: {} }))).toContain("linux");
     // Its size is what it says, and at most 1 MB: one that says 500 GB is never asked for.
     const asked: string[] = [];

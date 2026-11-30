@@ -357,19 +357,21 @@ const Config = z.looseObject({ os: z.string(), architecture: z.string(), config:
 /** A key as Go's JSON compares it with a field's name: in any case. */
 const folded = (key: string): string => key.toUpperCase().toLowerCase();
 /** Whether every key of it, at any depth, is one to Go's JSON, which reads a key in any case, and says a known name as it is written. */
-function oneReading(value: unknown, known: ReadonlySet<string>, depth = 0): boolean {
+function oneReading(value: unknown, known: ReadonlySet<string>, names = false, depth = 0): boolean {
   if (depth > OUTSIDE_JSON_DEPTH) return false;
-  if (Array.isArray(value)) return value.every((item) => oneReading(item, known, depth + 1));
+  if (Array.isArray(value)) return value.every((item) => oneReading(item, known, false, depth + 1));
   if (!value || typeof value !== "object") return true;
   const seen = new Set<string>();
   for (const [key, item] of Object.entries(value)) {
     const as = folded(key);
-    if (seen.has(as) || (known.has(as) && !KNOWN_KEYS.includes(key))) return false;
+    // (`names`: an object of names someone chose, which Go reads as they are: labels, and what else is a map of its.)
+    if (!names && (seen.has(as) || (known.has(as) && !KNOWN_KEYS.includes(key)))) return false;
     seen.add(as);
-    if (!oneReading(item, known, depth + 1)) return false;
+    if (!oneReading(item, known, !names && MAPS.includes(key), depth + 1)) return false;
   }
   return true;
 }
+const MAPS = ["Labels", "Volumes", "ExposedPorts", "annotations"];
 const KNOWN_KEYS = ["manifests", "layers", "config", "digest", "size", "mediaType", "urls", "platform", "os", "architecture", "Volumes", "Labels"];
 const KNOWN = new Set(KNOWN_KEYS.map(folded));
 

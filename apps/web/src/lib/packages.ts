@@ -61,6 +61,9 @@ export const capsWords = (limits: PackageConnectorView["limits"]): string => `${
 /** A digest shortened for a glance (the whole one stays a tooltip away). */
 export const shortDigest = (digest: string): string => (digest.length > 28 ? `${digest.slice(0, 20)}…${digest.slice(-6)}` : digest);
 
+/** An argument as it is shown: in quotes, with its spaces as many as they are (a page shows a run of them as one). */
+export const argText = (arg: string): string => JSON.stringify(arg).replace(/ (?= )|^" | "$/g, (run) => run.replace(" ", "\u00a0"));
+
 /** What an update changes, each in a few words. */
 export function changeWords(changes: NonNullable<PackageReviewView["changes"]>): string[] {
   return [
@@ -69,7 +72,7 @@ export function changeWords(changes: NonNullable<PackageReviewView["changes"]>):
     changes.lock ? "Other dependencies" : null,
     changes.command ? `Started by ${changes.command[1] ?? "its own command"}, not ${changes.command[0] ?? "its own command"}` : null,
     // (Each in quotes, whole: one with a space in it isn't two.)
-    changes.args ? `Its arguments: ${changes.args[1].map((arg) => JSON.stringify(arg)).join(" ") || "none"} (were ${changes.args[0].map((arg) => JSON.stringify(arg)).join(" ") || "none"})` : null,
+    changes.args ? `Its arguments: ${changes.args[1].map(argText).join(" ") || "none"} (were ${changes.args[0].map(argText).join(" ") || "none"})` : null,
     changes.limits ? "Other caps" : null,
     ...changes.reach.added.map((o) => `Reaches ${o.replace(/^https:\/\//, "")} too`),
     ...changes.reach.removed.map((o) => `No longer reaches ${o.replace(/^https:\/\//, "")}`),

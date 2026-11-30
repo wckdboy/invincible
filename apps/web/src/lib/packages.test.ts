@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { changeWords, chosenClasses, idFor, packageRef, publisherWords, reachWords, remoteAuth, shortDigest } from "./packages.ts";
+import { argText, changeWords, chosenClasses, idFor, packageRef, publisherWords, reachWords, remoteAuth, shortDigest } from "./packages.ts";
 
 /* A package's MCP server in words (lib/packages.ts): what Add a connector, a review and a package's card say. */
 
@@ -68,4 +68,13 @@ test("a hosted server's key, as the registry says of its headers", () => {
   expect(remoteAuth(remote([]))).toEqual({ auth: "none" });
   expect(remoteAuth(remote([{ name: "Authorization", secret: true, required: true }]))).toEqual({ auth: "bearer" });
   expect(remoteAuth(remote([{ name: "X-API-Key", secret: true, required: true }]))).toEqual({ auth: "header", header: "X-API-Key" });
+});
+
+test("an argument is shown in quotes, each of its spaces there", () => {
+  expect(argText("--all")).toBe('"--all"');
+  expect(argText("a b")).toBe('"a b"');
+  // (A page shows a run of plain spaces as one, and none at an end: these are shown as they are.)
+  expect(argText("  two  before ").replaceAll("\u00a0", "_")).toMatch(/^"_[ _]two_ before[ _]"$/);
+  expect(argText("a   b").replaceAll("\u00a0", " ")).toBe('"a   b"');
+  expect(argText("a   b")).not.toMatch(/ {2}/);
 });

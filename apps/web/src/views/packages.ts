@@ -3,7 +3,7 @@ import { findSecrets } from "@invincible/core/secret-scan";
 import { type Ctx, errorMessage } from "../context.ts";
 import { CONNECTOR_ID, stopsAsking, type ToolClass } from "../lib/connectors.ts";
 import { list } from "../lib/orders.ts";
-import { capsWords, changeWords, chosenClasses, idFor, packageRef, publisherWords, reachWords, REGISTRY_NAMES, remoteAuth, SANDBOX_STATE, shortDigest, waysOf } from "../lib/packages.ts";
+import { argText, capsWords, changeWords, chosenClasses, idFor, packageRef, publisherWords, reachWords, REGISTRY_NAMES, remoteAuth, SANDBOX_STATE, shortDigest, waysOf } from "../lib/packages.ts";
 import { plural } from "../lib/text.ts";
 import { relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, dot, field, formActions, kv, listRow, rows, secretInput, spinner } from "../ui/controls.ts";
@@ -355,7 +355,7 @@ export function showReview(ctx: Ctx, sheet: Sheet, review: PackageReviewView, de
         ...(p.lock ? ([["Dependencies", h("span", { title: p.lock.digest }, `${plural(p.lock.packages, "package")}, each held to its digest`)]] as [string, HTMLElement][]) : []),
         ["Command", h("span", { class: "mono wrap-anywhere" }, p.command ?? "its image's own")],
         // (Each whole, on a line of its own: one with a space in it isn't two.)
-        ...(p.args.length ? ([["Arguments", h("div", { class: "stack tight" }, ...p.args.map((arg) => h("span", { class: "mono wrap-anywhere" }, arg)))]] as [string, HTMLElement][]) : []),
+        ...(p.args.length ? ([["Arguments", h("div", { class: "stack tight" }, ...p.args.map((arg) => h("span", { class: "mono wrap-anywhere" }, argText(arg))))]] as [string, HTMLElement][]) : []),
         ["May reach", h("span", {}, reach.explain)],
         ["Env", env.length ? h("span", {}, ...env.map(([name, ref], i) => h("span", {}, i ? ", " : "", h("span", { class: "mono" }, name), ` ← ${ref.secret}${ref.optional ? " (optional)" : ""}`))) : h("span", {}, "None")],
         ["Caps", h("span", {}, capsWords({ cpus: 1, memoryMb: 512, idleMinutes: 10, ...p.limits }))],

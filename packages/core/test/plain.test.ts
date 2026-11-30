@@ -248,7 +248,7 @@ describe("text of which every character must be seen", () => {
   const all = Array.from({ length: 0x110000 }, (_, code) => code);
   test("every character that may be drawn as nothing is shown in its place: each control, format, unassigned and ignorable one, every separator", () => {
     const of = (property: RegExp) => all.filter((code) => property.test(String.fromCodePoint(code)));
-    const hidden = new Set([...of(/\p{Default_Ignorable_Code_Point}/u), ...of(/\p{Cf}/u), ...of(/\p{Cc}/u), ...of(/\p{Zl}|\p{Zp}/u), ...of(/\p{Co}|\p{Cn}/u), ...of(/\p{Zs}/u), 0x2800, 0x1d159]);
+    const hidden = new Set([...of(/\p{Default_Ignorable_Code_Point}/u), ...of(/\p{Cf}/u), ...of(/\p{Cc}/u), ...of(/\p{Zl}|\p{Zp}/u), ...of(/\p{Co}|\p{Cn}/u), ...of(/\p{Zs}/u), 0x2800, 0x1d159, 0x16fe4, 0x1107f, 0x13440, 0x13441, 0x13442]);
     hidden.delete(0x20);
     hidden.delete(0x0a);
     const passed = [...hidden].filter((code) => drawnText(`a${String.fromCodePoint(code)}b`) !== `a${codePointLabel(String.fromCodePoint(code))}b`);

@@ -243,6 +243,9 @@ test("every argument of a package's command is printed whole, however long and h
   for (const arg of args) expect([arg.slice(0, 12), text.split(arg).length - 1]).toEqual([arg.slice(0, 12), 3]);
   // Each apart from the next: one argument with a space isn't two.
   expect(lines.some((l) => l.trim() === JSON.stringify("--old one"))).toBe(true);
+  // And as it is: its spaces are its own.
+  const spaced = await printed(() => connectorCommand(packagesNode({ ...review, package: { ...review.package, args: ["  two  before ", "a   b"] } }).api, "review", ["notes"], {}));
+  for (const arg of ["  two  before ", "a   b"]) expect([arg, spaced.some((l) => l.trimStart() === JSON.stringify(arg))]).toEqual([arg, true]);
   expect(lines.filter((l) => l.trim() === JSON.stringify(args[4]!)).length).toBe(2);
 });
 
