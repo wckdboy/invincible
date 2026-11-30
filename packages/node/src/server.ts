@@ -26,6 +26,7 @@ import {
   type AgentFacts,
   TEAM_OWNER,
   type TeamGiveInput,
+  type TeamSteer,
   heldModels,
   type Json,
   CLIENT_DEFAULT_SCOPES,
@@ -202,7 +203,7 @@ import { accountGitScope, handleGitGateway } from "./git-gateway.ts";
 import { AGENT_REPOSITORY_CLONE } from "./agent-repository.ts";
 import { handleKeyGateway, leasedScopes, ungivable } from "./key-gateway.ts";
 import { handleSandboxSearch, SearchError, searchWeb } from "./search.ts";
-import { type Caller, ConnectorCallError, type ConnectorService } from "./connectors.ts";
+import { type Caller, type CallOutcome, ConnectorCallError, type ConnectorService } from "./connectors.ts";
 import { checkSchedule, LoopError, loopRecords, type LoopRunner, runView, selfActionOn } from "./loops.ts";
 import { callerOfLoops, loopRun, privateLoops, runOfLoops } from "./private-data.ts";
 import { HOOK_MAX_BYTES, hookEvent, hookSecretName, hookSigned } from "./wakes.ts";
@@ -382,6 +383,8 @@ export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** Nobody knows what came of it: it was passed on to another node, and lost there. */
+    readonly unknown = false,
   ) {
     super(message);
   }
@@ -483,7 +486,8 @@ export async function longRunning<T>(work: Promise<T>, graceMs = 300, heartbeatM
       drop();
     },
   });
-  const answer = new Response(stream, { headers: { "content-type": "application/json", ...SECURITY_HEADERS, ...(o.encoding ? { "content-encoding": o.encoding, vary: "Accept-Encoding" } : {}) } });
+  // (Nothing on the way gathers it up or changes it: a proxy that did would hold its head back.)
+  const answer = new Response(stream, { headers: { "content-type": "application/json", "cache-control": "no-store, no-transform", "x-accel-buffering": "no", ...SECURITY_HEADERS, ...(o.encoding ? { "content-encoding": o.encoding, vary: "Accept-Encoding" } : {}) } });
   lasting.add(answer);
   return answer;
 }
@@ -511,6 +515,11 @@ export function streamedError(body: unknown): { error: string; status: number } 
   }
   return null;
 }
+
+/** A request that never reached another node, as fetch says it: no connection was ever made. Anything else may have. */
+const neverSent = (error: unknown): boolean => ["ConnectionRefused", "FailedToOpenSocket", "ENOTFOUND", "ECONNREFUSED"].includes(String((error as { code?: unknown } | null)?.code));
+/** What another node said, when it says nobody knows what came of it there either. */
+const saidUnknown = (body: unknown): boolean => typeof body === "object" && body !== null && (body as { unknown?: unknown }).unknown === true;
 
 const StatusInput = z.strictObject({ invite: z.string().max(64), device: z.string().max(100), proof: z.string().max(100) });
 
@@ -616,13 +625,13 @@ export function createApp(ctx: AppContext) {
     let result: T;
     const viaQamp = ctx.fabric
       ? await ctx.fabric.forward(target, path, body, 75 * 60_000).catch((error: Error) => {
-          throw new HttpError(502, `${target.name}: ${String(error.message ?? error).slice(0, 300)}`);
+          throw new HttpError(502, `${target.name}: ${String(error.message ?? error).slice(0, 300)}`, true);
         })
       : null;
     if (viaQamp) {
       if (viaQamp.status >= 400) {
         const said = viaQamp.body as { error?: unknown } | null;
-        throw new HttpError(viaQamp.status, `${target.name}: ${typeof said?.error === "string" ? said.error : JSON.stringify(said).slice(0, 300)}`);
+        throw new HttpError(viaQamp.status, `${target.name}: ${typeof said?.error === "string" ? said.error : JSON.stringify(said).slice(0, 300)}`, saidUnknown(said));
       }
       result = viaQamp.body as T;
       const failed = streamedError(result);
@@ -636,14 +645,18 @@ export function createApp(ctx: AppContext) {
       result = await signedPost<T>(ctx.identity, peerOf(target), path, body, { timeoutMs: 75 * 60_000 });
     } catch (error) {
       const match = String((error as Error).message).match(/→ (\d{3}) (.*)$/s);
-      if (!match) throw new HttpError(502, `${target.name} is unreachable`);
+      // (Where no connection was made it never left; where one was, it may have been done there.)
+      if (!match) throw neverSent(error) ? new HttpError(502, `${target.name} is unreachable`) : new HttpError(502, `${target.name} stopped answering after it was asked`, true);
       let message = match[2]!;
+      let unknown = false;
       try {
-        message = (JSON.parse(match[2]!) as { error?: string }).error ?? message;
+        const said = JSON.parse(match[2]!) as { error?: string };
+        message = said.error ?? message;
+        unknown = saidUnknown(said);
       } catch {
         /* plain text */
       }
-      throw new HttpError(Number(match[1]), `${target.name}: ${message}`);
+      throw new HttpError(Number(match[1]), `${target.name}: ${message}`, unknown);
     }
     const failed = streamedError(result);
     if (failed) throw new HttpError(failed.status, `${target.name}: ${failed.error}`);
@@ -3711,7 +3724,7 @@ export function createApp(ctx: AppContext) {
       ownerOnly(p);
       const member = teamMember(input.id);
       if (vmProvisioning.has(member.id)) throw new HttpError(409, "this agent's VM is being provisioned; remove it when that has finished");
-      return longRunning(removeTeam(member, input.destroyWorkspace === true, p, req.signal));
+      return removeTeam(member, input.destroyWorkspace === true, p, req.signal);
     },
 
     /* Its own way to the other agents. Making one and writing to them are its alone: you have the routes above, and
@@ -3762,23 +3775,23 @@ export function createApp(ctx: AppContext) {
     provisionAgent: (input, p, req) => {
       ownerOnly(p);
       // A desktop unless you say otherwise, its own computer's as every agent's (provisionTeam).
-      return longRunning(provisionTeam(input.id, input, req.signal).then((workspace) => ({ agent: input.id === TEAM_PRIMARY ? null : teamMember(input.id), workspace })));
+      return provisionTeam(input.id, input, req.signal).then((workspace) => ({ agent: input.id === TEAM_PRIMARY ? null : teamMember(input.id), workspace }));
     },
     remakeAgent: (input, p, req) => {
       ownerOnly(p);
       const member = seatOf(input.id);
-      return longRunning(remakeTeamVm(member, input.network, { ...(input.desktop !== undefined ? { desktop: input.desktop } : {}), ...(input.hardware !== undefined ? { hardware: input.hardware } : {}) }, p, req.signal).then((workspace) => ({ agent: input.id === TEAM_PRIMARY ? null : teamMember(input.id), workspace })));
+      return remakeTeamVm(member, input.network, { ...(input.desktop !== undefined ? { desktop: input.desktop } : {}), ...(input.hardware !== undefined ? { hardware: input.hardware } : {}) }, p, req.signal).then((workspace) => ({ agent: input.id === TEAM_PRIMARY ? null : teamMember(input.id), workspace }));
     },
     resizeAgent: (input, p, req) => {
       ownerOnly(p);
       const { id, ...sizes } = input;
-      return longRunning(resizeTeamVm(seatOf(id), sizes, p, req.signal).then(({ sandbox, paused }) => ({ agent: id === TEAM_PRIMARY ? null : teamMember(id), workspace: sandbox, ...(paused ? { paused: true } : {}) })));
+      return resizeTeamVm(seatOf(id), sizes, p, req.signal).then(({ sandbox, paused }) => ({ agent: id === TEAM_PRIMARY ? null : teamMember(id), workspace: sandbox, ...(paused ? { paused: true } : {}) }));
     },
     growAgent: (input, p, req) => {
       // Its alone, from your conversation with it (your ruling: within the ceiling; the ledger says it was it, and why).
       if (!leadsTeam(p)) throw new HttpError(403, "only your agent itself gives a VM more this way; you give one more among the agents");
       const { id, why, ...sizes } = input;
-      return longRunning(resizeTeamVm(seatOf(id), sizes, teamOwner, req.signal, why).then(({ sandbox, paused }) => ({ agent: id === TEAM_PRIMARY ? null : teamMember(id), workspace: sandbox, ...(paused ? { paused: true } : {}) })));
+      return resizeTeamVm(seatOf(id), sizes, teamOwner, req.signal, why).then(({ sandbox, paused }) => ({ agent: id === TEAM_PRIMARY ? null : teamMember(id), workspace: sandbox, ...(paused ? { paused: true } : {}) }));
     },
     computerExec: async (input, p, req) => {
       // Its own computer, worked on by it alone: no other agent and no agent. You watch it, take it over, or open a terminal there.
@@ -3791,35 +3804,35 @@ export function createApp(ctx: AppContext) {
       if (trip) {
         ledgerTrip(armRun(agentLabel(TEAM_PRIMARY)), trip, input.command, false, "your agent's own computer");
         const why = `Not run: the owner's tripwire "${trip.rule}" ${trip.does === "halt" ? "halts this work: stop it here, and say why to the owner" : "refuses this command"} (${trip.why}).`;
-        return longRunning(Promise.resolve({ exitCode: -1, stdout: "", stderr: why, durationMs: 0, truncated: false }));
+        return Promise.resolve({ exitCode: -1, stdout: "", stderr: why, durationMs: 0, truncated: false });
       }
       const done = await useComputer();
       const ran = (async () => {
         const eyes = eyesFor(TEAM_PRIMARY);
         return execTeam(seat, withGateway(`cd /work && ${eyes ? `export INVINCIBLE_EYES=${quote(eyes.ref)} && ${eyes.space ? `export INVINCIBLE_EYES_SPACE=${quote(eyes.space)} && ` : ""}` : ""}${input.command}`), Math.min(input.timeoutSec ?? 120, TEAM_COMMAND_SECONDS), req.signal);
       })().finally(done);
-      return longRunning(ran);
+      return ran;
     },
     resizeTeamWorkspace: (input, p) => {
       // Yours alone, like making it again: an arm (an agent among them) is never let through, whatever its scopes.
       const approver: string | undefined = p.kind === "node" ? input.onBehalfOf : p.kind === "arm" ? undefined : p.device;
       if (!approver) throw new HttpError(403, "an agent's VM is made bigger only on your word");
       const { on, ...asked } = input;
-      return longRunning(onNode(p, on, routes.resizeTeamWorkspace.path, { ...asked, onBehalfOf: approver }, async () => {
+      return onNode(p, on, routes.resizeTeamWorkspace.path, { ...asked, onBehalfOf: approver }, async () => {
         // A Mac's VM can't grow while it runs: it stops and starts again to take it, and the answer says it paused.
         let paused = false;
         const sandbox = await ctx.sandbox!.resizeTeam(input.id, input.run, { ...(input.cpus !== undefined ? { cpus: input.cpus } : {}), ...(input.memoryGb !== undefined ? { memoryGb: input.memoryGb } : {}), ...(input.diskGb !== undefined ? { diskGb: input.diskGb } : {}), approvedBy: approver, ...(input.why ? { why: input.why } : {}), paused: () => void (paused = true) });
         return { sandbox, ...(paused ? { paused: true } : {}) };
-      }, { sandbox: input.id }));
+      }, { sandbox: input.id });
     },
     remakeTeamWorkspace: (input, p) => {
       // Yours alone, like a removal: an arm (an agent among them) is never let through, whatever its scopes.
       const approver: string | undefined = p.kind === "node" ? input.onBehalfOf : p.kind === "arm" ? undefined : p.device;
       if (!approver) throw new HttpError(403, "an agent's VM is made again only on your word");
       const { on, ...asked } = input;
-      return longRunning(onNode(p, on, routes.remakeTeamWorkspace.path, { ...asked, onBehalfOf: approver }, async () => ({
+      return onNode(p, on, routes.remakeTeamWorkspace.path, { ...asked, onBehalfOf: approver }, async () => ({
         sandbox: await ctx.sandbox!.remakeTeam(input.id, input.run, { providers: input.providers, ...(input.network ? { network: input.network } : {}), ...(input.desktop !== undefined ? { desktop: input.desktop } : {}), ...(input.hardware !== undefined ? { hardware: input.hardware } : {}), approvedBy: approver }),
-      }), { sandbox: input.id }));
+      }), { sandbox: input.id });
     },
     teamFiles: async (input, p, req) => {
       ownerOnly(p);
@@ -3885,7 +3898,7 @@ export function createApp(ctx: AppContext) {
         git = { connector, ...repo };
       }
       // (Its previous run stopped first in the same exec as its lease: the node's own stop, the one stopTeamWorker asks.)
-      return longRunning(onNode(p, input.on, routes.prepareTeamWorkspace.path, input, () => ctx.sandbox!.prepareTeam(input.id, input.run, git, input.providers, input.models, input.keys, input.stopFirst ? { first: agentCleanupCommand() } : {}), { sandbox: input.id }));
+      return onNode(p, input.on, routes.prepareTeamWorkspace.path, input, () => ctx.sandbox!.prepareTeam(input.id, input.run, git, input.providers, input.models, input.keys, input.stopFirst ? { first: agentCleanupCommand() } : {}), { sandbox: input.id });
     },
     renewTeamWorkspace: (input, p) => {
       if (p.kind !== "admin" && p.kind !== "node") throw new HttpError(403, "only the team controller keeps an agent's lease");
@@ -3899,10 +3912,10 @@ export function createApp(ctx: AppContext) {
       const own = `github-${repo.owner.toLowerCase()}`;
       const connector = installedConnector(ctx.store, own) ? own : "github";
       if (!installedConnector(ctx.store, connector)) throw new HttpError(424, "add the GitHub connector before a repository can be read (invincible connector add github)");
-      return longRunning(onNode(p, input.on, routes.checkoutRepository.path, input, async () => {
+      return onNode(p, input.on, routes.checkoutRepository.path, input, async () => {
         outOfReach(await ctx.sandbox!.get(input.id));
         return ctx.sandbox!.checkoutRepository(input.id, { connector, ...repo }, input.commit, input.path);
-      }, { sandbox: input.id }));
+      }, { sandbox: input.id });
     },
     webBundle: () => webBundle(),
     whoami: (_input, p, req) => ({
@@ -4155,11 +4168,11 @@ export function createApp(ctx: AppContext) {
     checkModel: (input, p) => {
       // Which models it trusts with what is yours to have measured; it costs your models' allowance.
       if (!isOwner(p)) throw new HttpError(403, "only you have a model checked");
-      return longRunning((async () => {
+      return (async () => {
         const check = await checkModel(brainFor(p), input.model, { version: await primaryRevision(), ...(input.parts ? { parts: input.parts } : {}) });
         ctx.store.emit(ctx.identity, "model.checked", { model: input.model, check: JSON.parse(JSON.stringify(check)) });
         return { model: input.model, check };
-      })());
+      })();
     },
     setRoster: (input) => {
       for (const ref of input.models) parseRef(ref);
@@ -4509,10 +4522,10 @@ export function createApp(ctx: AppContext) {
       const repo = repositoryOf(project);
       if (!repo) throw new HttpError(409, project.repo ? "its address is one no remote can be, so nothing clones it: give it its repository's plain address" : "this project has no repository to clone: give it one, or ask your agent to start it");
       // (A large repository takes minutes: answered as it goes, as making a computer is.)
-      return longRunning(looked(async () => {
+      return looked(async () => {
         actionDone(await lookInWorkspace(TEAM_PRIMARY, CLONE_SCRIPT, [project.checkout, repo], req.signal, CLONE_TIMEOUT));
         return gitView(await lookInWorkspace(TEAM_PRIMARY, GIT_SCRIPT, [project.checkout], req.signal, GIT_TIMEOUT), project.checkout);
-      }));
+      });
     },
     projectCheckout: async (input, p, req) => {
       if (!isOwner(p) && p.kind !== "node") throw new HttpError(403, "only you clone a project");
@@ -4558,7 +4571,7 @@ export function createApp(ctx: AppContext) {
         worktree
           ? ["python3", "-I", "-c", WORKTREE_SCRIPT, dest, worktree.path, worktree.branch, identity.remote, source]
           : ["python3", "-I", "-c", CLONE_INTO_SCRIPT, dest, identity.remote, JSON.stringify(project.remotes.map((remote) => [remote.name, remote.url])), source];
-      return longRunning(looked(async () => {
+      return looked(async () => {
         // The clone itself, on the node its computer is on: that node mints the lease, its gateway the one its VM reaches.
         const cloned = await onNode<{ said: string }>(p, vm.node, routes.projectCheckout.path, { id: project.id, on: environment, ...(input.chat !== undefined ? { chat: input.chat } : {}) }, async () => {
           const sandbox = ctx.sandbox!;
@@ -4584,7 +4597,7 @@ export function createApp(ctx: AppContext) {
         // Recorded by the node you asked, a full one (the computer's may not be): every node then knows where it lives.
         ctx.store.emit(ctx.identity, "project.checkout", { id: project.id, environment, path: dest });
         return gitView(await lookInWorkspace(TEAM_PRIMARY, GIT_SCRIPT, [dest], req.signal, GIT_TIMEOUT), dest);
-      }));
+      });
     },
     removeProject: (input) => {
       if (!projectsView().some((x) => x.id === input.id)) throw new HttpError(404, `no project ${input.id}`);
@@ -4687,8 +4700,7 @@ export function createApp(ctx: AppContext) {
       const scoped = p.kind === "arm" ? { ...request, run: armRun(p.label!), persistent: false } : request;
       // Creating may pull an image: long-running.
       // It takes a slot on its host first, and waits for one when the host is full (a caller that goes away leaves the queue).
-      return longRunning(
-        onNode<{ sandbox: { id: string; node: string } }>(p, on, routes.createSandbox.path, scoped, async () => ({ sandbox: await ctx.sandbox!.create(scoped, { signal: req.signal }) }), {
+      return onNode<{ sandbox: { id: string; node: string } }>(p, on, routes.createSandbox.path, scoped, async () => ({ sandbox: await ctx.sandbox!.create(scoped, { signal: req.signal }) }), {
           create: true,
           // (What it asks of its host: a Mac makes no isolated sandbox, no desktop, no Lab; an image of its own
           // is made where its release knows it.)
@@ -4697,8 +4709,7 @@ export function createApp(ctx: AppContext) {
           remember(made.sandbox.id, made.sandbox.node);
           if (attempt) ctx.compute.attemptSandbox(attempt, made.sandbox.id, ctx.store.device(made.sandbox.node)?.name ?? made.sandbox.node);
           return made;
-        }),
-      );
+        });
     },
     execSandbox: (input, p, req) => {
       const { on, run: relayed, ...rest } = input;
@@ -4708,8 +4719,7 @@ export function createApp(ctx: AppContext) {
       // An attempt's command: the census has it at the forge while it runs.
       const tag = ctx.compute.attemptOf(rest.id);
       const ended = tag ? ctx.compute.attemptBegin(tag, { station: "forge", doing: "Running a command" }) : null;
-      return longRunning(
-        onNode(
+      return onNode(
           p,
           on,
           routes.execSandbox.path,
@@ -4729,8 +4739,7 @@ export function createApp(ctx: AppContext) {
               held,
             ),
           { sandbox: rest.id },
-        ).finally(() => ended?.()),
-      );
+        ).finally(() => ended?.());
     },
     followSandbox: async (input, p, req) => {
       const { on, run: relayed, ...rest } = input;
@@ -4868,11 +4877,9 @@ export function createApp(ctx: AppContext) {
       const target = p.kind === "node" || !input.on ? null : resolveNode(input.on);
       if (target && target.id !== ctx.identity.id) return forward(target, routes.calibrateCompute.path, {});
       if (!ctx.compute.canMeasure()) throw new HttpError(424, `${ctx.nodeName} can't measure itself here`);
-      return longRunning(
-        ctx.compute
+      return ctx.compute
           .calibrate("asked", p.kind === "node" ? `you, through ${ctx.store.device(p.device)?.name ?? "another node"}` : "you")
-          .then((calibration) => ({ node: ctx.nodeName, calibration, capacity: ctx.compute.selfCapacity() })),
-      );
+          .then((calibration) => ({ node: ctx.nodeName, calibration, capacity: ctx.compute.selfCapacity() }));
     },
     setComputeLimit: (input, p) => {
       // The ceiling is yours alone: never an agent's (they can't hold fleet:admin), never a node's on its own.
@@ -4959,8 +4966,7 @@ export function createApp(ctx: AppContext) {
     saveArtifact: (input, p) => {
       const { on, run: relayed, ...rest } = input;
       const run = p.kind === "arm" ? armRun(p.label!) : p.kind === "node" ? relayed : undefined;
-      return longRunning(
-        onNode(p, on, routes.saveArtifact.path, { ...rest, ...(run ? { run } : {}) }, async () => {
+      return onNode(p, on, routes.saveArtifact.path, { ...rest, ...(run ? { run } : {}) }, async () => {
           const sandbox = await ctx.sandbox!.get(rest.sandbox);
           if (!sandbox) throw new HttpError(404, "no such sandbox on this node");
           outOfReach(sandbox);
@@ -4978,8 +4984,7 @@ export function createApp(ctx: AppContext) {
             if (error instanceof ArtifactError) throw new HttpError(error.status, error.message);
             throw error;
           }
-        }, { sandbox: rest.sandbox }),
-      );
+        }, { sandbox: rest.sandbox });
     },
     artifactFile: async (input, p) => {
       const artifact = ctx.artifacts.get(input.id);
@@ -5250,7 +5255,7 @@ export function createApp(ctx: AppContext) {
           .finally(() => doctoring.delete(key));
         doctoring.set(key, run);
       }
-      return longRunning(run);
+      return run;
     },
     selfAction: () => selfActionView(),
     setSelfAction: (input) => {
@@ -5636,8 +5641,7 @@ export function createApp(ctx: AppContext) {
       });
     },
     buildSandboxImage: (input, p) =>
-      longRunning(
-        onNode(p, input.on, routes.buildSandboxImage.path, input.lab ? { lab: true } : input.hardware ? { hardware: true } : input.desktop ? { desktop: true } : {}, async () => {
+      onNode(p, input.on, routes.buildSandboxImage.path, input.lab ? { lab: true } : input.hardware ? { hardware: true } : input.desktop ? { desktop: true } : {}, async () => {
           const result = input.lab
             ? await ctx.sandbox!.build(`${ctx.sandboxContext!}/lab`, undefined, "invincible/lab:1")
             : input.hardware
@@ -5648,7 +5652,6 @@ export function createApp(ctx: AppContext) {
           if (!result.ok) throw new HttpError(500, `image build failed: ${result.output.slice(-400)}`);
           return { ok: true };
         }),
-      ),
 
     // ---- The archive (node-local) --------------------------------------------------
     archiveStatus: () => ctx.archive.status(),
@@ -5701,7 +5704,7 @@ export function createApp(ctx: AppContext) {
     },
     verifyArchive: (_input, p) => {
       ownerOfArchive(p);
-      return longRunning(ctx.archive.verify());
+      return ctx.archive.verify();
     },
     setArchiveBudget: (input, p) => {
       ownerOfArchive(p);
@@ -5719,7 +5722,7 @@ export function createApp(ctx: AppContext) {
       if (!hisOwnRun(p)) throw new HttpError(403, "only its own runs teach it a skill; an agent proposes one in words (writeSkill)");
       // What the node itself recorded of the run's sandboxes: a loop's are its arm's, yours carry the run's id.
       const sandboxes = p.kind === "arm" ? armRun(p.label!) : (input.sandbox ?? input.run);
-      return longRunning(skillErrors(() => ctx.skills.learn(input, { ref: runRef(p, input.run), sandboxes, signal: req.signal })));
+      return skillErrors(() => ctx.skills.learn(input, { ref: runRef(p, input.run), sandboxes, signal: req.signal }));
     },
     importSkill: (input, p) =>
       skillErrors(async () => {
@@ -5930,17 +5933,65 @@ export function createApp(ctx: AppContext) {
   const sandboxRun = async (id: string): Promise<string | undefined> => (await ctx.sandbox?.get(id))?.run || undefined;
 
   /** A failure as whoever asked is told it: its status, and its words (an unexpected one's inside goes to the log alone). */
-  function refusal(error: unknown, req: Request): { status: number; body: { error: string; issues?: unknown } } {
-    if (error instanceof HttpError || error instanceof SsoError || error instanceof PairingError || error instanceof SandboxError || error instanceof TeamError || error instanceof ChangeKeyError) {
-      return { status: error.status, body: { error: error.message } };
-    }
+  function refusal(error: unknown, req: Request, log = true): { status: number; body: { error: string; issues?: unknown; unknown?: true } } {
+    if (error instanceof HttpError || error instanceof ChangeKeyError) return { status: error.status, body: { error: error.message, ...(error.unknown ? { unknown: true as const } : {}) } };
+    if (error instanceof SsoError || error instanceof PairingError || error instanceof SandboxError || error instanceof TeamError) return { status: error.status, body: { error: error.message } };
     if (error instanceof ZodError) return { status: 400, body: { error: "invalid input", issues: error.issues } };
     if (error instanceof SyntaxError) return { status: 400, body: { error: "invalid JSON" } };
     const message = String((error as Error).message ?? error);
     if (/not authorized|already|unknown or|refusing|no secret|not configured/.test(message)) return { status: 409, body: { error: message } };
-    ctx.log(`error ${req.method} ${new URL(req.url).pathname}: ${message}`);
+    if (log) ctx.log(`error ${req.method} ${new URL(req.url).pathname}: ${message}`);
     return { status: 500, body: { error: "internal error" } };
   }
+
+  /**
+   * What of a keyed change's answer is kept for its repeat, and how the repeat is answered from that: the names of what
+   * was made, read again as it stands (a message, a task; a chat's queue, which may be gone with its chat), never its
+   * words; of a private connector's answer how it went and how much it was (connectors.ts: it is kept nowhere). One with
+   * none here is kept as it was answered (a loop's run, an artifact's label, a public connector's answer).
+   */
+  const KEPT: Partial<Record<RouteName, { keep(value: any): unknown; again(kept: any, input: any, p: Principal): unknown }>> = {
+    postTeamMessage: {
+      keep: ({ message }: { message: TeamMessage }) => ({ id: message.id, room: message.room }),
+      again: ({ id, room }: { id: string; room: string }) => ({ message: teamOf().snapshot().rooms.some((r) => r.id === room) ? (teamOf().room(room).messages.find((m) => m.id === id) ?? { id, room }) : { id, room } }),
+    },
+    createTeamTask: { keep: ({ task }) => ({ id: task.id }), again: ({ id }: { id: string }) => ({ task: teamOf().task(id) ?? { id } }) },
+    giveTeamTask: {
+      keep: ({ task, choice, considered }) => ({ id: task.id, choice, considered }),
+      again: ({ id, choice, considered }: { id: string; choice: unknown; considered: unknown }) => ({ task: teamOf().task(id) ?? { id }, choice, considered }),
+    },
+    steerTeamTask: {
+      keep: ({ task, steer }: { task: TeamTask; steer: TeamSteer }) => ({ id: task.id, at: steer.at }),
+      again: ({ id, at }: { id: string; at: number }) => {
+        const task = teamOf().task(id);
+        return { task: task ?? { id }, steer: task?.steers?.find((steer) => steer.at === at) ?? { at } };
+      },
+    },
+    steerTurn: {
+      keep: () => null,
+      again: (_kept, input, p) => {
+        const turn = ctx.turns.get(input.turn);
+        return { steered: true, waiting: turn ? turnView(turn, p).steering : 0 };
+      },
+    },
+    queueMessage: {
+      keep: () => null,
+      again: (_kept, input, p) => {
+        try {
+          return { ...queueView(keptChat(input.conversation, p).id), started: null };
+        } catch {
+          return { queue: [], held: null, started: null }; // (Its chat is gone, and what was queued there with it.)
+        }
+      },
+    },
+    callConnector: {
+      keep: (outcome: CallOutcome) =>
+        outcome.status === "done" && outcome.private
+          ? { status: "done", class: outcome.class, private: true, withheld: utf8(outcome.result.body).length, result: { ...outcome.result, body: "" } }
+          : outcome,
+      again: (kept, input) => (kept.private ? { ...kept, target: `${input.connector}.${input.tool}` } : kept),
+    },
+  };
 
   /** A route's work. A change sent with a key is done once, whatever becomes of the request it came in (core's
    * change-key.ts): its caller gone away, it goes on, and a repeat is answered with what came of it. */
@@ -5949,26 +6000,26 @@ export function createApp(ctx: AppContext) {
     const { key, ...rest } = input as { key?: string };
     if (key === undefined) return handlers[name](input, p, req);
     const on = new Request(req.url, { headers: req.headers });
-    return ctx.changeKeys.once(
-      { who: `${p.kind}:${p.device}`, key, route: name, input: rest },
-      async () => jsonOf(name, await handlers[name](rest, p, on)),
-      (error) => {
-        const { status, body } = refusal(error, req);
-        return { status, error: body.error };
-      },
-    );
+    const kept = KEPT[name];
+    const secret = name === "callConnector" && ctx.connectors.isPrivate((rest as { connector: string }).connector);
+    return ctx.changeKeys
+      .once(
+        { who: `${p.kind}:${p.device}`, key, route: name, input: rest },
+        async () => jsonOf(name, await handlers[name](rest, p, on)),
+        // (Kept, not told: whoever asked is told, and it is logged, where it is answered.)
+        (error) => {
+          const { status, body } = refusal(error, req, false);
+          return { status, error: secret ? "It failed. What it said isn't kept." : body.error, ...(body.unknown ? { unknown: true as const } : {}) };
+        },
+        kept ? (value) => kept.keep(value) : undefined,
+      )
+      .then(({ value, at }) => (at === null ? value : { ...((kept ? kept.again(value, rest, p) : value) as object | undefined), repeated: { at } }));
   }
 
-  /** What a JSON route answered with, as its value: a Response's read to its end, and its failure thrown as one. */
-  async function jsonOf(name: RouteName, result: unknown): Promise<unknown> {
-    if (!(result instanceof Response)) return result;
-    if (!/^application\/json\b/.test(result.headers.get("content-type") ?? "")) throw new Error(`${name} answers what isn't JSON without saying so (core's RouteShape, raw)`);
-    const text = (await result.text()).trim();
-    const body: unknown = text ? JSON.parse(text) : {};
-    if (!result.ok) throw new HttpError(result.status, (body as { error?: string }).error ?? `${result.status}`);
-    const late = streamedError(body);
-    if (late) throw new HttpError(late.status, late.error);
-    return body;
+  /** What a JSON route answered with: its value, never an answer of its own making (the dispatcher begins it). */
+  function jsonOf(name: RouteName, result: unknown): unknown {
+    if (result instanceof Response) throw new Error(`${name} answers for itself without saying so (core's RouteShape, raw)`);
+    return result;
   }
 
   async function handle(req: Request, listener: Listener, peer: string | null): Promise<Response> {
@@ -6055,13 +6106,15 @@ export function createApp(ctx: AppContext) {
       // Its answer begins within HEAD_WITHIN_MS whatever its work takes, so one that hasn't begun is nobody there: a POST's
       // for every asker, as each reads a failure that comes after it; a GET's for those that say they do (LATE).
       const value = Promise.resolve(work).then((result) => jsonOf(name, result));
-      if (route.method === "GET" && url.searchParams.get(LATE) !== "1") return quick(await value);
+      const late = url.searchParams.get(LATE) === "1";
+      if (route.method === "GET" && !late) return quick(await value);
       return longRunning(value, HEAD_WITHIN_MS, 10_000, {
         quick,
         encoding: compressed ? pickEncoding(req.headers.get("accept-encoding")) : null,
+        // (All a quick refusal would say, to one that says it reads a late one; two fields, as ever, to any other.)
         said: (error) => {
           const { status, body } = refusal(error, req);
-          return { error: body.error, status };
+          return late ? { ...body, status } : { error: body.error, status };
         },
         // (What it wrote reaches your devices' streams as it ends, as what is answered at once does.)
         settled: () => route.method !== "GET" && liveChanges.poke(),

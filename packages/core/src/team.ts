@@ -9,7 +9,6 @@ import { hasUndrawn, oneScript, readAlike } from "./lookalike.ts";
 import { SpendLines } from "./usage.ts";
 import { ATTACHMENT_LIMITS } from "./attachments.ts";
 import { AttachmentRef } from "./attachment-ref.ts";
-import { OnceKey } from "./change-key-input.ts";
 export { TEAM_LIMITS, capLabel } from "./team-limits.ts";
 import type { InterventionKind, NorthStar } from "./interventions.ts";
 export { INTERVENTIONS, type InterventionKind, interventionWords, type NorthStar, northStar } from "./interventions.ts";
@@ -176,8 +175,6 @@ export const TeamPostInput = z
     text: z.string().trim().max(TEAM_LIMITS.message),
     /** Your files with it, kept on the node first (uploadAttachment), as a chat message's are. */
     attachments: z.array(AttachmentRef).min(1).max(ATTACHMENT_LIMITS.perMessage).optional(),
-    /** Sent again with the same key, it is posted once (change-key.ts). */
-    key: OnceKey,
   })
   .refine((m) => m.text.length > 0 || !!m.attachments, "a message has words, or files it carries");
 export type TeamPostInput = z.infer<typeof TeamPostInput>;
@@ -218,8 +215,6 @@ export const TeamTaskInput = z.strictObject({
   models: AgentModels.min(1).optional(),
   /** Started from a step of another task of the same agent's: its workspace as it stood then (TeamTaskFrom). Yours to give. */
   from: TeamTaskFrom.optional(),
-  /** Sent again with the same key, it is made once (change-key.ts). */
-  key: OnceKey,
 });
 export type TeamTaskInput = z.infer<typeof TeamTaskInput>;
 
@@ -241,8 +236,6 @@ export const TeamGiveInput = z.strictObject({
       node: z.string().min(1).max(100).regex(/^[A-Za-z0-9._:-]+$/).optional(),
     })
     .optional(),
-  /** Sent again with the same key, it is given once (change-key.ts). */
-  key: OnceKey,
 });
 export type TeamGiveInput = z.infer<typeof TeamGiveInput>;
 
@@ -310,7 +303,7 @@ export interface TeamOutcome {
  * that agent is running now (one only: an agent works one thing at a time). A task takes TEAM_LIMITS.steers in all.
  */
 export const TeamSteerInput = z
-  .strictObject({ task: TeamTaskId.optional(), agent: AgentId.optional(), text: z.string().trim().min(1).max(TEAM_LIMITS.steer), /** Sent again with the same key, it is said once (change-key.ts). */ key: OnceKey })
+  .strictObject({ task: TeamTaskId.optional(), agent: AgentId.optional(), text: z.string().trim().min(1).max(TEAM_LIMITS.steer) })
   .refine((input) => Boolean(input.task) !== Boolean(input.agent), "name the task, or the agent whose running task it is (one of them)");
 export type TeamSteerInput = z.infer<typeof TeamSteerInput>;
 

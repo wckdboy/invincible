@@ -18,8 +18,9 @@ const said = (error: unknown) => (error instanceof Refused ? { status: error.sta
 function fixture(db = new Database(":memory:")) {
   let now = 1_000_000;
   const kept = new ChangeKeys(db, { now: () => now });
-  const keys = { once: (who: string, key: string, route: string, input: unknown, work: () => unknown) => kept.once({ who, key, route, input }, work, said) };
-  return { db, keys, pass: (ms: number) => (now += ms) };
+  const outcome = (who: string, key: string, route: string, input: unknown, work: () => unknown, keep?: (value: unknown) => unknown) => kept.once({ who, key, route, input }, work, said, keep);
+  const keys = { once: (who: string, key: string, route: string, input: unknown, work: () => unknown) => outcome(who, key, route, input, work).then(({ value }) => value) };
+  return { db, kept, keys, outcome, pass: (ms: number) => (now += ms) };
 }
 
 describe("the node's memory of keyed changes", () => {
@@ -91,6 +92,53 @@ describe("the node's memory of keyed changes", () => {
     await keys.once("client:d1", two, "post", { room: "r", text: "a" }, work);
     expect(await keys.once("client:d1", two, "post", { text: "a", room: "r" }, work)).toBe(3);
     expect(done).toBe(3);
+  });
+
+  test("a repeat is marked as one, with when the first ended; the first, and one that waited for it, aren't", async () => {
+    const { outcome, pass } = fixture();
+    const key = newChangeKey();
+    let end: (v: unknown) => void = () => {};
+    const work = () => new Promise((resolve) => (end = resolve));
+    const both = Promise.all([outcome("client:d1", key, "run", {}, work), outcome("client:d1", key, "run", {}, work)]);
+    await Bun.sleep(2);
+    pass(5_000);
+    end({ run: "r1" });
+    expect(await both).toEqual([{ value: { run: "r1" }, at: null }, { value: { run: "r1" }, at: null }]);
+    pass(60_000);
+    expect(await outcome("client:d1", key, "run", {}, work)).toEqual({ value: { run: "r1" }, at: 1_005_000 });
+  });
+
+  test("what is kept may be less than what was answered: a repeat has only that", async () => {
+    const { outcome, db } = fixture();
+    const key = newChangeKey();
+    const first = await outcome("client:d1", key, "call", {}, async () => ({ body: "a private line", status: 200 }), () => ({ status: 200 }));
+    expect(first.value).toEqual({ body: "a private line", status: 200 });
+    expect((await outcome("client:d1", key, "call", {}, async () => "never")).value).toEqual({ status: 200 });
+    expect(JSON.stringify(db.query("SELECT * FROM change_keys").all())).not.toContain("private line");
+  });
+
+  test("a day later it is gone by itself, with no other change asked: as the node starts, and as it goes on", async () => {
+    const { kept, keys, db, pass } = fixture();
+    const rows = () => (db.query("SELECT count(*) AS n FROM change_keys").get() as { n: number }).n;
+    await keys.once("client:d1", newChangeKey(), "call", {}, async () => ({ body: "kept for a day" }));
+    pass(CHANGE_KEPT_MS + 1);
+    expect(rows()).toBe(1);
+    kept.sweep();
+    expect(rows()).toBe(0);
+    await keys.once("client:d1", newChangeKey(), "call", {}, async () => ({ body: "kept for a day" }));
+    const at = 1_000_000 + 2 * CHANGE_KEPT_MS + 10;
+    const again = new ChangeKeys(db, { now: () => at });
+    expect(rows()).toBe(0);
+    again.stop();
+    kept.stop();
+    // (And on a timer of its own, which holds no process open.)
+    let t = 0;
+    const timed = new ChangeKeys(new Database(":memory:"), { now: () => t, everyMs: 5 });
+    await timed.once({ who: "client:d1", key: newChangeKey(), route: "call", input: {} }, async () => 1, said);
+    t = CHANGE_KEPT_MS + 1;
+    for (let n = 0; n < 400 && timed.size() > 0; n++) await Bun.sleep(5);
+    expect(timed.size()).toBe(0);
+    timed.stop();
   });
 
   test("a plain value's work and an answer of nothing are kept as well", async () => {

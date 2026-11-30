@@ -396,8 +396,8 @@ export const routes = {
   teamKeyUses: { method: "POST", path: "/api/team/key-uses", scope: "chat", input: z.strictObject({ id: AgentId }) },
   /** You have looked at an agent's page or a room, on whichever device: what ended there so far is no longer new (`team`'s `seen`). */
   seeTeam: { method: "POST", path: "/api/team/seen", scope: "chat", input: TeamSeenInput },
-  postTeamMessage: { method: "POST", path: "/api/team/messages", scope: "fleet:admin", input: TeamPostInput },
-  createTeamTask: { method: "POST", path: "/api/team/tasks", scope: "fleet:admin", input: TeamTaskInput },
+  postTeamMessage: { method: "POST", path: "/api/team/messages", scope: "fleet:admin", input: TeamPostInput.safeExtend({ key: OnceKey }) },
+  createTeamTask: { method: "POST", path: "/api/team/tasks", scope: "fleet:admin", input: TeamTaskInput.safeExtend({ key: OnceKey }) },
   /** Outcomes the primary owns (PLAN #43): each with its room, budget and spend, its tasks and its plan. */
   teamOutcomes: { method: "GET", path: "/api/team/outcomes", scope: "chat", input: null },
   /**
@@ -409,7 +409,7 @@ export const routes = {
   /** The primary takes on an outcome you asked it to own, in your conversation (its team_outcome; leads the team, as giveToTeam). */
   primaryOutcome: { method: "POST", path: "/api/team/primary-outcome", scope: "mind:write", input: TeamOutcomeInput },
   /** A task given to the agents: the agent best suited to it takes it, and the answer says who and why (everyone considered, each with its reasons). */
-  giveTeamTask: { method: "POST", path: "/api/team/give", scope: "fleet:admin", input: TeamGiveInput },
+  giveTeamTask: { method: "POST", path: "/api/team/give", scope: "fleet:admin", input: TeamGiveInput.safeExtend({ key: OnceKey }) },
   controlTeam: { method: "POST", path: "/api/team/control", scope: "fleet:admin", input: TeamControlInput },
   /**
    * Your words to a running task (a steer), as giving and stopping one are yours: its run takes them at its next safe
@@ -417,7 +417,7 @@ export const routes = {
    * order. A task that isn't running is refused in words (409), and one that has taken TEAM_LIMITS.steers (429).
    * Answers `{ task, steer }`: the task as it stands, with its steers, and this one.
    */
-  steerTeamTask: { method: "POST", path: "/api/team/steer", scope: "fleet:admin", input: TeamSteerInput },
+  steerTeamTask: { method: "POST", path: "/api/team/steer", scope: "fleet:admin", input: TeamSteerInput.safeExtend({ key: OnceKey }) },
   /** Yours alone, and for good. A worker with a VM goes only with `destroyWorkspace`, from a device that also holds `sandbox`. */
   removeAgent: { method: "POST", path: "/api/team/remove", scope: "fleet:admin", input: TeamRemoveInput },
   teamMemory: { method: "POST", path: "/api/team/memory", scope: "fleet:admin", input: z.strictObject({ id: z.string().min(1).max(32), text: z.string().max(20000) }) },

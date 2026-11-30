@@ -22,6 +22,12 @@ export const CHANGE_KEY = /^[A-Za-z0-9_-]{22}$/;
 /** How long the node remembers what came of a change by its key. */
 export const CHANGE_KEPT_MS = 24 * 60 * 60_000;
 
+/** Beside a repeat's answer, when what it answers with was done: nothing was done for it (the node's word; absent from a
+ * first answer, and from one that waited for the first). */
+export interface Repeated {
+  repeated?: { at: number };
+}
+
 /** A key for one change, as it is made. */
 export const newChangeKey = (): string => randomId(16);
 

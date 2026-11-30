@@ -2784,10 +2784,8 @@ const signInAsks = {
 const CHANGE_BODIES: Partial<Record<core.RouteName, Record<string, unknown>>> = {
   postTeamMessage: { room: "forge", text: "Please look at the importer." },
   giveTeamTask: { goal: "Write the notes of the week." },
-  giveToTeam: { goal: "Write the notes of the week." },
   createTeamTask: { room: "forge", assignee: "ada", title: "Notes", goal: "Write the notes of the week." },
   steerTeamTask: { agent: "ada", text: "Use the new schema." },
-  primarySteer: { agent: "ada", text: "Use the new schema." },
   queueMessage: { conversation: "cv_0123456789abcdefghijkl", text: "And then this." },
   steerTurn: { turn: "tn_0123456789abcdefghijkl", text: "Shorter, please." },
   runLoop: { name: "nightly" },

@@ -1068,9 +1068,10 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     return getPublicOrigin();
   };
 
+  const changeKeys = new ChangeKeys(local, { log });
   const app = createApp({
     ...(opts.routeWork ? { routeWork: opts.routeWork } : {}),
-    changeKeys: new ChangeKeys(local, { log }),
+    changeKeys,
     identity,
     nodeName: config.name,
     port,
@@ -1337,6 +1338,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     async stop() {
       const finished = Promise.all(servers.map((s) => s.stop()));
       shutdown.abort();
+      changeKeys.stop();
       // Grants' bridges stop (each drains its calls); the grants stay, and their bridges start again with the node.
       const qampStopped = qamp.stop();
       // Its sidecar drains (GOAWAY: its peers take their calls elsewhere) while this node still answers what is under way.

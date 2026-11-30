@@ -116,6 +116,53 @@ describe("an answer's head", () => {
     expect(logged.join("\n")).toContain("an inside word");
   });
 
+  test("an unexpected failure's inside is its node's log's alone, however late it comes and whoever is still there to hear", async () => {
+    // (A route that had an early head of its own, and so said the inside of a failure past 0.3 s, at 200, logged nowhere.)
+    work = null;
+    const verify = daemon.archive.verify;
+    try {
+      for (const ms of [50, 500, 1_200]) {
+        logged.length = 0;
+        daemon.archive.verify = (() => Bun.sleep(ms).then(() => Promise.reject(new Error(`an inside word at ${ms}`)))) as never;
+        const response = await ask("verifyArchive");
+        const body = (await response.json()) as { error: string };
+        expect([ms, body.error, logged.filter((line) => line.includes(`an inside word at ${ms}`)).length]).toEqual([ms, "internal error", 1]);
+        expect(response.status).toBe(ms < HEAD_WITHIN_MS ? 500 : 200);
+      }
+      logged.length = 0;
+      daemon.archive.verify = (() => Bun.sleep(HEAD_WITHIN_MS + 600).then(() => Promise.reject(new Error("an inside word, heard by nobody")))) as never;
+      const gone = new AbortController();
+      const asked = ask("verifyArchive", { signal: gone.signal }).then((response) => response.text()).catch(() => null);
+      await Bun.sleep(HEAD_WITHIN_MS + 200);
+      gone.abort();
+      await asked;
+      for (let n = 0; n < 200 && !logged.some((line) => line.includes("heard by nobody")); n++) await Bun.sleep(10);
+      expect(logged.filter((line) => line.includes("heard by nobody"))).toHaveLength(1);
+    } finally {
+      daemon.archive.verify = verify;
+    }
+  });
+
+  test("no handler begins its own answer: the dispatcher alone does, so there is one way a late failure is said", async () => {
+    const source = await Bun.file(new URL("../src/server.ts", import.meta.url)).text();
+    expect(source.match(/\blongRunning\(/g)).toHaveLength(1);
+  });
+
+  test("a late failure says no more than { error, status } to one that reads no more; to one that says it does, what a quick one would", async () => {
+    const { HttpError } = await import("../src/server.ts");
+    work = () => Bun.sleep(HEAD_WITHIN_MS + 100).then(() => Promise.reject(new HttpError(502, "rack stopped answering", true)));
+    const post = (path: string) => fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" }, body: "{}" });
+    expect(await (await post("/api/loops/run")).json()).toEqual({ error: "rack stopped answering", status: 502 });
+    expect(await (await post(readsLate("/api/loops/run"))).json()).toEqual({ error: "rack stopped answering", status: 502, unknown: true });
+  });
+
+  test("nothing on the way holds it back: a proxy is told neither to change it nor to gather it", async () => {
+    work = () => Bun.sleep(HEAD_WITHIN_MS + 100).then(() => ({ slow: true }));
+    const response = await ask("setLoop");
+    expect([response.headers.get("cache-control"), response.headers.get("x-accel-buffering")]).toEqual(["no-store, no-transform", "no"]);
+    await response.text();
+  });
+
   test("quick work keeps its own status, answer and words", async () => {
     const { HttpError } = await import("../src/server.ts");
     work = async () => ({ quick: true });

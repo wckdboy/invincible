@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { AgentInput, TeamEngramInput, TeamRecruitInput, TeamRemoveInput, TeamRoomInput, TeamControlInput, TeamPostInput, TeamSayInput, TeamTaskInput, TeamWorkspaceRun, teamArmLabel, AvatarProfileSchema, heldModels, mergingOf } from "../src/team.ts";
 import { routes } from "../src/api.ts";
+import { isKeyed } from "../src/change-key-input.ts";
+import { TeamGiveInput, TeamSteerInput } from "../src/team.ts";
 
 describe("team contracts", () => {
   test("avatar edits are strict orb colours or explicit resets; old requests remain valid", () => {
@@ -183,7 +185,9 @@ describe("a steer of a running task", () => {
     expect(routes.steerTeamTask).toMatchObject({ method: "POST", path: "/api/team/steer", scope: "fleet:admin" });
     expect(routes.primarySteer).toMatchObject({ method: "POST", path: "/api/team/primary-steer", scope: "mind:write" });
     // One schema for both: whoever steers, it is the same words to the same work.
-    expect(routes.primarySteer.input).toBe(routes.steerTeamTask.input);
+    // (The same words, but for a change's key: yours to send, never your agent's.)
+    expect(Object.keys(routes.primarySteer.input.shape)).toEqual(Object.keys(routes.steerTeamTask.input.shape).filter((field) => field !== "key"));
+    for (const field of ["task", "agent", "text"] as const) expect(routes.primarySteer.input.shape[field]).toBe(routes.steerTeamTask.input.shape[field]);
   });
 });
 
@@ -206,4 +210,10 @@ describe("where its own merging stands", () => {
     ]);
     expect(mergingOf([], [])).toEqual([]);
   });
+});
+
+test("a change's key is the routes' alone, never an agent's: the inputs its own tools are made from have none", () => {
+  for (const input of [TeamGiveInput, TeamTaskInput, TeamPostInput, TeamSteerInput]) expect(Object.keys(input.shape)).not.toContain("key");
+  const keyed = Object.entries(routes).filter(([, route]) => isKeyed(route.input)).map(([name]) => name).sort();
+  expect(keyed).toEqual(["callConnector", "createTeamTask", "giveTeamTask", "postTeamMessage", "queueMessage", "runLoop", "saveArtifact", "steerTeamTask", "steerTurn"]);
 });

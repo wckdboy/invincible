@@ -1,9 +1,10 @@
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { newChangeKey, type LoopRunView, type RouteName, routes, type TeamRoomView, type TeamSnapshot, type TeamTask } from "@invincible/core";
-import { foundFleet, LedgerStore } from "@invincible/ledger";
+import { b64u, newChangeKey, newNodeIdentity, type LoopRunView, type RouteName, routes, type TeamRoomView, type TeamSnapshot, type TeamTask } from "@invincible/core";
+import { enrollDevice, foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
@@ -107,8 +108,11 @@ describe("a change sent again with its key, after its answer was lost", () => {
     const answered = await again;
     expect(answered.status).toBe(200);
     expect(JSON.stringify(answered.body)).toContain('\\"nth\\":1');
-    // And once more, long after: still the first one's answer.
-    expect(await said("callConnector", call)).toEqual(answered);
+    // And once more, long after: still the first one's answer, and said to be it (when it was done).
+    const repeat = await said<{ repeated: { at: number } }>("callConnector", call);
+    expect(repeat.status).toBe(200);
+    expect(Math.abs(repeat.body.repeated.at - Date.now())).toBeLessThan(60_000);
+    expect({ ...repeat.body, repeated: undefined }).toEqual({ ...(answered.body as object), repeated: undefined } as never);
     expect(sent).toHaveLength(1);
   });
 
@@ -151,7 +155,7 @@ describe("a change sent again with its key, after its answer was lost", () => {
   test("a message is posted once, a task given once and made once, a loop run once", async () => {
     const post = { room: "forge", text: "said once", key: newChangeKey() };
     const posted = await ok("postTeamMessage", post);
-    expect(await ok("postTeamMessage", post)).toEqual(posted);
+    expect(await ok("postTeamMessage", post)).toEqual({ ...posted, repeated: { at: expect.any(Number) } });
     const room = await ok<TeamRoomView>("teamRoom", { id: "forge" });
     expect(room.messages.filter((m) => m.text === "said once")).toHaveLength(1);
 
@@ -167,7 +171,8 @@ describe("a change sent again with its key, after its answer was lost", () => {
 
     const run = { name: "later", key: newChangeKey() };
     const ran = await ok<LoopRunView>("runLoop", run);
-    expect(await ok<LoopRunView>("runLoop", run)).toEqual(ran);
+    // (Said to be a repeat, so a press long after is never told it started.)
+    expect(await ok<LoopRunView>("runLoop", run)).toEqual({ ...ran, repeated: { at: expect.any(Number) } } as never);
   });
 
   test("a give goes on after its caller went away, so its repeat is answered with the task it made", async () => {
@@ -187,8 +192,56 @@ describe("a change sent again with its key, after its answer was lost", () => {
     const first = await said("callConnector", call);
     await daemon.stop();
     daemon = await start();
-    expect(await said("callConnector", call)).toEqual(first);
+    expect((await said<object>("callConnector", call)).body).toEqual({ ...(first.body as object), repeated: { at: expect.any(Number) } });
     expect(sent).toHaveLength(1);
+  });
+
+  test("a private connector's answer is kept nowhere: a repeat says it was done, how it went and how much it answered", async () => {
+    const SECRET = "Dear owner, a private line of mail";
+    const service2 = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(SECRET, { headers: { "content-type": "text/plain" } }) });
+    try {
+      await ok("setConnector", { id: "post", manifest: { id: "post", label: "Post", origin: `http://127.0.0.1:${service2.port}`, private: true, tools: { read: { description: "Read.", method: "GET", path: "/read", class: "read" } } } });
+      const call = { connector: "post", tool: "read", key: newChangeKey() };
+      const first = await ok<any>("callConnector", call);
+      expect([first.private, first.result.body]).toEqual([true, SECRET]);
+      const again = await ok<any>("callConnector", call);
+      expect(JSON.stringify(again)).not.toContain("private line");
+      expect(again).toMatchObject({ status: "done", private: true, withheld: new TextEncoder().encode(SECRET).length, result: { ok: true, status: 200, body: "" }, repeated: { at: expect.any(Number) } });
+      const kept = new Database(home.localPath, { readonly: true });
+      expect(JSON.stringify(kept.query("SELECT * FROM change_keys").all())).not.toContain("private line");
+      kept.close();
+    } finally {
+      service2.stop(true);
+    }
+  });
+
+  test("what is kept names what was made, never its words: a message's, a task's", async () => {
+    const post = { room: "forge", text: "words kept in the room alone", key: newChangeKey() };
+    const give = { goal: "A goal kept in the task alone.", key: newChangeKey() };
+    await ok("postTeamMessage", post);
+    const given = await ok<{ task: TeamTask; choice: unknown }>("giveTeamTask", give);
+    const kept = new Database(home.localPath, { readonly: true });
+    const rows = JSON.stringify(kept.query("SELECT * FROM change_keys").all());
+    kept.close();
+    expect([rows.includes("kept in the room alone"), rows.includes("kept in the task alone")]).toEqual([false, false]);
+    // A repeat reads them as they stand.
+    expect((await ok<any>("postTeamMessage", post)).message).toMatchObject({ text: post.text, room: "forge" });
+    expect(await ok<any>("giveTeamTask", give)).toMatchObject({ task: { id: given.task.id, goal: give.goal }, choice: given.choice as object });
+  });
+
+  test("a request passed on to a node that was lost may have been done there: it says so, where one that never left says it wasn't", async () => {
+    const peer = newNodeIdentity();
+    let port2 = 0;
+    const cut = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: (socket) => void socket.end(), open() {} } });
+    port2 = cut.port;
+    enrollDevice(daemon.store, daemon.identity, { device: peer.id, name: "rack", kind: "node", box: b64u(peer.boxPublic) });
+    daemon.store.emit(peer, "node.profile", { endpoint: `http://127.0.0.1:${port2}`, caps: { requests: 2 } });
+    await ok("setLoop", { name: "away", schedule: "every 1h", on: "rack", task: { kind: "call", connector: "forge", tool: "me" } });
+    const lost = await said<{ error: string; unknown?: boolean }>("runLoop", { name: "away", key: newChangeKey() });
+    expect([lost.status, lost.body.unknown]).toEqual([502, true]);
+    cut.stop(true);
+    const never = await said<{ error: string; unknown?: boolean }>("runLoop", { name: "away", key: newChangeKey() });
+    expect([never.status, never.body.unknown]).toEqual([502, undefined]);
   });
 
   test("a key that isn't one is refused before anything is done", async () => {

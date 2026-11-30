@@ -47978,21 +47978,6 @@
         }
       },
       {
-        "path": "/api/team/primary-give",
-        "body": {
-          "goal": "Write the notes of the week.",
-          "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
-      },
-      {
-        "path": "/api/team/primary-steer",
-        "body": {
-          "agent": "ada",
-          "text": "Use the new schema.",
-          "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
-      },
-      {
         "path": "/api/turns/steer",
         "body": {
           "turn": "tn_0123456789abcdefghijkl",
