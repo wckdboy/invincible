@@ -273,6 +273,7 @@ export class TeamService {
     const proposed = this.proposal(task);
     // A task another node handed over beyond your grant is yours alone to approve, whatever it would spend.
     if (proposed.proposedBy?.startsWith("node:")) throw new TeamError(403, "Another node handed it over beyond your grant: approving it is yours alone, whatever it would spend.");
+    if (proposed.proposedBy?.startsWith("app:")) throw new TeamError(403, "A connected app asked for it: approving it is yours alone, whatever it would spend.");
     const yours = this.whyYours(proposed, "approve");
     if (yours) throw new TeamError(409, yours);
     const bound = this.ownMoney(proposed.budgetUsd, "approve", "Approve it yourself, or decline it.");

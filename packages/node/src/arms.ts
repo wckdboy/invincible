@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { randomId, type Scope, sha256B64u } from "@invincible/core";
+import { APP_ARM_PREFIX, randomId, type Scope, sha256B64u } from "@invincible/core";
 
 /*
  * Arm tokens: how coding agents (Claude Code, OpenCode, Codex, Hermes, T3 Code)
@@ -38,6 +38,7 @@ export class ArmTokens {
     if (!ARM_LABEL.test(label)) throw new Error("arm labels are lowercase letters, digits, . _ - (max 48)");
     if (label === PRIMARY_ARM) throw new Error(`"${PRIMARY_ARM}" is your agent itself (its tools in chat); choose another name`);
     if (label.startsWith("team.")) throw new Error(`"${label}" is reserved for Invincible's internal workers; choose another name`);
+    if (label.startsWith(APP_ARM_PREFIX)) throw new Error(`"${label}" is reserved for the apps you connect; choose another name`);
     const forbidden = scopes.filter((s) => ARM_FORBIDDEN_SCOPES.includes(s));
     if (forbidden.length) throw new Error(`arms may never hold: ${forbidden.join(", ")}`);
     const token = `arm_${randomId(32)}`;
@@ -66,7 +67,8 @@ export class ArmTokens {
     const row = this.db.query<Row, [string]>("SELECT * FROM arm_tokens WHERE hash = ?").get(sha256B64u(token));
     // Tokens minted before workers existed must not acquire an internal worker's identity; nor one minted
     // before its own name was reserved, the primary's: what it alone may do is decided by that name.
-    if (row?.label.startsWith("team.") || row?.label === PRIMARY_ARM) return null;
+    // An app's name too (`app.`): an app is a grant of the authorization server's, never an arm token.
+    if (row?.label.startsWith("team.") || row?.label.startsWith(APP_ARM_PREFIX) || row?.label === PRIMARY_ARM) return null;
     return row ? toInfo(row) : null;
   }
 

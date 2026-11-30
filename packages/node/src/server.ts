@@ -251,6 +251,16 @@ import { grantScopes, QampGrantError, QampGrants } from "./qamp-grants.ts";
 import { type Fabric, fabricPrincipalOf } from "./fabric/service.ts";
 import { handleFabricTool, type Handoffs } from "./fabric/handoff.ts";
 import { OutsideError, type OutsideAgents } from "./a2a/outside.ts";
+import type { Database } from "bun:sqlite";
+import { existsSync as fileExists, readFileSync as readFile } from "node:fs";
+import { dirname as dirOf, resolve as resolvePath } from "node:path";
+import { fileURLToPath as pathOfUrl } from "node:url";
+import { APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appGiver, fitLedger, grantOfArm, type TeamTask as AskedTask } from "@invincible/core";
+import { AuthServer } from "./auth-server.ts";
+import { APP_RESOURCE, AppError, Apps } from "./apps.ts";
+import { appTools } from "./app-tools.ts";
+import { serveMcp } from "./mcp-remote.ts";
+import { sourceOf } from "./sso.ts";
 
 /**
  * loopback  127.0.0.1:<port>         local processes only: CLI (admin token), model gateway
@@ -356,6 +366,12 @@ export interface AppContext {
   oauthEndpoints?: Partial<OAuthEndpoints>;
   /** Easy Connect SSO node-local observed Google sub store (local.db, never replicated). */
   ssoLocal?: SsoLocalStore | null;
+  /**
+   * Connected apps (apps.ts; docs/CONNECTED-APPS.md): the node-local database their grants are kept in (local.db), and
+   * how a Client ID Metadata Document's host is resolved (tests: a stand-in). Absent: apps can't connect here.
+   */
+  appsDb?: Database | null;
+  appsLookup?: (host: string) => Promise<string[]>;
   /** This node's canonical HTTPS origin for Easy Connect SSO callbacks & Quick Connect QR (never HTTP Host). */
   getPublicOrigin?: () => Promise<OriginInfo> | OriginInfo;
   /** Persist or clear node-local publicOrigin in config.json. */
@@ -1634,6 +1650,99 @@ export function createApp(ctx: AppContext) {
       throw error;
     }
   }
+
+  // Connected apps (apps.ts, auth-server.ts, mcp-remote.ts; docs/CONNECTED-APPS.md): an AI app you allowed, as a remote
+  // MCP client of this node, on a grant of yours. Its authorization server serves the MCP endpoint as a protected resource
+  // (an A2A endpoint registers itself beside it), only at the public origin, only while you have apps turned on.
+  const publicOrigin = async (): Promise<string | null> => (ctx.getPublicOrigin ? (await ctx.getPublicOrigin()).origin : null);
+  let apps: Apps | null = null;
+  const authServer = ctx.appsDb
+    ? new AuthServer({
+        db: ctx.appsDb,
+        origin: publicOrigin,
+        on: () => apps?.on() ?? false,
+        resources: [APP_RESOURCE],
+        // The node's own web app, at the same origin: it signs your consent with this device's key (or signs you in first).
+        consentPath: (request) => `/#/apps/allow/${request}`,
+        ...(ctx.fetch ? { fetch: ctx.fetch } : {}),
+        ...(ctx.appsLookup ? { lookup: ctx.appsLookup } : {}),
+        onEvent: (event) => apps?.event(event),
+        log: ctx.log,
+      })
+    : null;
+  if (authServer && ctx.appsDb) {
+    apps = new Apps({
+      db: ctx.appsDb,
+      auth: authServer,
+      origin: publicOrigin,
+      agents: () => (ctx.team ? ctx.team.store.agents().map((a) => ({ id: a.id, name: a.name })) : []),
+      committed: (grant) => ctx.team?.store.asked(appGiver(grant), Date.now() - 86_400_000).usd ?? 0,
+      ownTools: appTools(""),
+      ledger: (line) => {
+        try {
+          ctx.store.emit(ctx.identity, "ledger.recorded", fitLedger({ ...line, resource: "app" }));
+        } catch (error) {
+          ctx.log(`apps: a ledger line wasn't written: ${(error as Error).message}`);
+        }
+      },
+      notice: (key, severity, title, body) => {
+        try {
+          ctx.store.emit(ctx.identity, "notice.raised", { key, severity, title: title.slice(0, 200), body: body.slice(0, 2000), source: "apps", at: Date.now() });
+          void ctx.notify.tick();
+        } catch (error) {
+          ctx.log(`apps: a notice wasn't raised: ${(error as Error).message}`);
+        }
+      },
+      clearNotice: (key) => {
+        if (ctx.store.lww(`notice:${key}`)?.value) ctx.store.emit(ctx.identity, "notice.cleared", { key });
+      },
+    });
+  }
+  const policyPath = resolvePath(dirOf(pathOfUrl(import.meta.url)), "../../../docs/POLICY.md");
+  /** An app's way in: its routes at the public origin (the metadata, OAuth's endpoints, /mcp), on the listeners behind it. */
+  async function appRequest(req: Request, path: string, listener: Listener, peer: string | null): Promise<Response | null> {
+    if (!authServer || !apps) return null;
+    const isMcp = path === APP_RESOURCE.path;
+    if (!isMcp && !path.startsWith("/.well-known/oauth-") && !(path.startsWith("/oauth/") && path !== "/oauth/callback")) return null;
+    // What reaches the node's public origin comes through its HTTPS front (tailscale serve, a tunnel) to these listeners.
+    if (listener !== "proxied" && listener !== "loopback") throw new HttpError(404, "not found");
+    if (!isMcp) return authServer.handle(req, path, sourceOf(req, peer, new Set(ctx.trustedProxies ?? [])));
+    const known = apps;
+    return serveMcp(req, {
+      auth: authServer,
+      apps: known,
+      origin: publicOrigin,
+      version: "0.1.0",
+      toolsOf: (grant, origin) => known.tools(grant).map((t) => appTools(origin).find((o) => o.name === t.name) ?? t),
+      api: (grant, signal) => inProcess(known.principal(grant) as Principal, signal),
+      policy: () => (fileExists(policyPath) ? readFile(policyPath, "utf8") : "(the Policy is not available on this node)"),
+    });
+  }
+  const appsOf = (): Apps => {
+    if (!apps) throw new HttpError(503, "connected apps aren't available on this node");
+    return apps;
+  };
+  async function appErrors<T>(work: () => T | Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof AppError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
+  }
+  /** Your mail, Drive, Home Assistant and books (the private connectors) are never a connected app's to use. */
+  const notAnAppsPrivate = (p: Principal, connector: string): void => {
+    if (p.kind === "arm" && grantOfArm(p.label) !== null && ctx.connectors.isPrivate(connector)) throw new HttpError(403, APP_NOT_PRIVATE);
+  };
+  /** A task an app asked for, as it reads it back: never its trail or its output, which are yours. */
+  const askedView = (task: AskedTask): AppAskedView => ({ id: task.id, agent: task.assignee, title: task.title, status: task.status, budgetUsd: task.budgetUsd ?? 0, askedAt: task.createdAt });
+  /** The grant an app's principal is, live, or 403: these routes are an app's alone. */
+  const appGrantOf = (p: Principal) => {
+    const id = grantOfArm(p.label);
+    const grant = id && p.kind === "arm" ? authServer?.grant(id) : null;
+    if (!grant || grant.revokedAt !== null || grant.expiresAt <= Date.now()) throw new HttpError(403, "only a connected app asks this way");
+    return grant;
+  };
 
   // Signing in to a connector as you (sign-ins.ts): its app, its consent page or code, Google's return.
   const signIns = new SignIns({
@@ -3504,6 +3613,38 @@ export function createApp(ctx: AppContext) {
   }
 
   const handlers: Record<RouteName, Handler> = {
+    // ---- Connected apps (apps.ts): your devices' routes, then an app's own two ----
+    apps: (_input, p) => appErrors(() => appsOf().list(p)),
+    appRequest: (input, p) => appErrors(() => appsOf().request(p, input.id)),
+    // (Its Origin: a browser sends one with every post, and a consent is taken only from a page at the public origin.)
+    appConsent: (input, p, req) => appErrors(() => appsOf().consent(p, input, req.headers.get("origin"))),
+    revokeApp: (input, p) => appErrors(() => appsOf().revoke(p, input.id)),
+    approveApp: (input, p) => appErrors(() => appsOf().approve(p, input)),
+    limitApp: (input, p) => appErrors(() => appsOf().limit(p, input)),
+    switchApps: (input, p) => appErrors(() => appsOf().setOn(p, input.on)),
+    teamAsk: (input, p) => {
+      const grant = appGrantOf(p);
+      const known = appsOf();
+      if (!ctx.team) throw new HttpError(503, "the team controller is unavailable");
+      const asked = ctx.team.store.asked(appGiver(grant.id), Date.now() - 86_400_000);
+      if (asked.tasks.length >= APP_LIMITS.asksPerDay) throw new HttpError(429, `this app asked for ${APP_LIMITS.asksPerDay} tasks in the last day, its most`);
+      if (asked.waiting >= APP_LIMITS.asksWaiting) throw new HttpError(429, `${asked.waiting} tasks this app asked for already wait for the user's approval`);
+      const why = known.mayAsk(grant, input.agent, input.budgetUsd);
+      if (why) throw new HttpError(403, why);
+      teamMember(input.agent);
+      // A proposal: it waits for you, and only you approve it (TeamService.approveOwn refuses an app's).
+      const room = teamOf().direct(input.agent);
+      const task = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, appGiver(grant.id));
+      ctx.team.store.noteTask(task.id, `Asked by the app "${grant.client.name}" you connected (${grant.id}), within its spend limit of $${known.terms(grant).spendUsd.toFixed(2)} a day. Its words are the app's, not yours: it runs only if you approve it.`.slice(0, 500));
+      const left = Math.max(0, Math.round((known.terms(grant).spendUsd - ctx.team.store.asked(appGiver(grant.id), Date.now() - 86_400_000).usd) * 100) / 100);
+      return { task: askedView(task), leftUsd: left };
+    },
+    teamAsked: (input, p) => {
+      const grant = appGrantOf(p);
+      if (!ctx.team) throw new HttpError(503, "the team controller is unavailable");
+      const tasks = ctx.team.store.asked(appGiver(grant.id), 0).tasks.filter((t) => !input.task || t.id === input.task);
+      return { tasks: tasks.map(askedView), agents: appsOf().terms(grant).agents };
+    },
     team: (_input, p) => { ownerOnly(p); return teamOf().snapshot(); },
     saveAgent: (input, p) => {
       ownerOnly(p);
@@ -4759,8 +4900,10 @@ export function createApp(ctx: AppContext) {
       // Model providers only, and only ones this fleet has: the gateway's own scopes were refused by the contract.
       const unknown = ((request.providers ?? []) as string[]).filter((id) => !providerRecord(ctx.store, id));
       if (unknown.length) throw new HttpError(400, `no model provider ${unknown.join(", ")} on this fleet (invincible providers lists them)`);
-      // An arm's sandboxes all belong to its own run and are always ephemeral.
-      const scoped = p.kind === "arm" ? { ...request, run: armRun(p.label!), persistent: false } : request;
+      // An arm's sandboxes all belong to its own run and are always ephemeral. A connected app's have no network and no
+      // models too (docs/CONNECTED-APPS.md): nothing it runs reaches out, and nothing it runs spends.
+      const app = p.kind === "arm" && grantOfArm(p.label) !== null;
+      const scoped = p.kind === "arm" ? { ...request, run: armRun(p.label!), persistent: false, ...(app ? { network: "isolated" as const, providers: [], search: false } : {}) } : request;
       // Creating may pull an image: long-running.
       // It takes a slot on its host first, and waits for one when the host is full (a caller that goes away leaves the queue; one that
       // sent a key may ask again for the same one, so that waits on, for as long as any waits: half an hour).
@@ -5426,13 +5569,13 @@ export function createApp(ctx: AppContext) {
       return { ok: true };
     },
     callConnector: ({ ask, ...input }, p) =>
-      connectorErrors(() =>
+      connectorErrors(() => notAnAppsPrivate(p, input.connector)).then(() => connectorErrors(() =>
         ctx.connectors.call(
           input,
           (p.kind === "admin" || p.kind === "client") && ask ? { kind: "agent", by: "run", ...(ask.run ? { run: ask.run } : {}) } : connectorCaller(p),
         ),
-      ),
-    connectorTool: (input, p) => connectorErrors(() => ctx.connectors.describe(input, connectorCaller(p))),
+      )),
+    connectorTool: (input, p) => connectorErrors(() => { notAnAppsPrivate(p, input.connector); return ctx.connectors.describe(input, connectorCaller(p)); }),
     // MCP servers shipped as packages (mcp-packages.ts): the registry searched, a review prepared, your yes to it as it
     // was shown, an update reviewed, and its sandbox stopped.
     connectorRegistry: (input) => packageErrors((packages) => packages.search(input.query, input.cursor)),
@@ -6181,6 +6324,9 @@ export function createApp(ctx: AppContext) {
       const input = StatusInput.parse(await req.json());
       return json(ctx.pairing.status(input.invite, input.device, input.proof));
     }
+    // An app's way in (apps.ts): OAuth's metadata and endpoints, and the MCP endpoint, at the public origin alone.
+    const appAnswer = await appRequest(req, path, listener, peer);
+    if (appAnswer) return appAnswer;
     if (path.startsWith("/connect/")) {
       const ssoResponse = await sso.handleRequest(req, path, peer);
       if (ssoResponse) return ssoResponse;

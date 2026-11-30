@@ -415,7 +415,7 @@ const ADDRESS = /^[0-9A-Fa-f:.]{2,45}$/;
  * proxy you named (INVINCIBLE_TRUSTED_PROXIES): then the client address it forwarded (CF-Connecting-IP, else the last
  * X-Forwarded-For hop, the one it added). Anyone else's forwarding headers are their own words and are ignored.
  */
-function sourceOf(req: Request, peer: string | null, trusted: ReadonlySet<string>): string {
+export function sourceOf(req: Request, peer: string | null, trusted: ReadonlySet<string>): string {
   if (peer && trusted.has(peer)) {
     const cf = req.headers.get("cf-connecting-ip")?.trim();
     if (cf && ADDRESS.test(cf)) return cf;

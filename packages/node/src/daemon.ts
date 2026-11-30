@@ -142,6 +142,8 @@ export interface DaemonOptions {
   routeWork?: (name: RouteName) => Promise<unknown> | undefined;
   /** Outbound fetch for connectors (tests). */
   fetch?: typeof fetch;
+  /** How a connected app's metadata document's host is resolved (tests: a stand-in for DNS). */
+  appsLookup?: (host: string) => Promise<string[]>;
   /** Where Google's and Microsoft's sign-ins are reached (tests: a stand-in). */
   oauthEndpoints?: Partial<OAuthEndpoints>;
   /** Where Easy Connect SSO endpoints are reached (tests: mock IdPs). */
@@ -1153,6 +1155,8 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     ...(opts.pullWatchMs !== undefined ? { pullWatchMs: opts.pullWatchMs } : {}),
     ...(opts.oauthEndpoints ? { oauthEndpoints: opts.oauthEndpoints } : {}),
     ssoLocal,
+    appsDb: local,
+    ...(opts.appsLookup ? { appsLookup: opts.appsLookup } : {}),
     getPublicOrigin,
     setPublicOrigin,
     ...(opts.ssoEndpoints ? { ssoEndpoints: opts.ssoEndpoints } : {}),

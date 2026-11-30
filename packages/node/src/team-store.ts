@@ -796,6 +796,19 @@ export class TeamStore {
     const given = this.db.query<{ usd: number | null }, [number, string, number]>("SELECT SUM(MAX(COALESCE(json_extract(data, '$.budgetUsd'), 0), ?)) AS usd FROM team_jobs WHERE kind = 'task' AND json_extract(data, '$.givenBy') = ? AND json_extract(data, '$.proposedBy') IS NULL AND created_at > ?").get(HANDOFF_MIN_USD, by, since)!.usd ?? 0;
     return { atOnce, given };
   }
+  /**
+   * What a connected app asked for (its tasks' givenBy, `app:<grant>`) since `since`, the latest first (at most 50), and
+   * what it committed: their budgets, those you declined aside (stopped before they began, with no record of a run).
+   */
+  asked(by: string, since: number): { usd: number; waiting: number; tasks: TeamTask[] } {
+    const tasks = this.db
+      .query<{ id: string }, [string, number]>("SELECT id FROM team_jobs WHERE kind = 'task' AND json_extract(data, '$.givenBy') = ? AND created_at > ? ORDER BY seq DESC LIMIT 50")
+      .all(by, since)
+      .map((row) => this.task(row.id))
+      .filter((task): task is TeamTask => task !== null);
+    const counted = tasks.filter((task) => !(task.status === "stopped" && !task.record));
+    return { usd: counted.reduce((sum, task) => sum + (task.budgetUsd ?? 0), 0), waiting: tasks.filter((task) => task.status === "proposed").length, tasks };
+  }
   /** The tasks other nodes handed here that haven't ended (waiting for you, queued, running, or cut off): each by id, who
    * handed it (`node:<id>`), and whether it was taken under your grant rather than proposed to you. */
   handedOpen(): { id: string; by: string; granted: boolean }[] {

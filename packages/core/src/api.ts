@@ -12,6 +12,7 @@ import { ActionId, ArtifactId, ConnectorId, LoopName, LoopStatus, NoticeKey, Not
 import { Conclusion, InvestigationId, InvestigationStatus, PredictionOutcome, Preregistration } from "./investigations.ts";
 import { MAX_ORDER_DAYS, OrderId, OrderPattern } from "./orders.ts";
 import { QampGrantInput, QampRevokeInput } from "./qamp.ts";
+import { AppApproveInput, AppConsentInput, AppIdInput, AppLimitInput, AppRequestInput, AppSwitchInput, TeamAskedInput, TeamAskInput } from "./apps.ts";
 import { FabricSettingInput, HandId, HandoffGrantInput, HandoffRevokeInput, HandTaskInput } from "./fabric.ts";
 import { RuleInput, RuleName, RuleToldInput, RuleTrippedInput } from "./rules.ts";
 import { SeatAddInput, SeatIdInput, SeatPolicyInput, SeatServesInput, SeatSignInAnswerInput, SeatSignInCancelInput } from "./seats.ts";
@@ -1612,6 +1613,26 @@ export const routes = {
   qampGrant: { method: "POST", path: "/api/qamp/grants", scope: "fleet:admin", input: QampGrantInput },
   /** End one grant, or every one: its arm deleted at once (the agent's next call refused), its bridge stopped. */
   qampRevoke: { method: "POST", path: "/api/qamp/revoke", scope: "fleet:admin", input: QampRevokeInput },
+
+  // ---- Connected apps (apps.ts; docs/CONNECTED-APPS.md): an AI app as a remote MCP client of this node, by your grant ----
+  /** The apps you allowed on this node, each with its grant, last use and spend; whether apps may connect, and where. Your devices alone. */
+  apps: { method: "GET", path: "/api/apps", scope: "mind:read", input: null },
+  /** An authorization waiting for your consent, as the consent page shows it. Your devices alone. */
+  appRequest: { method: "POST", path: "/api/apps/request", scope: "mind:read", input: AppRequestInput },
+  /** Allow it (within what your device holds; wider scopes wait) or deny it, from a page at the node's public origin. Your devices alone. */
+  appConsent: { method: "POST", path: "/api/apps/consent", scope: "mind:read", input: AppConsentInput },
+  /** End a grant: its tokens are gone, its next call refused. Any device of yours. */
+  revokeApp: { method: "POST", path: "/api/apps/revoke", scope: "mind:read", input: AppIdInput },
+  /** Approve or decline the wider scopes a grant waits for, each held by the device that approves it. */
+  approveApp: { method: "POST", path: "/api/apps/approve", scope: "fleet:admin", input: AppApproveInput },
+  /** What a grant's app may commit a day, in dollars. Money is yours: fleet:admin. */
+  limitApp: { method: "POST", path: "/api/apps/limit", scope: "fleet:admin", input: AppLimitInput },
+  /** Whether apps may connect to this node at all (off until you turn it on). */
+  switchApps: { method: "POST", path: "/api/apps/switch", scope: "fleet:admin", input: AppSwitchInput },
+  /** A connected app asks one of the agents its grant names for a task: a proposal only you approve. Apps alone. */
+  teamAsk: { method: "POST", path: "/api/team/ask", scope: "chat", input: TeamAskInput },
+  /** The tasks a connected app asked for, as it reads them back. Apps alone. */
+  teamAsked: { method: "POST", path: "/api/team/asked", scope: "chat", input: TeamAskedInput },
 
   // ---- The fabric (fabric.ts; docs/ARCHITECTURE.md §3): a task handed to another node's agents, over Q-AMP ----
   /** The node's own switch for its fabric, off by default: set it (`on`) or read it (none). Yours alone. */

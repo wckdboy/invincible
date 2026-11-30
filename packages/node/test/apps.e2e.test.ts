@@ -1,0 +1,356 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import { type AppConsentView, type AppGrantView, type AppsView, type RouteName, routes } from "@invincible/core";
+import { foundFleet, LedgerStore } from "@invincible/ledger";
+import type { Capabilities } from "../src/capabilities.ts";
+import { type Daemon, startDaemon } from "../src/daemon.ts";
+import { Home } from "../src/home.ts";
+import { freePort } from "./ports.ts";
+
+/*
+ * Connected apps end to end, over real HTTP (docs/CONNECTED-APPS.md): a node with a public origin (its proxied listener,
+ * as tailscale serve fronts it), the MCP SDK's own client through the whole OAuth flow (by its metadata document, then by
+ * registration), a 2025-06-18 client and a 2026-07-28 one, and each rule at the door: Origin, method, token, scopes, an
+ * approval, an ask, a spend limit, a private connector, a revocation. You consent as the admin, with the Origin a page
+ * at the public origin sends. Every key and address here is a stand-in.
+ */
+
+const caps: Capabilities = { os: "linux", arch: "x64", hostname: "apps-test", cores: 4, cpu: "test", memoryGb: 8, hasBattery: false, gpu: [], docker: false, vm: { kvm: false, tools: [] }, tools: [], localModels: [], tailscale: null };
+const root = mkdtempSync(join(tmpdir(), "invincible-apps-"));
+const home = new Home(join(root, "node"));
+const port = freePort();
+const proxyPort = freePort();
+const origin = `http://127.0.0.1:${proxyPort}`;
+const endpoint = `${origin}/mcp`;
+const CIMD = "https://app.example.test/oauth/client.json";
+const REDIRECT = "http://127.0.0.1:47011/callback";
+let daemon: Daemon;
+let upstream: ReturnType<typeof Bun.serve>;
+const hits: { method: string; path: string }[] = [];
+
+async function as<T = any>(name: RouteName, input?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
+  const route = routes[name];
+  const response = await fetch(`http://127.0.0.1:${port}${route.path}`, {
+    method: route.method,
+    headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json", ...headers },
+    body: route.method === "POST" ? JSON.stringify(input ?? {}) : undefined,
+  });
+  return { status: response.status, body: (await response.json()) as T };
+}
+
+/** An MCP client's sign-in state, as the SDK asks a provider for it: a browser's visit is played by `authorizeAt`. */
+class Provider implements OAuthClientProvider {
+  info: OAuthClientInformationMixed | undefined;
+  saved: OAuthTokens | undefined;
+  verifier = "";
+  authorizeAt: URL | null = null;
+  constructor(readonly clientMetadataUrl: string | undefined) {}
+  get redirectUrl() {
+    return REDIRECT;
+  }
+  get clientMetadata(): OAuthClientMetadata {
+    return { client_name: "Test App", redirect_uris: [REDIRECT], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" };
+  }
+  clientInformation() {
+    return this.info;
+  }
+  saveClientInformation(info: OAuthClientInformationMixed) {
+    this.info = info;
+  }
+  tokens() {
+    return this.saved;
+  }
+  saveTokens(tokens: OAuthTokens) {
+    this.saved = tokens;
+  }
+  redirectToAuthorization(url: URL) {
+    this.authorizeAt = url;
+  }
+  saveCodeVerifier(verifier: string) {
+    this.verifier = verifier;
+  }
+  codeVerifier() {
+    return this.verifier;
+  }
+}
+
+/** Your consent, on the node's page, for the authorization a client sent your browser to. */
+async function consent(provider: Provider, choice: Record<string, unknown>): Promise<AppConsentView> {
+  const visit = await fetch(provider.authorizeAt!, { redirect: "manual" });
+  expect(visit.status).toBe(303);
+  const location = visit.headers.get("location")!;
+  expect(location.startsWith(`${origin}/#/apps/allow/ar_`)).toBe(true);
+  const request = location.slice(`${origin}/#/apps/allow/`.length);
+  const answer = await as<AppConsentView>("appConsent", { request, allow: true, ...choice }, { origin });
+  expect(answer.status).toBe(200);
+  return answer.body;
+}
+
+/** The SDK's own client, through the whole flow: refused, sent to sign in, allowed, the code exchanged, connected. */
+async function connected(provider: Provider, choice: Record<string, unknown> = {}): Promise<{ client: Client; grant: AppGrantView }> {
+  const first = new Client({ name: "test-app", version: "1.0.0" });
+  await expect(first.connect(new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: provider }))).rejects.toBeInstanceOf(UnauthorizedError);
+  const answer = await consent(provider, choice);
+  const back = new URL(answer.redirect);
+  expect(back.searchParams.get("iss")).toBe(origin);
+  const transport = new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: provider });
+  await transport.finishAuth(back.searchParams.get("code")!);
+  const client = new Client({ name: "test-app", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: provider }));
+  return { client, grant: answer.grant! };
+}
+
+const names = async (client: Client) => (await client.listTools()).tools.map((t) => t.name).sort();
+const text = (result: Awaited<ReturnType<Client["callTool"]>>) => ((result.content as { type: string; text: string }[])[0]?.text ?? "");
+
+/** A raw request to the MCP endpoint, as an older or a newer client sends it. */
+const rpc = (token: string, body: unknown, headers: Record<string, string> = {}) =>
+  fetch(endpoint, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify(body) });
+
+beforeAll(async () => {
+  upstream = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(req) {
+      const url = new URL(req.url);
+      hits.push({ method: req.method, path: url.pathname });
+      return req.method === "POST" ? Response.json({ created: true }, { status: 201 }) : Response.json({ login: "primary" });
+    },
+  });
+  const { identity, keystore } = await home.createIdentity("file");
+  const store = new LedgerStore(home.ledgerPath);
+  const fleet = foundFleet(store, identity, { fleetName: "homelab", nodeName: "alpha" });
+  store.close();
+  home.writeConfig({ v: 1, name: "alpha", fleet, port, keystore, advertise: "127.0.0.1" });
+  const metadata = { client_id: CIMD, client_name: "Test App", redirect_uris: [REDIRECT], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" };
+  daemon = await startDaemon(home, {
+    proxyPort,
+    capabilities: caps,
+    backups: false,
+    defaultHeartbeat: false,
+    archiveIntervalMs: false,
+    lookIntervalMs: false,
+    ciWatchMs: false,
+    wakeWatchMs: false,
+    pullWatchMs: false,
+    // The app's metadata document, at its https address (a stand-in for its host), and that host's public address.
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => (String(input) === CIMD ? Response.json(metadata, { headers: { "cache-control": "max-age=60" } }) : fetch(input, init))) as typeof fetch,
+    appsLookup: async (host) => (host === "app.example.test" ? ["203.0.113.10"] : []),
+    log: () => {},
+  });
+  expect((await as("setPublicOrigin", { origin })).status).toBe(200);
+});
+
+afterAll(async () => {
+  await daemon?.stop();
+  upstream?.stop(true);
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("off until you turn it on", () => {
+  test("every route of an app's answers 404 until apps are on, and the switch is yours", async () => {
+    for (const path of ["/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/mcp", "/oauth/authorize?client_id=x"]) expect((await fetch(`${origin}${path}`)).status).toBe(404);
+    expect((await fetch(endpoint, { method: "POST", body: "{}" })).status).toBe(404);
+    expect(((await as<AppsView>("apps")).body as AppsView).on).toBe(false);
+    const on = await as<AppsView>("switchApps", { on: true });
+    expect(on.body).toMatchObject({ on: true, origin, endpoint });
+    expect((await fetch(`${origin}/.well-known/oauth-authorization-server`)).status).toBe(200);
+  });
+
+  test("never on the tailnet listener's way: an arm can't reach the routes, nor mint an app's name", async () => {
+    const minted = await as<{ token: string }>("mintArm", { label: "watcher", scopes: ["mind:read"] });
+    const arm = await fetch(`http://127.0.0.1:${port}${routes.apps.path}`, { headers: { authorization: `Bearer ${minted.body.token}` } });
+    expect(arm.status).toBe(403);
+    const reserved = await as<{ error: string }>("mintArm", { label: "app.mine" });
+    expect(reserved.status).toBe(400);
+    expect(reserved.body.error).toContain("reserved for the apps you connect");
+  });
+});
+
+describe("the door", () => {
+  test("a bad Origin is refused with 403, GET and DELETE with 405, no token with 401 and where to sign in", async () => {
+    expect((await fetch(endpoint, { method: "POST", headers: { origin: "https://evil.example.test", "content-type": "application/json" }, body: "{}" })).status).toBe(403);
+    expect((await fetch(endpoint)).status).toBe(405);
+    expect((await fetch(endpoint, { method: "DELETE" })).status).toBe(405);
+    const none = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    expect(none.status).toBe(401);
+    expect(none.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="mind:read chat"`);
+    const junk = await rpc("apa_" + "A".repeat(43), { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect(junk.status).toBe(401);
+    expect(junk.headers.get("www-authenticate")).toContain('error="invalid_token"');
+  });
+
+  test("an admin token or an arm token is no app's", async () => {
+    expect((await rpc(home.adminToken(), { jsonrpc: "2.0", id: 1, method: "tools/list" })).status).toBe(401);
+  });
+});
+
+describe("an app connects", () => {
+  test("by its metadata document: the SDK's client through the whole flow, its tools cut to what you gave it", async () => {
+    const provider = new Provider(CIMD);
+    const { client, grant } = await connected(provider, { scopes: ["mind:read", "chat"] });
+    expect(grant.client).toMatchObject({ id: CIMD, kind: "metadata", name: "Test App", idHost: "app.example.test", returns: "this-computer", returnsTo: "127.0.0.1:47011" });
+    const tools = await names(client);
+    // What mind:read and chat give, and its own; never decide, the primary's own, nor what needs other scopes.
+    for (const t of ["recall", "ledger", "notices", "needs_you", "team_asked", "fleet", "loop_draft"]) expect(tools).toContain(t);
+    for (const t of ["decide", "remember", "sandbox_run", "connector_call", "team_give", "team", "computer", "team_ask"]) expect(tools).not.toContain(t);
+    // Its own connection is a notice to you, which it can read and never answer.
+    const needs = text(await client.callTool({ name: "needs_you", arguments: {} }));
+    expect(needs).toContain('Alert: "Test App" connected to your node');
+    expect(needs).toContain("can't approve or dismiss any of them");
+    await client.close();
+  });
+
+  test("by registration, the fallback, when it publishes no metadata document", async () => {
+    const provider = new Provider(undefined);
+    const { client, grant } = await connected(provider, { scopes: ["mind:read"], reads: "ledger" });
+    expect(grant.client.kind).toBe("registered");
+    expect(grant.client.id).toMatch(/^dcr_/);
+    // The ledger alone: no memory, archive, skills or kept work.
+    const tools = await names(client);
+    expect(tools).toContain("ledger");
+    expect(tools).toContain("needs_you");
+    for (const t of ["recall", "archive_search", "skills", "artifacts", "fleet"]) expect(tools).not.toContain(t);
+    await client.close();
+  });
+
+  test("a wider scope waits for your approval, and the app gets it at its next call once you give it", async () => {
+    const provider = new Provider(CIMD);
+    const { client, grant } = await connected(provider, { scopes: ["mind:read", "chat", "connect"] });
+    expect(grant.scopes).toEqual(["mind:read", "chat"]);
+    expect(grant.waiting).toEqual(["connect"]);
+    expect(await names(client)).not.toContain("connector_call");
+    const approved = await as<AppGrantView>("approveApp", { id: grant.id, approve: true });
+    expect(approved.body).toMatchObject({ scopes: ["mind:read", "chat", "connect"], waiting: [] });
+    expect(await names(client)).toContain("connector_call");
+
+    // An outward call it starts asks you: filed for your approval, never sent by the app's word.
+    expect((await as("setConnector", { id: "forge", manifest: { id: "forge", label: "Forge", origin: `http://127.0.0.1:${upstream.port}`, tools: { me: { description: "Who am I.", method: "GET", path: "/user", class: "read" }, post: { description: "Post publicly.", method: "POST", path: "/posts", params: { text: { type: "string", required: true } }, class: "outward" } } } })).status).toBe(200);
+    const before = hits.filter((h) => h.method === "POST").length;
+    const asked = text(await client.callTool({ name: "connector_call", arguments: { connector: "forge", tool: "post", args: { text: "hello" } } }));
+    expect(asked.toLowerCase()).toContain("approval");
+    expect(hits.filter((h) => h.method === "POST").length).toBe(before);
+    expect((await client.callTool({ name: "connector_call", arguments: { connector: "forge", tool: "me", args: {} } })).isError).toBeFalsy();
+
+    // Your mail, Drive, Home Assistant and books are never an app's.
+    expect((await as("setConnector", { id: "home-assistant", manifest: { id: "home-assistant", label: "Home", origin: `http://127.0.0.1:${upstream.port}`, tools: { states: { description: "States.", method: "GET", path: "/states", class: "read" } } } })).status).toBe(200);
+    const privateCall = await client.callTool({ name: "connector_call", arguments: { connector: "home-assistant", tool: "states", args: {} } });
+    expect(privateCall.isError).toBe(true);
+    expect(text(privateCall)).toContain("can't use your mail, Drive, Home Assistant or books");
+    await client.close();
+  });
+
+  test("a revoked app's next call is refused", async () => {
+    const provider = new Provider(CIMD);
+    const { client, grant } = await connected(provider, { scopes: ["mind:read"] });
+    expect((await client.listTools()).tools.length).toBeGreaterThan(0);
+    expect((await as("revokeApp", { id: grant.id })).status).toBe(200);
+    const refused = await rpc(provider.saved!.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-protocol-version": "2025-11-25" });
+    expect(refused.status).toBe(401);
+    const listed = (await as<AppsView>("apps")).body.grants.find((g) => g.id === grant.id)!;
+    expect(listed.state).toBe("revoked");
+  });
+
+  test("a consent from a page that isn't at the public origin is refused", async () => {
+    const provider = new Provider(CIMD);
+    const first = new Client({ name: "test-app", version: "1.0.0" });
+    await expect(first.connect(new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: provider }))).rejects.toBeInstanceOf(UnauthorizedError);
+    const visit = await fetch(provider.authorizeAt!, { redirect: "manual" });
+    const request = visit.headers.get("location")!.split("/#/apps/allow/")[1];
+    expect((await as("appConsent", { request, allow: true }, { origin: "https://relay.example.test" })).status).toBe(403);
+    expect((await as("appConsent", { request, allow: true })).status).toBe(403);
+  });
+});
+
+describe("its asks for work, and its money", () => {
+  test("$0 a day: nothing that spends runs; raised, a task waits for you within what is left, and the primary can't approve it", async () => {
+    expect((await as("saveAgent", { id: "ada", name: "Ada" })).status).toBe(200);
+    const provider = new Provider(CIMD);
+    const { client, grant } = await connected(provider, { scopes: ["mind:read", "chat"], agents: ["ada"] });
+    expect(grant.spendUsd).toBe(0);
+    expect(await names(client)).toContain("team_ask");
+    const none = await client.callTool({ name: "team_ask", arguments: { agent: "ada", title: "Tidy", goal: "Tidy the README.", budgetUsd: 1 } });
+    expect(none.isError).toBe(true);
+    expect(text(none)).toContain("spend limit is $0 a day");
+    expect(text(none)).toContain("invincible apps limit");
+
+    expect((await as<AppGrantView>("limitApp", { id: grant.id, spendUsd: 2 })).body.spendUsd).toBe(2);
+    const over = await client.callTool({ name: "team_ask", arguments: { agent: "ada", title: "Big", goal: "Rewrite it all.", budgetUsd: 3 } });
+    expect(text(over)).toContain("more than this app has left");
+    const ok = await client.callTool({ name: "team_ask", arguments: { agent: "ada", title: "Tidy", goal: "Tidy the README.", budgetUsd: 1.5 } });
+    expect(ok.isError).toBeFalsy();
+    expect(text(ok)).toContain("waits for the user's approval");
+    expect(text(ok)).toContain("$0.50 left");
+    const past = await client.callTool({ name: "team_ask", arguments: { agent: "ada", title: "More", goal: "And more.", budgetUsd: 1 } });
+    expect(text(past)).toContain("more than this app has left");
+    // Only the agents you named.
+    expect(text(await client.callTool({ name: "team_ask", arguments: { agent: "lin", title: "x", goal: "y", budgetUsd: 0.1 } }))).toContain("may ask only ada");
+
+    const asked = text(await client.callTool({ name: "team_asked", arguments: {} }));
+    expect(asked).toContain("waiting for the user's approval");
+    const task = /^- (\S+)/m.exec(asked)![1]!;
+    const snapshot = (await as<{ tasks: { id: string; status: string; givenBy?: string; proposedBy?: string }[] }>("team")).body;
+    expect(snapshot.tasks.find((t) => t.id === task)).toMatchObject({ status: "proposed", givenBy: `app:${grant.id}`, proposedBy: `app:${grant.id}` });
+    // The primary's own yes is refused: it's yours alone.
+    const own = await as("primaryControl", { task, action: "approve", why: "looks fine" });
+    expect(own.status).toBe(403);
+    const view = (await as<AppsView>("apps")).body.grants.find((g) => g.id === grant.id)!;
+    expect(view.committedUsd).toBe(1.5);
+    // Its ledger line: the app, the tool, the agent asked and what it committed; never its words.
+    const lines = (await as<{ entries: { resource: string; target: string; verdict: string; reason?: string; detail?: string; run?: string }[] }>("ledger")).body.entries;
+    const line = lines.find((l) => l.resource === "app" && l.target === "team_ask" && l.verdict === "allow" && l.detail?.endsWith(" ok") === true)!;
+    expect(line).toMatchObject({ run: `app.${grant.id}`, reason: "Test App", detail: `app=${grant.id} client=app.example.test tool=team_ask agent=ada usd=1.50 ok` });
+    expect(JSON.stringify(lines)).not.toContain("Tidy the README");
+    // A refused one is a refusal, saying why in the node's words.
+    expect(lines.find((l) => l.resource === "app" && l.target === "team_ask" && l.detail?.includes("agent=lin"))).toMatchObject({ verdict: "deny", detail: `app=${grant.id} client=app.example.test tool=team_ask agent=lin usd=0.10 refused: this app may ask only ada for work` });
+    await client.close();
+  });
+});
+
+describe("older and newer clients", () => {
+  test("a 2025-06-18 client: initialize, then its tools, statelessly", async () => {
+    const provider = new Provider(CIMD);
+    const { client } = await connected(provider, { scopes: ["mind:read"] });
+    await client.close();
+    const token = provider.saved!.access_token;
+    const init = await rpc(token, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "old", version: "0.1" } } });
+    expect(init.status).toBe(200);
+    const initialized = (await init.json()) as { result: { protocolVersion: string; serverInfo: { name: string } } };
+    expect(initialized.result.protocolVersion).toBe("2025-06-18");
+    expect(init.headers.get("mcp-session-id")).toBeNull();
+    const list = await rpc(token, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-protocol-version": "2025-06-18" });
+    expect(((await list.json()) as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name)).toContain("ledger");
+    const call = await rpc(token, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "ledger", arguments: {} } }, { "mcp-protocol-version": "2025-06-18" });
+    expect(((await call.json()) as { result: { isError?: boolean } }).result.isError).toBeFalsy();
+  });
+
+  test("a 2026-07-28 client: no handshake, server/discover, its headers checked against its body", async () => {
+    const provider = new Provider(CIMD);
+    const { client } = await connected(provider, { scopes: ["mind:read"] });
+    await client.close();
+    const token = provider.saved!.access_token;
+    const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "new", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} };
+    const modern = (id: number, method: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}) =>
+      rpc(token, { jsonrpc: "2.0", id, method, params: { ...params, _meta: meta } }, { "mcp-protocol-version": "2026-07-28", "mcp-method": method, ...headers });
+    const discover = (await (await modern(1, "server/discover")).json()) as { result: Record<string, unknown> };
+    expect(discover.result).toMatchObject({ resultType: "complete", supportedVersions: ["2026-07-28", "2025-11-25", "2025-06-18"], cacheScope: "private" });
+    const tools = (await (await modern(2, "tools/list")).json()) as { result: { tools: { name: string }[]; ttlMs: number } };
+    expect(tools.result.tools.map((t) => t.name)).toContain("recall");
+    const call = await modern(3, "tools/call", { name: "ledger", arguments: {} }, { "mcp-name": "ledger" });
+    expect(((await call.json()) as { result: { resultType: string; isError?: boolean } }).result).toMatchObject({ resultType: "complete" });
+    // The name in its header must be the tool it calls; the method in its header, its method; its version, one spoken here.
+    expect((await modern(4, "tools/call", { name: "ledger", arguments: {} }, { "mcp-name": "recall" })).status).toBe(400);
+    expect((await modern(5, "tools/list", {}, { "mcp-method": "tools/call" })).status).toBe(400);
+    expect((await modern(6, "tools/list", {}, { "mcp-protocol-version": "2025-11-25" })).status).toBe(400);
+    expect((await modern(7, "nothing/here")).status).toBe(404);
+    const old = await rpc(token, { jsonrpc: "2.0", id: 8, method: "tools/list", params: { _meta: { ...meta, "io.modelcontextprotocol/protocolVersion": "2027-01-01" } } }, { "mcp-protocol-version": "2027-01-01", "mcp-method": "tools/list" });
+    expect(old.status).toBe(400);
+    expect(((await old.json()) as { error: { code: number } }).error.code).toBe(-32022);
+  });
+});
