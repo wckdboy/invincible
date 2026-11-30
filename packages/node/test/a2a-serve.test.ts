@@ -354,7 +354,7 @@ describe("what a caller's message becomes", () => {
     }
     const w = world({ grants: { good: grantOf("g1", { client: { id: "https://acme.example.test/client.json", name: `a${"\u{1f600}".repeat(200)}` } }) } });
     await w.send("good", "Fix it");
-    expect(w.asked[0]!.title).toBe(`Asked by Connected app “a${"\u{1f600}".repeat(39)}”`);
+    expect(w.asked[0]!.title).toBe(`Asked by Connected app “a${"\u{1f600}".repeat(58)}…”`);
     // (Never longer than a task's title may be.)
     expect(w.asked[0]!.title.length).toBeLessThanOrEqual(200);
   });

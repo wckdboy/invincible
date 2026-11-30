@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { outsideCalled } from "../src/a2a-words.ts";
 import { appAsk, appName, connectedApp, outsideAppAsk, taskAppAsk } from "../src/app-ask.ts";
 
 /* An app's ask, as every surface says it (app-ask.ts): the app first and marked, whom it would reach, and its grant to say back. */
@@ -35,6 +36,16 @@ test("where what its agent says goes back to the app, your yes is asked for that
   expect(appAsk(answered, { kind: "call", service: "Ada" }).note).toBe(`${asks}.`);
   expect(outsideAppAsk({ app: answered }, "Ada")!.note).toBe(`${asks}.`);
   expect(taskAppAsk({ app: answered, assignee: "ada", proposedBy: `app:${CLAUDE.id}` }, () => "Ada")!.note).toContain("goes back to the app");
+});
+
+test("one function quotes every name from elsewhere, an app's and an outside agent's: nothing in a name closes its quotes, whatever looks like one, or like a half of one", () => {
+  for (let point = 0; point <= 0x10ffff; point++) {
+    const char = point >= 0xd800 && point <= 0xdfff ? "x" : String.fromCodePoint(point);
+    if (/\p{Quotation_Mark}/u.test(char)) expect([char, appName(`a${char}b`), outsideCalled(`a${char}b`)]).toEqual([char, "“a'b”", "Outside agent “a'b”"]);
+  }
+  for (const char of "❛❜❝❞❟❠❮❯″‴⁗‵‶‷′ʹʺʻʼʽˊˋ˝ˮ˶״׳՚ߴߵ´`ʹ΄᾽᾿`´῾〃Ꞌꞌ🙶🙷🙸〝〞〟＂") expect([char, appName(`a${char} at your.bank`), outsideCalled(`a${char} at your.bank`)]).toEqual([char, "“a' at your.bank”", "Outside agent “a' at your.bank”"]);
+  for (const two of ["''", "’’", "`´", "'’\"", "′′", "ʼʼ"]) expect([two, appName(`a${two}b`)]).toEqual([two, "“a'b”"]);
+  expect([appName("D’Arcy O'Neil"), appName("研究員"), appName("5 < 6 & (7)")]).toEqual(["“D'Arcy O'Neil”", "“研究員”", "“5 < 6 & (7)”"]);
 });
 
 test("the mark comes before the name, so no name, however long or clever, is read without it or past it", () => {

@@ -24,11 +24,10 @@ import {
   a2aRpcError,
   holdsSecret,
   INVINCIBLE_RECEIPT_EXTENSION,
-  inQuotes,
   type InvincibleReceipt,
   nestsWithin,
 } from "@invincible/core/a2a";
-import { asShown, b64u, canonical, type NodeIdentity, plainLine, plainText, signingPublicKey, type TeamTask } from "@invincible/core";
+import { appName, asShown, b64u, canonical, CONNECTED_APP, type NodeIdentity, plainLine, plainText, signingPublicKey, type TeamTask } from "@invincible/core";
 import type { LedgerEntryInput } from "@invincible/sandbox";
 import { z } from "zod";
 import { nodeJwk, signCard, thumbprint } from "./jws.ts";
@@ -943,7 +942,7 @@ export class A2AServer {
 
 /** What a connected app is called: what it is, then its own name, quoted (an outside agent is “Outside agent …”: the two
  * never read alike, whatever either calls itself). */
-const appCalled = (name: string): string => `Connected app “${inQuotes(plainLine(name).slice(0, 80).replace(/[\ud800-\udbff]$/, ""))}”`;
+const appCalled = (name: string): string => `${CONNECTED_APP} ${appName(plainLine(name))}`;
 
 /** Why something failed, as this node's log has it: a line, plain, whatever was thrown. */
 const why = (error: unknown): string => plainLine(String((error as Error | null)?.message ?? error)).slice(0, 300);
