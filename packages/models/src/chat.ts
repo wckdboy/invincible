@@ -373,10 +373,10 @@ type Outcome = Awaited<ReturnType<ChatTools["run"]>>;
 /** How a call went, as it is said: in a line, never its whole result. */
 const resultOf = (call: ToolCall, outcome: Outcome): ChatStreamEvent => ({ type: "tool_result", id: call.id, name: call.name, ok: !outcome.isError, summary: outcome.summary });
 
-/** What was shown and done before a quick model handed the answer over (`node`: the node's own line of what was done). */
+/** What was shown and done before a quick model handed the answer over (`lines`: the node's own, of what was done). */
 interface Begun {
   said: string;
-  node: boolean;
+  lines: string[];
   did: { name: string; input: unknown; content: string; isError: boolean; images?: ToolImage[] }[];
 }
 
@@ -395,8 +395,35 @@ function goingOn(messages: readonly ModelMessage[], begun: Begun): ModelMessage[
   return [
     ...messages,
     { role: "assistant", content: [begun.said.trim(), ...did].filter(Boolean).join("\n") },
-    { role: "user", ...(images.length ? { images } : {}), content: `(From your node, not the owner.) ${came}Go on with the owner's message from there, thinking it through.${begun.said.trim() ? " What you said is shown to them already: don't say it again." : ""}${begun.node ? " What was done is what those calls say, no more: if it is all the owner asked for, end without another word; else go on with the rest." : ""}` },
+    { role: "user", ...(images.length ? { images } : {}), content: `(From your node, not the owner.) ${came}Go on with the owner's message from there, thinking it through.${begun.said.trim() ? " What you said is shown to them already: don't say it again." : ""}${begun.lines.length ? " What was done is what those calls say, no more: if it is all the owner asked for, end without another word; else go on with the rest." : ""}` },
   ];
+}
+
+/**
+ * An answer's words as they are shown, where the node's own lines stand above them: what it begins with that is one of them
+ * again is left out (told not to, a planner's whole answer was the node's line once more: 1 December 2026). Given each bit
+ * as it comes and null at its end, it gives what is to be shown, if anything: a few words are held while they may yet be a line.
+ */
+function saidOnce(lines: readonly string[]): (bit: string | null) => string | null {
+  let held: string | null = lines.length ? "" : null;
+  let left = false;
+  return (bit) => {
+    if (held === null) return bit;
+    held += bit ?? "";
+    for (;;) {
+      const text: string = held.trimStart();
+      const again = lines.find((line) => text.startsWith(line) && (text.length === line.length ? bit === null : /\s/.test(text[line.length]!)));
+      if (again === undefined) break;
+      held = text.slice(again.length);
+      left = true;
+    }
+    const text = held.trimStart();
+    if (bit !== null && lines.some((line) => line.startsWith(text))) return null;
+    const words = left ? text : held;
+    // (Nothing of it shown yet, its next words are its first.)
+    held = text ? null : "";
+    return text ? words : null;
+  };
 }
 
 /** Whether a model is one on this machine; null: its provider isn't set up to answer. */
@@ -534,7 +561,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
   // (The request's own first model hired to answer first: it answers everything itself.)
   const quick = named[0] && candidates[0] && sameModel(named[0], candidates[0]) ? [] : named;
   /** What a quick model began, for the one that goes on with it; and that one was asked (no other quick model is). */
-  const begun: Begun = { said: "", node: false, did: [] };
+  const begun: Begun = { said: "", lines: [], did: [] };
   /** What a quick model's calls have done (its tool and input): none is made again in this answer, until you say more. */
   const doneAlready = new Set<string>();
   let quickAsked = false;
@@ -655,6 +682,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
       yield { type: "model", ref };
       let spoke = false;
       let resumed = false;
+      const once = saidOnce(first ? [] : begun.lines);
       let continued = 0;
       let refused = 0;
       // Each call (its tool and input) and what it said last, with how many times it said that, in this answer.
@@ -809,24 +837,27 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             const next = await inTime(Promise.race([coming, rung]));
             if (next === null) continue;
             yield* heard.splice(0);
+            if (!next.done && !said && (await inTime(asksDoing()))) {
+              letGo();
+              throw new Withheld();
+            }
+            const words = once(next.done ? null : next.value);
+            if (words !== null) {
+              shown();
+              // Text after a round of tools starts a new paragraph.
+              if (resumed || apart) yield { type: "text", text: "\n\n" };
+              resumed = apart = false;
+              emitted = spoke = wrote = true;
+              seen();
+              said += words;
+              if (first) begun.said += words;
+              if (said.trim()) metered?.said();
+              yield { type: "text", text: words };
+            }
             if (next.done) {
               end = next.value;
               break;
             }
-            if (!said && (await inTime(asksDoing()))) {
-              letGo();
-              throw new Withheld();
-            }
-            shown();
-            // Text after a round of tools starts a new paragraph.
-            if (resumed || apart) yield { type: "text", text: "\n\n" };
-            resumed = apart = false;
-            emitted = spoke = wrote = true;
-            seen();
-            said += next.value;
-            if (first) begun.said += next.value;
-            if (said.trim()) metered?.said();
-            yield { type: "text", text: next.value };
             coming = turn.next();
           }
           live = null;
@@ -905,7 +936,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
           }
           // An answer with no words in it is not an answer: it failed, and says how the provider ended it. (Going on from what
           // the node said was done, it may be all there is to say.)
-          if (!spoke && (!begun.node || handed.length)) {
+          if (!spoke && (!begun.lines.length || handed.length)) {
             if (unoffered.length) throw new Error(`${ref} asked for a tool (${[...new Set(unoffered.map((c) => c.name))].join(", ")}) when it was offered none, and said nothing`);
             throw new Error(`${ref} ended its answer without saying anything${end.detail ? ` (${end.detail})` : ""}`);
           }
@@ -995,7 +1026,8 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
               // (What it said before that stands apart from it.)
               const line = `${wrote ? "\n\n" : ""}${lines}`;
               metered?.said();
-              wrote = begun.node = true;
+              wrote = true;
+              begun.lines.push(...done);
               begun.said += line;
               yield { type: "text", text: line };
             }

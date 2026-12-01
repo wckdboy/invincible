@@ -117,6 +117,45 @@ describe("of something to be done", () => {
     expect(none.out.at(-1)).toStartWith("error ");
   });
 
+  // (As it came, 1 December 2026: of one thing to remember, the planner's answer was the node's line once more.)
+  test("the node's line is said once: the planner's first words aren't it again, however they come, and nothing else of its words is left out", async () => {
+    const bits = (text: string, size: number) => () => sse(...(text.match(new RegExp(`[^]{1,${size}}`, "g")) ?? []).map((content) => ({ choices: [{ delta: { content } }] })), { choices: [{ delta: {}, finish_reason: "stop" }] }, usage);
+    for (const [words, then] of [
+      [REMEMBERED, ""],
+      [`${REMEMBERED}\n`, ""],
+      [`\n\n${REMEMBERED} ${REMEMBERED}`, ""],
+      [`${REMEMBERED}\n\nWhich notes?`, "Which notes?"],
+      [`${REMEMBERED} Which notes?`, "Which notes?"],
+      // What only begins as it does is its own.
+      ["Kept in mind: Jonas has it.", "Kept in mind: Jonas has it."],
+      ["Kept in memory", "Kept in memory"],
+      ["Kept in memory.It is", "Kept in memory.It is"],
+      ["Kept", "Kept"],
+      ["    a line of code", "    a line of code"],
+      // And so is what it says later.
+      [`Which notes? ${REMEMBERED}`, `Which notes? ${REMEMBERED}`],
+    ] as const) {
+      for (const size of [1, 5, 400]) {
+        const { shown, out } = await go("Remember the spare key is with Jonas.", [toCall(["remember", { text: "The spare key is with Jonas." }])], [bits(words, size)]);
+        expect([words, size, shown]).toEqual([words, size, then ? `${REMEMBERED}\n\n${then}` : REMEMBERED]);
+        expect(out.at(-1)).toBe("done deepseek/strong");
+      }
+    }
+    // Two things done are two lines, said again in either order; what is begun of one and never ended is said.
+    const two = [toCall(["remember", { text: "The spare key is with Jonas." }], ["note_idea", { title: "Keys", text: "A key box" }])];
+    const lines = `${REMEMBERED}\nKept as an idea in your archive.`;
+    expect((await go("Remember it, and note it.", [...two], [bits(`Kept as an idea in your archive. ${REMEMBERED}`, 3)])).shown).toBe(lines);
+    expect((await go("Remember it, and note it.", [...two], [bits(`${REMEMBERED}\nKept as an idea`, 3)])).shown).toBe(`${lines}\n\nKept as an idea`);
+    // Where the node said nothing, its words are its own, the same ones too.
+    expect((await go("How is it kept?", [toCall(["hand_over", {}])], [bits(REMEMBERED, 5)], { sort: "ASK" })).shown).toBe(REMEMBERED);
+    // Before it calls a tool: what it began is shown before the answer goes on, and the line again isn't, then or after.
+    const looks = (content: string) => () =>
+      sse({ choices: [{ delta: { content } }] }, { choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "web_search", arguments: '{"query":"x"}' } }] } }] }, { choices: [{ delta: {}, finish_reason: "tool_calls" }] });
+    for (const [first, then, all] of [["Kept in", "Found it.", "Kept in\n\nFound it."], [REMEMBERED, `${REMEMBERED} Found it.`, "Found it."]] as const) {
+      expect((await go("Remember it.", [toCall(["remember", { text: "It." }])], [looks(first), say(then)])).shown).toBe(`${REMEMBERED}\n\n${all}`);
+    }
+  });
+
   test("M2: a thing that wasn't kept is not said to be", async () => {
     const { shown } = await go("Remember it.", [toCall(["remember", { text: "" }]), say("Kept."), say("Kept!")], [say("It wasn't kept.")]);
     expect(shown).toBe("It wasn't kept.");
