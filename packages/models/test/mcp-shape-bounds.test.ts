@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { checkShape, shapeCheck } from "../src/mcp-shape.ts";
 
@@ -60,7 +61,34 @@ function alone(schema: unknown, value: unknown, given = true) {
   }
   return child;
 }
-const peakMb = (child: Pick<ReturnType<typeof alone>, "resourceUsage">) => Math.round(child.resourceUsage()!.maxRSS / 1024 / 1024);
+/**
+ * The most a child has held, in MB, once it has ended: to be asked as it is begun. On Linux its own high-water mark
+ * (VmHWM, which begins anew as a program does), read as it runs, since it is killed and can't say: what getrusage says
+ * there begins at what the process that spawned it had held, a run of every test among them.
+ */
+async function peakMb(child: Pick<ReturnType<typeof alone>, "pid" | "exited" | "resourceUsage">): Promise<number> {
+  let most = 0;
+  if (process.platform === "linux")
+    for (;;) {
+      let mark: string | undefined;
+      try {
+        mark = /^VmHWM:\s+(\d+) kB$/m.exec(readFileSync(`/proc/${child.pid}/status`, "utf8"))?.[1];
+      } catch {
+        // (It has ended, and is gone.)
+      }
+      if (mark === undefined) break;
+      most = Math.max(most, Number(mark) * 1024);
+      await Bun.sleep(1);
+    }
+  await child.exited;
+  return Math.round((process.platform === "linux" ? most : child.resourceUsage()!.maxRSS) / 1024 / 1024);
+}
+
+test("how much a child held is what it held itself, never what this process has", async () => {
+  const holding = (mb: number) => Bun.spawn([process.execPath, "-e", `const held = new Uint8Array(${mb} << 20).fill(1); await Bun.sleep(300); if (!held.length) throw 0;`], { cwd: "/", env: {}, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const [little, much] = await Promise.all([peakMb(holding(1)), peakMb(holding(500))]);
+  expect([little > 5 && little < 200, much > 480 && much < 800]).toEqual([true, true]);
+}, 30_000);
 
 describe("the process a shape is checked in", () => {
   for (const [how, schema, value] of [["takes memory", growing, 5], ["takes the processor", spinning, spun]] as const) {
@@ -111,15 +139,15 @@ describe("the process a shape is checked in", () => {
   }, 60_000);
   test.if(process.platform === "darwin")("is held by the kernel to its memory, whatever runs (macOS: Linux's is its own, set as it begins)", async () => {
     const child = bounded("const kept = []; for (let i = 0; i < 1000; i++) kept.push(new Uint8Array(1 << 20).fill(1));");
-    await child.exited;
-    expect([child.exitCode, peakMb(child) < 300]).toEqual([null, true]);
+    const peak = await peakMb(child);
+    expect([child.exitCode, peak < 300]).toEqual([null, true]);
   }, 60_000);
 
   test("is ended where it takes more memory than one check may, whatever else isn't there to end it", async () => {
     const child = alone(growing, 5);
-    await child.exited;
+    const peak = await peakMb(child);
     // (Killed, or told by its own runtime that there is no more: either way it says nothing of the shape.)
-    expect([/"(in)?valid"/.test(await new Response(child.stdout).text()), peakMb(child) < 300 ? "bounded" : `${peakMb(child)} MB`]).toEqual([false, "bounded"]);
+    expect([/"(in)?valid"/.test(await new Response(child.stdout).text()), peak > 50 && peak < 300 ? "bounded" : `${peak} MB`]).toEqual([false, "bounded"]);
   }, 60_000);
 
   test("is ended where it takes more of the processor than one check may, whatever else isn't there to end it", async () => {
