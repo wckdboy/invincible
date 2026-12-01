@@ -29,7 +29,7 @@ import { fabricCommand, fleetStatusLines, handCommand } from "./fabric-cli.ts";
 import { computeCommand, parseEffort } from "./compute-cli.ts";
 import { checkGates, githubConnector, githubRepo, investigateFromCli, runFromCli, shipBranch } from "./run-cli.ts";
 import { askCommand, runsCommand, queueCommand, queueLines, turnLine, turnsCommand } from "./turn-cli.ts";
-import { ABOUT_YOU_TAG, chatStateWords, checkFacts, type MemoryView, type ModelCheck, TEAM_SCOPE, THINKING_EFFORTS } from "@invincible/core";
+import { ABOUT_YOU_TAG, chatStateWords, checkFacts, type MemoryView, type ModelCheck, OWNER_SCOPES, TEAM_SCOPE, THINKING_EFFORTS } from "@invincible/core";
 import { ShipManifest } from "@invincible/agents";
 import type { ConversationSummary, ConversationView, ProjectGitView, ProjectView, ProviderView, TeamChangesView } from "@invincible/core";
 import { runWithToken } from "./run-tool.ts";
@@ -183,6 +183,7 @@ ${IMPORT_HELP}
   serve                                                    run this node (daemon)
   expose [--https 443]                                     publish the PWA over HTTPS on your tailnet (tailscale serve)
   invite [--client] [--origin https://host.ts.net:8443] [--no-qr] [--no-wait]
+         [--scopes a,b]             a client that may do this and no more (without: almost all you can)
                                     issue a one-time pairing link (and QR code for a client)
   connect origin [https://… | --clear]
                                     show, set, or clear this node's canonical HTTPS origin (node-local)
@@ -1058,6 +1059,14 @@ Next:
     case "invite": {
       const admin = new Admin(home);
       const kind = flags.client ? "client" : "node";
+      // --scopes: what the device may do and nothing else (without it, almost everything you can, as a phone of yours).
+      const scopes = str("scopes")?.split(",").map((one) => one.trim()).filter(Boolean);
+      if (scopes) {
+        if (kind !== "client") fail("--scopes is what a phone, a browser or an app may do: add --client");
+        if (scopes.includes(TEAM_SCOPE)) fail(`an invite can't carry ${TEAM_SCOPE}: once the device is paired, invincible grant <device> ${TEAM_SCOPE} gives it`);
+        const unknown = scopes.filter((scope) => !(OWNER_SCOPES as string[]).includes(scope));
+        if (unknown.length || !scopes.length) fail(`--scopes takes any of ${OWNER_SCOPES.join(", ")}${unknown.length ? ` (not ${unknown.join(", ")})` : ""}`);
+      }
       let origin = str("origin");
       // A phone opens the PWA where `tailscale serve` publishes it, which may not be 443 (on a server that
       // keeps 443 for something else, it's whatever `invincible expose --https` chose): ask Tailscale.
@@ -1075,6 +1084,7 @@ Next:
       const created = await admin.call<{ invite: string; url: string | null; expiresAt: number; id: string }>("createInvite", {
         kind,
         ...(origin ? { origin } : {}),
+        ...(scopes ? { scopes } : {}),
       });
       if (kind === "client" && created.url) {
         console.log("Scan this with the camera of the device you're adding, or open the link on it (valid 10 minutes, single use):\n");

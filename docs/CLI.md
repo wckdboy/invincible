@@ -135,6 +135,10 @@ the answer back, a line of JSON each way on stdin and stdout: in, `{"id", "to", 
   which the invite proves. Nothing else is passed on, whoever signed it. Of the headers, only a signature's.
 - It can make no yes of yours: an answer is the device's that signed it. A device says what it was shown with its answer
   (`decideAction`'s `shown`: a digest of the whole ask), and the node refuses an answer to anything else.
+- Others may run as that server's user, and a paired device is you to your node: with `connect` it sends and deletes
+  through your connections without asking, with `mind:write` what it keeps is kept as yours, and an invite carries those
+  and `fleet:admin` unless you name what it may. Pair it with little: `invincible invite --client --scopes chat`, then
+  `inv pair` there, then `invincible grant <device> team` on the node if its users may talk to your agents.
 - By itself it says what waits for you, by its ids alone (`{"waiting": [ids]}`, as that changes, as this machine's own
   device may read it), and `{"reached": false}` while the node isn't there. That device hears it with `mind:read`; without
   it the relay says `{"waiting": null}`, and passes on all the same.

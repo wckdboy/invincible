@@ -197,6 +197,35 @@ describe("what it doesn't open", () => {
   });
 });
 
+test("a device that stands where others are too is invited with what it may do and no more", async () => {
+  const run = async (...args: string[]) => {
+    const proc = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli.ts"), "invite", ...args, "--origin", "https://keep.example.test", "--no-qr", "--no-wait"], { env: { INVINCIBLE_HOME: home.dir, INVINCIBLE_KEYSTORE: "file", HOME: root, NO_COLOR: "1", PATH: process.env.PATH ?? "" }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    return { code: await proc.exited, out, err };
+  };
+  const made = await run("--client", "--scopes", "chat, mind:read");
+  expect([made.code, made.err]).toEqual([0, ""]);
+  const invite = decodeInvite(made.out.match(/https:\S+/)![0]);
+  const device = clientIdentity(newClientSecret());
+  const fields = { invite: invite.i, device: device.id, name: "app's server", kind: "client" as const };
+  expect((await fetch(`http://127.0.0.1:${port}/link/pair/request`, { method: "POST", body: JSON.stringify({ ...fields, proof: pairProof(fromB64u(invite.s), fields) }) })).status).toBe(200);
+  await api("approvePairing", { invite: invite.i, device: device.id });
+  const held = (await api<{ devices: { id: string; scopes: string[]; team?: boolean }[] }>("fleet")).devices.find((one) => one.id === device.id)!;
+  expect([[...held.scopes].sort(), held.team ?? false]).toEqual([["chat", "mind:read"], false]);
+
+  // What an invite can't carry, or what it says of a machine, is said and nothing is made.
+  for (const [args, why] of [
+    [["--client", "--scopes", "chat,team"], "invincible grant <device> team"],
+    [["--client", "--scopes", ","], "--scopes"],
+    [["--client", "--scopes", "chat,everything"], "everything"],
+    [["--scopes", "chat"], "--client"],
+  ] as const) {
+    const refused = await run(...args);
+    expect([refused.code, refused.out]).toEqual([1, ""]);
+    expect(refused.err).toContain(why);
+  }
+}, 30_000);
+
 test("taken back, or the device revoked, it is gone, and it outlives a restart till then", async () => {
   await daemon.stop();
   daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {} });
