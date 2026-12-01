@@ -18,6 +18,19 @@ test("a test's ports: never one the OS hands a server that asks for any port, ne
   }
 });
 
+test("a test that starts a node gives it both its ports: one left out is its port plus one, which another test may have been given", () => {
+  const starts: string[] = [];
+  const oneShort: string[] = [];
+  for (const path of new Bun.Glob("*.ts").scanSync({ cwd: import.meta.dir })) {
+    const text = readFileSync(join(import.meta.dir, path), "utf8");
+    if (path === "ports.test.ts" || !/\bstartDaemon\(/.test(text) || !/\bfreePort\(/.test(text)) continue;
+    starts.push(path);
+    if (!/\bproxyPort\b/.test(text)) oneShort.push(path);
+  }
+  expect(starts.length).toBeGreaterThan(50);
+  expect(oneShort).toEqual([]);
+});
+
 /** The first line a process prints, as a number (within 10 s). */
 async function firstNumber(stream: ReadableStream<Uint8Array>): Promise<number> {
   const reader = stream.getReader();

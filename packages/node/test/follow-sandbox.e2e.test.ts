@@ -81,7 +81,7 @@ beforeAll(async () => {
   const fleet = foundFleet(store, identity, { fleetName: "follow", nodeName: "host" });
   store.close();
   home.writeConfig({ v: 1, name: "host", fleet, port, keystore, advertise: "127.0.0.1" });
-  daemon = await startDaemon(home, { capabilities: caps, log: () => {}, loopIntervalMs: 60_000, docker: docker.runner, spawnStream, measure, archiveIntervalMs: false });
+  daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, loopIntervalMs: 60_000, docker: docker.runner, spawnStream, measure, archiveIntervalMs: false });
   await until(() => daemon.store.lww(`calibration:${daemon.identity.id}`) !== null);
   sandbox = ((await (await call("createSandbox", { network: "isolated", run: "follow-run" })).json()) as { sandbox: SandboxView }).sandbox;
 });

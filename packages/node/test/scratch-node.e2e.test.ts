@@ -50,6 +50,7 @@ async function node(name: string, networks: boolean) {
   const said: string[] = [];
   const daemon = await startDaemon(home, {
     capabilities: caps,
+    proxyPort: freePort(),
     log: (line: string) => void said.push(line),
     loopIntervalMs: 60_000,
     archiveIntervalMs: false,
