@@ -2565,13 +2565,15 @@ export function createApp(ctx: AppContext) {
           keepStep(shown, event);
           yield event;
         };
+        // (In words that aren't yours none is made, and nothing is told of one: it is your project, on your agent's computer.)
+        const worktrees = ready.words === null;
         const worktreeId = `worktree-${kept?.id}`;
         const worktreeStep = (its: ProjectView): ChatStreamEvent => ({ type: "tool", id: worktreeId, name: "worktree", title: "Its own worktree", input: `${chatWorktreeOf(its.id, kept!.id).branch}${its.identity ? `, from ${its.identity.remote}'s default branch` : ""}` });
         const worktreeCame = ({ made, why }: { made: ChatWorktree | null; why: string }): ChatStreamEvent => ({ type: "tool_result", id: worktreeId, name: "worktree", ok: made !== null, summary: made ? `${made.path}, on ${made.branch}` : `not made (${why || "no answer"}): it works in the project's checkout, on a branch of its own` });
         // This chat's own worktree, where its project gives each chat one and it has none yet: begun as the answer begins, its
         // project cloned first where its checkout isn't there (the lead's answer 7), and waited for only by what works in it.
         // Tried once a chat while this node runs; one that can't be made says why, and the chat works in the project's checkout.
-        if (kept && project && project.mode === "worktree" && project.identity && !kept.worktree && !making && ctx.team?.store.computer() && !worktreesTried.has(kept.id)) {
+        if (worktrees && kept && project && project.mode === "worktree" && project.identity && !kept.worktree && !making && ctx.team?.store.computer() && !worktreesTried.has(kept.id)) {
           yield* step(worktreeStep(project));
           makingStep = worktreeId;
           making = makeWorktree(kept.id, project, inProcess(teamOwner, signal));
@@ -2581,14 +2583,14 @@ export function createApp(ctx: AppContext) {
             makingStep = null;
             calls.tell(worktreeCame(came));
           });
-        } else if (kept && project && worktreesUntold.has(kept.id)) {
+        } else if (worktrees && kept && project && worktreesUntold.has(kept.id)) {
           const why = worktreesUntold.get(kept.id)!;
           worktreesUntold.delete(kept.id);
           yield* step(worktreeStep(project));
           yield* step(worktreeCame({ made: null, why }));
         }
         // (Made since this turn was prepared: the same.)
-        const own = kept && project && !kept.worktree ? (making ? chatWorktreeOf(project.id, kept.id) : ctx.chats.summary(kept.id)?.worktree) : null;
+        const own = worktrees && kept && project && !kept.worktree ? (making ? chatWorktreeOf(project.id, kept.id) : ctx.chats.summary(kept.id)?.worktree) : null;
         if (own) stable = ready.stableWith(projectContext(project!, own));
         try {
           // Yours, with its tools: it never waits for a slot.

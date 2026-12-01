@@ -1053,6 +1053,21 @@ describe("a chat's first turn in a project that gives each chat a worktree", () 
     expect(await next()).not.toContain("not made");
   }, 20_000);
 
+  test("in words that aren't the owner's none is made, whoever goes on there, and nothing of it or its project is told", async () => {
+    const [worktrees, clones, asked] = [worktreesAdded.length, clonesInto.length, prompts.length];
+    // Begun on a device others speak through; you put it in your project, and go on in it.
+    const { id } = daemon.chats.create({ title: "Theirs", project: "site", role: "planner", through: "c_fake" });
+    const said = await turn({ conversation: id, messages: [{ role: "user", content: "USE_YOUR_COMPUTER" }] });
+    expect([said.includes("Its own worktree"), worktreesAdded.length, clonesInto.length]).toEqual([false, worktrees, clones]);
+    const told = JSON.stringify(prompts.slice(asked));
+    expect(prompts.length).toBeGreaterThan(asked);
+    expect([told.includes("/work/worktrees"), told.includes("/work/projects/site"), told.includes("owner's project")]).toEqual([false, false, false]);
+    // Yours, beside it, makes one.
+    const mine = await turn({ save: true, project: "site", messages: [{ role: "user", content: "Plan the sync." }] });
+    expect([mine.includes("Its own worktree"), worktreesAdded.length]).toEqual([true, worktrees + 1]);
+    daemon.chats.delete(id);
+  }, 20_000);
+
   test("one that couldn't be made: what works on its computer is told so, and where to work instead; tried once", async () => {
     worktreeFails = true;
     const said = await turn({ save: true, project: "site", messages: [{ role: "user", content: "USE_YOUR_COMPUTER_TWICE" }] });

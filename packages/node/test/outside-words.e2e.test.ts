@@ -48,6 +48,17 @@ const model = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request)
   const a: Ask = { model: asked, said: JSON.stringify(messages), messages, tools: offeredIn({ tools: tools ?? [] }), done: messages.at(-1)!.role === "tool", last: JSON.stringify(messages.at(-1)) };
   asks.push(a);
   const delta = await respond(a);
+  // (Two calls, the second asked for only once it is let: what a model that is still asking looks like.)
+  if (delta.first) {
+    const line = (one: any, index: number) => `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ ...one.tool_calls[0], index }] } }] })}\n\n`;
+    const body = async function* () {
+      yield line(delta.first, 0);
+      yield line(delta.then, 1);
+      await delta.hold;
+      yield "data: [DONE]\n\n";
+    };
+    return new Response(body as unknown as BodyInit, { headers: { "content-type": "text/event-stream" } });
+  }
   return new Response(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
 } });
 
@@ -503,6 +514,33 @@ describe("what their work comes to asks, whichever way it is asked for", () => {
     await chat(phone, "markown: when do we buy the lighthouse?");
     expect([turnOf("markthere").said.includes("said quietly"), turnOf("markown").said.includes("said quietly")]).toEqual([false, true]);
     await answers(false);
+  }, 20_000);
+
+  test("a look that begins while its model still asks is held as any call there is: of the archive, not the owner's chats; what may change something waits its turn, and for the owner", async () => {
+    await answers(true);
+    fresh();
+    let letGo: () => void = () => {};
+    const hold = new Promise<void>((resolve) => (letGo = resolve));
+    let came = "";
+    respond = (a) => {
+      if (a.said.includes("markearly") && !a.done) return { first: call("archive_search", { query: "lighthouse" }), then: call("connector_call", { connector: "shelf", tool: "draft", args: { title: "Early" }, why: "x" }), hold };
+      if (a.said.includes("markearly") && a.done) came = a.said;
+      return { content: "Done." };
+    };
+    const order: string[] = [];
+    for await (const data of sseData((await server.call("chat", { messages: [{ role: "user", content: "markearly: look, then keep it" }], save: true })).body!)) {
+      const event = JSON.parse(data) as { type: string; name?: string };
+      if (event.type === "tool" || event.type === "tool_result") order.push(`${event.type} ${event.name}`);
+      if (event.type === "tool_result" && event.name === "archive_search") letGo();
+    }
+    expect(order).toEqual(["tool archive_search", "tool_result archive_search", "tool connector_call", "tool_result connector_call"]);
+    expect([came.includes("markearly"), came.includes("said quietly"), (await action("Early"))?.state]).toEqual([true, false, "waiting"]);
+    // On no word of the owner's there is nothing it may look at, early or not.
+    await answers(false);
+    fresh();
+    respond = (a) => (a.said.includes("markbare") && !a.done ? { first: call("archive_search", { query: "lighthouse" }), then: call("recall", { q: "door" }), hold: undefined } : { content: "Done." });
+    const bare = await (await server.call("chat", { messages: [{ role: "user", content: "markbare: look" }], save: true })).text();
+    expect([bare.includes("said quietly"), bare.includes("4417"), asks.some((a) => a.said.includes("said quietly") || a.said.includes("4417"))]).toEqual([false, false, false]);
   }, 20_000);
 
   test("S3: nothing of an agent's is destroyed on them unasked", async () => {
