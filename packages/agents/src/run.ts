@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appName, boundWord, type ChatMessage, type ClientCall, type ClientResult, type ExecResult, type GateBy, MAX_PROPOSED_GATES, type NamedCheck, type NamedRule, redact, type ResultImage, type RuleDoes } from "@invincible/core";
+import { appName, boundWord, type ChatMessage, type ClientCall, type ClientResult, type ExecResult, type GateBy, MAX_PROPOSED_GATES, type NamedCheck, type NamedRule, redact, redactedJson, type ResultImage, type RuleDoes } from "@invincible/core";
 import { COMPUTER, type ModelMessage, type ToolSpec } from "@invincible/models";
 import { type AgentDriver, type AgentModel, type AgentRunDeps, agentModelName, runAgent } from "./harnesses.ts";
 import { actsOnDesktop } from "./desktop-command.ts";
@@ -2560,7 +2560,7 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
           if ("problem" in r) {
             // (A call that couldn't be run ran nothing: like a reply with no command, it isn't one.)
             malformed += 1;
-            emit({ type: "format", step: at, problem: r.problem, reply: clip(redact(JSON.stringify({ tool: c.name, input: c.input })), 400, 100) });
+            emit({ type: "format", step: at, problem: r.problem, reply: clip(redactedJson({ tool: c.name, input: c.input }), 400, 100) });
             told.push({ command: null, exit: null });
             results.push({ id: c.id, content: r.problem, error: true });
             continue;

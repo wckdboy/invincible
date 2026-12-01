@@ -135,6 +135,14 @@ test("workspace tool calls keep the assigned VM and share one bounded preparatio
   expect(f.held()).toBe(0);
 });
 
+test("what a command in its workspace printed is read by its model without a key in it, at a line's beginning and with a control between its characters", async () => {
+  const key = ["AKIA", "FAKE".repeat(4)].join("");
+  const f = fixture([call("workspace_exec", { command: "cat notes" }), call("message_agent", { kind: "agent", to: `lin\n${key}`, text: "x" }), say("Read.")], { exec: async () => result({ stdout: `one\n${key}\n${[...key].join("\u0007")}\n` }) });
+  expect(await f.runtime.respond(member, room, [], f.context)).toBe("Read.");
+  const told = f.bodies[1].messages.findLast((m: any) => m.role === "tool").content as string;
+  expect([told.includes("[redacted AWS access key]"), /FAKE|\\u0007/.test(told)]).toEqual([true, false]);
+});
+
 test("persistent room history has a bounded model context while preserving the newest speaker and message", async () => {
   const history: TeamMessage[] = Array.from({ length: 100 }, (_, i) => ({ id: `message-${i}`, room: room.id, speaker: i === 99 ? "owner" : "ada", speakerName: i === 99 ? "You" : "Ada", text: `${i === 99 ? "Newest owner instruction" : `Older message ${i}`}: ${"x".repeat(19_900)}`, createdAt: i, chainId: "chain-test" }));
   const f = fixture([say("Understood.")]);

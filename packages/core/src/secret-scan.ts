@@ -551,6 +551,20 @@ export function redact(text: string, knownValues: (string | null | undefined)[] 
   return marked(out, findings).text;
 }
 
+/**
+ * A value as JSON, with whatever is secret-shaped in its texts and its names, and in the JSON they come to, replaced with a marker. (JSON
+ * spells a control character out, and a line's end as two characters, the second a letter: a key with one between its
+ * characters, or after one, is no key in it.)
+ */
+export function redactedJson(value: unknown): string {
+  const clean = (held: unknown): unknown => {
+    if (typeof held === "string") return redact(held);
+    if (held === null || typeof held !== "object" || Array.isArray(held)) return held;
+    return Object.fromEntries(Object.entries(held).map(([name, of]) => [redact(name), of]));
+  };
+  return redact(JSON.stringify(value ?? null, (_, held: unknown) => clean(held)));
+}
+
 /** A text with a known value taken out, as either is written and as it is shown: where two of what is found lie over one another, all that either is. */
 function without(text: string, value: string): string {
   const said = withoutHidden(value).text;

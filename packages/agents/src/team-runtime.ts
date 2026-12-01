@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { desktopArgv, desktopBriefing, hardwareBriefing, LOOKING } from "./desktop-command.ts";
-import { addUsage, type AttachmentRef, type ClientCall, type TeamTaskApp, costOf, mergeSpend, OWN_SIGN_IN_TALLY, type NamedRule, type RunEvidence, type Prices, type ChatMessage, type ExecResult, TEAM_PRIMARY, TEAM_LIMITS, TEAM_OWNER, type Agent, type TeamMessage, type TeamOverview, TeamRecruitInput, type TeamRoom, type TeamTask, type TeamTaskChanges, TeamTaskInput, type TeamTaskRecord, type TeamTaskPlan, type TeamTaskRouting, type TeamTrailEntry, type TeamCheckpoint, type TeamHarness, type TeamKeyGrant, type Usage, type UsageLine, beginFor, briefCarriesCommand, roundKey, roundNotice, heldModels, looksToNeedAScreen, randomId, redact, SENSITIVE_WORK, taskKindOf, type SeatKind, seatKindOf, seatVendor, type TaskAccount, LEASE_FILE, VM_GATE_UID_FIRST, VM_GATE_UIDS, VM_GATES, VM_WORK, ownWorkOnly, ownWorkRefusal } from "@invincible/core";
+import { addUsage, type AttachmentRef, type ClientCall, type TeamTaskApp, costOf, mergeSpend, OWN_SIGN_IN_TALLY, type NamedRule, type RunEvidence, type Prices, type ChatMessage, type ExecResult, TEAM_PRIMARY, TEAM_LIMITS, TEAM_OWNER, type Agent, type TeamMessage, type TeamOverview, TeamRecruitInput, type TeamRoom, type TeamTask, type TeamTaskChanges, TeamTaskInput, type TeamTaskRecord, type TeamTaskPlan, type TeamTaskRouting, type TeamTrailEntry, type TeamCheckpoint, type TeamHarness, type TeamKeyGrant, type Usage, type UsageLine, beginFor, briefCarriesCommand, roundKey, roundNotice, heldModels, looksToNeedAScreen, randomId, redact, redactedJson, SENSITIVE_WORK, taskKindOf, type SeatKind, seatKindOf, seatVendor, type TaskAccount, LEASE_FILE, VM_GATE_UID_FIRST, VM_GATE_UIDS, VM_GATES, VM_WORK, ownWorkOnly, ownWorkRefusal } from "@invincible/core";
 import { driverFor, OWN_SIGN_IN, agentModelName, type AgentDriver, type AgentModel, type FollowedRun } from "./harnesses.ts";
 import { HANDED_MARGIN_SECONDS, handedCommand, handedEndCommand } from "./handed-process.ts";
 import { seatVmClearCommand } from "./agent-process.ts";
@@ -1019,7 +1019,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       const tools: ChatTools = {
         // (What a model must send: a schema's input side, before a repository's address is tidied.)
         specs: [...extra.specs, ...Object.entries(schema).filter(([name]) => !outlives.has(name)).map(([name, input]) => ({ name, description: descriptions[name as keyof typeof schema], inputSchema: z.toJSONSchema(input, { io: "input" }) }))],
-        describe: (call) => call.name in schema ? { title: call.name.replace(/_/g, " "), input: redact(JSON.stringify(call.input)).slice(0, 300) } : extra.describe(call),
+        describe: (call) => call.name in schema ? { title: call.name.replace(/_/g, " "), input: redactedJson(call.input).slice(0, 300) } : extra.describe(call),
         readOnly: (call) => call.name in schema ? call.name === "search_conversations" : extra.readOnly?.(call) ?? false,
         async run(call, signal) {
           // Something that changes something: this reply, cut off by a restart from here on, waits for you (TeamRunContext.acting).
@@ -1049,7 +1049,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
               await prepared;
               value = await deps.exec(deps.agent(agent.id), withGateway(input.command), input.timeout, ctx.signal);
             }
-            const content = redact(JSON.stringify(value ?? { ok: true })).slice(0, 16000);
+            const content = redactedJson(value ?? { ok: true }).slice(0, 16000);
             return { content, summary: content.slice(0, 500) };
           } catch (error) {
             const content = redact((error as Error).message).slice(0, 1000);

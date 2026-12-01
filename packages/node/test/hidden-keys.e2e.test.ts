@@ -109,6 +109,14 @@ describe("a key with what is never drawn between its characters, at the routes",
     expect([422, 400]).not.toContain(plain.status);
   }, 30_000);
 
+  // (JSON spells a line's end as two characters, the second of them a letter: a key after it doesn't begin a word there.)
+  test.each(DOORS)("%s: a key at a line's beginning, in what is scanned as JSON", async (name, input) => {
+    const key = ["AKIA", "FAKE".repeat(4)].join("");
+    const said = await call(name, input(`use it:\n${key}`));
+    // (Where a line's end is refused as such, or is gone before it is read, that is enough.)
+    expect([name, said.status === 422 || said.status === 400]).toEqual([name, true]);
+  }, 30_000);
+
   test("an approval's edit", async () => {
     const arm = (await call<{ token: string }>("mintArm", { label: "test-arm" })).body.token;
     const asked = await call<{ action: string }>("callConnector", { connector: "forge", tool: "post", args: { text: "Hello" } }, arm);

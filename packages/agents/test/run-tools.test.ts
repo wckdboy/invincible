@@ -70,6 +70,14 @@ const bash = (command: string) => ({ name: "bash", input: { command } });
 const engineerAsks = (h: ReturnType<typeof harness>) => h.asked.filter((a) => a.role === "engineer");
 
 describe("the engineer with tools", () => {
+  test("a key in a call that couldn't be run isn't kept with it: at a line's beginning, with a control between its characters, as a name", async () => {
+    const key = ["AKIA", "FAKE".repeat(4)].join("");
+    const h = harness([{ calls: [{ name: "bash", input: { commands: `one\n${key}`, [`\n${key}`]: 1, more: [[...key].join("\u0007")] } }] }, "DONE\nok"]);
+    await h.run;
+    const kept = h.events.find((e) => e.type === "format") as { reply: string };
+    expect([kept.reply.split("[redacted AWS access key]").length - 1, /FAKE|\\u0007/.test(kept.reply)]).toEqual([3, false]);
+  });
+
   test("several calls a turn, each one of its commands and said as one; DONE past the gates is done", async () => {
     const h = harness(
       [

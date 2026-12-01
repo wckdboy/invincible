@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { codeTokenShaped, ConnectorManifest, credentialsIn, findSecrets, GENERIC_NOTIFICATION, notifyClean, notifyLine, readNotifyPayload, redact, SeatLabel, type SecretFinding, type SkillDoc, skillSecret, tokenShaped } from "../src/index.ts";
+import { codeTokenShaped, ConnectorManifest, credentialsIn, findSecrets, GENERIC_NOTIFICATION, notifyClean, notifyLine, readNotifyPayload, redact, redactedJson, SeatLabel, type SecretFinding, type SkillDoc, skillSecret, tokenShaped } from "../src/index.ts";
 import { holdsSecret } from "../src/a2a-words.ts";
 import { marked } from "../src/secret-scan.ts";
 
@@ -156,6 +156,19 @@ describe("at core's doors", () => {
     expect(ConnectorManifest.safeParse({ ...manifest, headers: { "x-app": "words" } }).success).toBe(true);
     const said = ConnectorManifest.safeParse({ ...manifest, headers: { "x-app": apart(key, "\u00ad") } });
     expect(said.success ? [] : said.error.issues.map((issue) => issue.message)).toContain("keys go in the vault, never in a manifest");
+  });
+
+  test("a value as JSON, without what its texts hold: JSON spells a control out, and a line's end as two characters, the second a letter (C7)", () => {
+    const aws = KEYS.find(([kind]) => kind === "AWS access key")![1];
+    for (const [name, hidden] of [...UNDRAWN, ["nothing", ""], ["a return", "\r"]] as const) {
+      const named = { [`\n${apart(aws, hidden)}`]: 1 };
+      expect([name, JSON.parse(redactedJson([{ named }]))]).toEqual([name, [{ named: { "\n[redacted AWS access key]": 1 } }]]);
+      const value = { out: `one\n${apart(aws, hidden)}\n`, list: [{ deep: `\t${apart(key, hidden)}` }], n: 1, no: null, yes: true, plain: "one\n\"two\"" };
+      const json = redactedJson(value);
+      expect([name, JSON.parse(json)]).toEqual([name, { ...value, out: "one\n[redacted AWS access key]\n", list: [{ deep: "\t[redacted Anthropic API key]" }] }]);
+    }
+    // (And what the JSON says by its names, as ever; and what is no JSON is null.)
+    expect([redactedJson({ password: "hunter2hunter2" }), redactedJson(undefined), redactedJson("plain")]).toEqual([redact(JSON.stringify({ password: "hunter2hunter2" })), "null", "\"plain\""]);
   });
 
   test("a notification that holds anything hidden is never ours as it stands, and its words are cleaned with a space for each", () => {
