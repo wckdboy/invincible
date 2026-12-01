@@ -645,6 +645,12 @@ export const routes = {
    * with `?since=<cursor>` (LiveCursor, above), its hello says what changed since.
    */
   live: { method: "GET", path: "/api/live", scope: "mind:read", raw: true, input: null },
+  /**
+   * What waits for you, by its ids alone, as that changes: one answer that stays open, server-sent events, each
+   * `{ waiting: string[] }`. For a device that may hear that something waits, and not what (TEAM_SCOPE); it ends as the device
+   * may no longer.
+   */
+  waits: { method: "GET", path: "/api/waits", scope: "team", raw: true, input: null },
   fleet: { method: "GET", path: "/api/fleet", scope: "mind:read", input: null },
   recall: {
     method: "POST",

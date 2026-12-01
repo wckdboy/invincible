@@ -8,6 +8,7 @@ import { CATALOG } from "@invincible/models";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
+import { sseData } from "../src/inv/client.ts";
 import { SPOKEN_ROUTES } from "../src/spoken.ts";
 import { freePort } from "./ports.ts";
 
@@ -58,7 +59,7 @@ const model = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request)
 } });
 
 let daemon: Daemon;
-type Device = { id: string; call(name: RouteName, input?: unknown): Promise<Response>; api<T = any>(name: RouteName, input?: unknown): Promise<T> };
+type Device = { id: string; call(name: RouteName, input?: unknown, signal?: AbortSignal): Promise<Response>; api<T = any>(name: RouteName, input?: unknown): Promise<T> };
 async function admin<T = any>(name: RouteName, input?: unknown): Promise<T> {
   const route = routes[name];
   const response = await fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" }, body: route.method === "POST" ? JSON.stringify(input ?? {}) : undefined });
@@ -72,11 +73,11 @@ async function pair(name: string, scopes?: string[]): Promise<Device> {
   const fields = { invite: invite.i, device: keys.id, name, kind: "client" as const };
   expect((await fetch(`http://127.0.0.1:${port}/link/pair/request`, { method: "POST", body: JSON.stringify({ ...fields, proof: pairProof(fromB64u(invite.s), fields) }) })).status).toBe(200);
   await admin("approvePairing", { invite: invite.i, device: keys.id });
-  const call = async (route: RouteName, input?: unknown) => {
+  const call = async (route: RouteName, input?: unknown, signal?: AbortSignal) => {
     const { method, path } = routes[route];
     const body = method === "POST" ? JSON.stringify(input ?? {}) : undefined;
     const headers = await signRequest(keys.id, keys.sign, method, path, body === undefined ? new Uint8Array() : utf8(body), Date.now(), daemon.identity.id);
-    return fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { ...headers, "content-type": "application/json" }, body });
+    return fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { ...headers, "content-type": "application/json" }, body, ...(signal ? { signal } : {}) });
   };
   return {
     id: keys.id,
@@ -391,5 +392,57 @@ describe("what your agents use in an answer there is your word, and off until yo
     await admin("allowTeam", { device: server.id, allow: false });
     await admin("allowTeam", { device: server.id, allow: true });
     expect(await held()).toBe(false);
+  }, 30_000);
+});
+
+describe("what waits for you, it hears by its ids alone", () => {
+  /** The stream, read as it comes: what was said, and whether it ended. */
+  async function listening(by: Device) {
+    const gone = new AbortController();
+    const response = await by.call("waits", undefined, gone.signal);
+    const said: string[] = [];
+    const one = { status: response.status, said, ended: false, stop: () => gone.abort() };
+    void (async () => {
+      try {
+        for await (const data of sseData(response.body!)) said.push(data);
+      } catch {}
+      one.ended = true;
+    })();
+    return one;
+  }
+
+  test("as it comes and goes, and nothing of what it is", async () => {
+    await admin("allowTeam", { device: server.id, allow: true, answers: true });
+    const heard = await listening(server);
+    const beside = await listening(server);
+    await until(() => heard.said.length === 1 && beside.said.length === 1);
+    beside.stop();
+    const before = JSON.parse(heard.said[0]!) as { waiting: string[] };
+    await chat(server, "Please open the issue Xi");
+    const asked = await until(() => action("Xi"));
+    await until(() => heard.said.at(-1)!.includes(asked.id));
+    expect(JSON.parse(heard.said.at(-1)!)).toEqual({ waiting: [...before.waiting, asked.id].sort() });
+    await phone.api("decideAction", { id: asked.id, approve: false });
+    await until(() => !heard.said.at(-1)!.includes(asked.id));
+    expect(JSON.parse(heard.said.at(-1)!)).toEqual(before);
+    expect(heard.said.join("\n")).not.toMatch(/Xi|github|issue|notes/);
+    heard.stop();
+  }, 30_000);
+
+  test("it ends as the device may no longer, and is nobody's who may not", async () => {
+    const heard = await listening(server);
+    await until(() => heard.said.length === 1);
+    await admin("allowTeam", { device: server.id, allow: false });
+    await until(() => heard.ended);
+    expect((await server.call("waits")).status).toBe(403);
+    await admin("allowTeam", { device: server.id, allow: true, answers: true });
+    expect((await (await pair("a plain one", ["chat", "mind:read"])).call("waits")).status).toBe(403);
+    const gone = await pair("a lost one", ["chat"]);
+    await admin("allowTeam", { device: gone.id, allow: true });
+    const theirs = await listening(gone);
+    await until(() => theirs.said.length === 1);
+    await admin("revokeDevice", { device: gone.id });
+    await until(() => theirs.ended);
+    expect((await gone.call("waits")).status).toBe(401);
   }, 30_000);
 });

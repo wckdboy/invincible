@@ -111,21 +111,34 @@ export function relay(o: RelayOptions) {
     let reached: boolean | null = null;
     while (!signal.aborted) {
       const renew = AbortSignal.timeout(o.renewMs ?? RENEW_MS);
+      const until = AbortSignal.any([signal, renew]);
+      const heard = (): void => {
+        if (reached === false) send({ reached: true });
+        reached = true;
+        tries = 0;
+      };
       try {
-        for await (const data of client.events("live", undefined, AbortSignal.any([signal, renew]))) {
-          const event = JSON.parse(data) as LiveEvent;
-          if (event.type === "bye") break;
-          if (event.type !== "hello" && !event.topics.includes("actions")) continue;
-          await look();
-          if (reached === false) send({ reached: true });
-          reached = true;
-          tries = 0;
+        try {
+          for await (const data of client.events("waits", undefined, until)) {
+            tell((JSON.parse(data) as { waiting: string[] }).waiting);
+            heard();
+          }
+        } catch (error) {
+          // A device that isn't told so (it has no `team`), or a node from before it is: as the list it may read says.
+          if (!(error instanceof CliError) || (error.exit !== EXIT.refused && !error.message.includes("no such route"))) throw error;
+          for await (const data of client.events("live", undefined, until)) {
+            const event = JSON.parse(data) as LiveEvent;
+            if (event.type === "bye") break;
+            if (event.type !== "hello" && !event.topics.includes("actions")) continue;
+            await look();
+            heard();
+          }
         }
         if (renew.aborted) continue;
       } catch (error) {
         if (signal.aborted) return;
         if (renew.aborted) continue;
-        // The node is there, and this device isn't one it tells (until it is given mind:read).
+        // The node is there, and this device isn't one it tells (until it is given team, or mind:read).
         if (error instanceof CliError && error.exit === EXIT.refused) {
           if (reached === false) {
             send({ reached: true });

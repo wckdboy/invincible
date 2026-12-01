@@ -74,13 +74,20 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const OPENED: [RouteName, object][] = [["directAgent", { id: "ada" }], ["postTeamMessage", { room: "nowhere", text: "Hello." }], ["teamReplies", { room: "nowhere", message: "message-x" }], ["stopTeamReplies", { room: "nowhere", message: "message-x" }], ["giveTeamTask", { goal: "Fix the importer.", gates: ["true"] }], ["teamGiven", {}]];
+const OPENED: [RouteName, object][] = [["waits", {}], ["directAgent", { id: "ada" }], ["postTeamMessage", { room: "nowhere", text: "Hello." }], ["teamReplies", { room: "nowhere", message: "message-x" }], ["stopTeamReplies", { room: "nowhere", message: "message-x" }], ["giveTeamTask", { goal: "Fix the importer.", gates: ["true"] }], ["teamGiven", {}]];
 
-test("without it, none of the four is this device's; with it they are, and it says so of itself", async () => {
-  for (const [name, input] of OPENED) expect([name, (await call(server, name, input)).status]).toEqual([name, 403]);
+/** What a route answers with: its status alone (a stream it opens is let go). */
+async function status(as: As, name: RouteName, input: object): Promise<number> {
+  const response = await call(as, name, input);
+  await response.body?.cancel();
+  return response.status;
+}
+
+test("without it, none of these is this device's; with it they are, and it says so of itself", async () => {
+  for (const [name, input] of OPENED) expect([name, await status(server, name, input)]).toEqual([name, 403]);
   expect((await api<{ scopes: string[] }>("whoami", undefined, server)).scopes).toEqual(["chat", "mind:read"]);
   await api("allowTeam", { device: server.device.id, allow: true });
-  for (const [name, input] of OPENED) expect([name, (await call(server, name, input)).status]).not.toEqual([name, 403]);
+  for (const [name, input] of OPENED) expect([name, await status(server, name, input)]).not.toEqual([name, 403]);
   expect((await api<{ scopes: string[] }>("whoami", undefined, server)).scopes).toEqual(["chat", "mind:read", "team"]);
   expect((await api<{ devices: { id: string; team?: true; scopes: string[] }[] }>("fleet")).devices.find((d) => d.id === server.device.id)).toMatchObject({ team: true, scopes: ["chat", "mind:read"] });
 });
@@ -121,8 +128,8 @@ describe("what it doesn't open", () => {
     expect((await api<{ room: { id: string } }>("directAgent", { id: "ada" }, phone)).room.id).toBeTruthy();
   });
 
-  test("an agent you connected gives work with it, and speaks in no room and reads no reply", async () => {
-    for (const [name, input] of OPENED.slice(0, 4)) expect([name, (await call(arm, name, input)).status]).toEqual([name, 403]);
+  test("an agent you connected gives work with it, and speaks in no room, reads no reply and hears of nothing that waits", async () => {
+    for (const [name, input] of OPENED.slice(0, 5)) expect([name, await status(arm, name, input)]).toEqual([name, 403]);
     expect(await api("teamGiven", {}, arm)).toEqual({ tasks: [] });
     await api("saveAgent", { id: "lin", name: "Lin", role: "planner" });
     const nobody = await call(arm, "giveTeamTask", { goal: "Look at the importer.", agent: "bob" });

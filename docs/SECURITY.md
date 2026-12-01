@@ -1136,9 +1136,9 @@ It reaches you by Web Push, to your own paired devices only. No messaging gatewa
   encrypted, what the requests and answers hold could be read in passing. Q-AMP carries the links between nodes (the
   fabric, below); a client's, `inv`'s among them, is still HTTP.
 
-- **To talk to your agents and give them work, and no more** (`team`, core's `TEAM_SCOPE`). Six routes: an agent's
-  conversation, your words in it, its answer as it writes it, stopping that answer, giving work, and what came of what it
-  gave. An agent you connect has the last two alone (`team_ask`, `team_asked` over MCP). fleet:admin holds it.
+- **To talk to your agents and give them work, and no more** (`team`, core's `TEAM_SCOPE`). Seven routes: an agent's
+  conversation, your words in it, its answer as it writes it, stopping that answer, that something waits for you (by its ids),
+  giving work, and what came of what it gave. An agent you connect has the last two alone (`team_ask`, `team_asked` over MCP). fleet:admin holds it.
   It is your word about one device (`invincible grant <device> team`) or one agent you connect (its scopes), kept on this
   node; no invite, scope change or sign-in carries it, and no device gives it to itself. It approves, pairs, configures and
   reveals nothing and sets no budget; what it gives is held to what your agent may commit on its own, and its trail says

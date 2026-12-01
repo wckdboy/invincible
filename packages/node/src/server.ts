@@ -2984,6 +2984,65 @@ export function createApp(ctx: AppContext) {
     return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache", ...SECURITY_HEADERS } });
   }
 
+  /** The open streams of what waits, by the device each is: ended as it may hear no more. */
+  const waitsOpen = new Map<string, Set<() => void>>();
+  /** What waits for you, by its ids alone, as that changes (the `waits` route): nothing of what it is. */
+  function waitsStream(p: Principal, req: Request): Response {
+    ownerOnly(p);
+    const encoder = new TextEncoder();
+    const mine = waitsOpen.get(p.device) ?? new Set<() => void>();
+    waitsOpen.set(p.device, mine);
+    if (mine.size >= LIVE_PER_DEVICE) [...mine][0]!();
+    let open = true;
+    let told: string | null = null;
+    let leave: () => void = () => {};
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let close: () => void = () => {};
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        close = (): void => {
+          if (!open) return;
+          open = false;
+          clearInterval(heartbeat);
+          leave();
+          mine.delete(close);
+          if (!mine.size && waitsOpen.get(p.device) === mine) waitsOpen.delete(p.device);
+          ctx.shutdown?.removeEventListener("abort", close);
+          try {
+            controller.close();
+          } catch {
+            /* already closed */
+          }
+        };
+        const write = (text: string): void => {
+          if (!open) return;
+          try {
+            controller.enqueue(encoder.encode(text));
+          } catch {
+            close();
+          }
+        };
+        const tell = (): void => {
+          const now = JSON.stringify({ waiting: ctx.connectors.actions().filter((action) => action.state === "waiting").map((action) => action.id).sort() });
+          if (now !== told) write(`data: ${(told = now)}\n\n`);
+        };
+        const mayHear = (): boolean => p.kind !== "client" || (ctx.store.activeDevice(p.device) !== null && (p.scopes.includes("fleet:admin") || ctx.teamDevices.has(p.device)));
+        mine.add(close);
+        leave = liveChanges.subscribe((changed) => {
+          if (!mayHear()) return close();
+          if (changed.includes("actions")) tell();
+        });
+        tell();
+        heartbeat = setInterval(() => (mayHear() ? write(": keep-alive\n\n") : close()), LIVE_BEAT_MS);
+        req.signal.addEventListener("abort", close);
+        ctx.shutdown?.addEventListener("abort", close, { once: true });
+        if (ctx.shutdown?.aborted) close();
+      },
+      cancel: () => close(),
+    });
+    return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache", ...SECURITY_HEADERS } });
+  }
+
   /*
    * Side questions: answered from a chat's context without its tools, kept apart (here, in memory, for the
    * device that asked, for half an hour) and part of nothing unless brought back. A few at once, no more.
@@ -4333,6 +4392,7 @@ export function createApp(ctx: AppContext) {
       if (!device || device.kind !== "client") throw new HttpError(404, "no such device of yours (a paired phone, browser or command line)");
       if (input.answers && !input.allow) throw new HttpError(400, "what your agents use in an answer there goes with their talking there: allow that too");
       ctx.teamDevices.set(device.id, input.allow);
+      if (!input.allow) for (const close of [...(waitsOpen.get(device.id) ?? [])]) close();
       if (input.answers !== undefined && input.allow) ctx.teamDevices.setAnswers(device.id, input.answers);
       return { device: device.id, allow: input.allow, answers: ctx.teamDevices.answers(device.id) };
     },
@@ -4599,6 +4659,7 @@ export function createApp(ctx: AppContext) {
       changeKeys: CHANGE_KEYS_READ,
     }),
     live: (_input, p, req) => liveStream(p, req),
+    waits: (_input, p, req) => waitsStream(p, req),
     fleet: () => fleetView(),
     environments: () => ({ environments: environmentsView() }),
     // Your accounts on the forges (forge-accounts.ts): metadata in the mind, the token in the vault, yours alone. A full

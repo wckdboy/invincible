@@ -47,12 +47,13 @@ async function until<T>(what: () => T | Promise<T>): Promise<NonNullable<T>> {
 const env = (name: string) => ({ INVINCIBLE_CLI_HOME: join(root, name), INVINCIBLE_HOME: join(root, "no-node-here"), INVINCIBLE_KEYSTORE: "file", HOME: root, NO_COLOR: "1", PATH: process.env.PATH ?? "" });
 
 /** A machine paired with the node as a device of its own, with these scopes. */
-async function paired(name: string, scopes: string[]): Promise<void> {
+async function paired(name: string, scopes: string[]): Promise<string> {
   const { invite } = await api<{ invite: string }>("createInvite", { kind: "client", scopes });
   const proc = Bun.spawn([process.execPath, MAIN, "pair", invite, "--name", name, "--json"], { env: env(name), stdout: "pipe", stderr: "pipe" });
   const pending = await until(async () => (await api<{ pairings: { invite: string; device: string; name: string }[] }>("pairings")).pairings.find((one) => one.name === name));
   await api("approvePairing", { invite: pending.invite, device: pending.device });
   expect(await proc.exited).toBe(0);
+  return pending.device;
 }
 
 /** The command as an app's server runs it. */
@@ -172,6 +173,24 @@ test("a server whose device may only chat passes on as much, and says that what 
   expect(await chats.end()).toBe(0);
 }, 30_000);
 
+test("one given team is told by its ids, with no scope to read what waits, and passes on the same", async () => {
+  const device = await paired("speaks", ["chat"]);
+  await api("allowTeam", { device, allow: true });
+  const speaks = relay("speaks");
+  const ask = await read(await file("Heard"));
+  await until(() => speaks.out.some((one) => one.waiting?.includes(ask.id)));
+  expect(JSON.stringify(speaks.out)).not.toContain("Heard");
+  expect((await speaks.pass(await mine.signed("decideAction", yes(ask, { approve: false })))).body.action.state).toBe("denied");
+  await until(() => speaks.out.at(-1)?.waiting?.includes(ask.id) === false || speaks.out.findLast((one) => one.waiting)?.waiting.includes(ask.id) === false);
+  // Its own key reads nothing of it, passed on or not, and what it signs decides nothing.
+  const cli = CliHome.resolve(env("speaks"));
+  const own = await cli.key(cli.pairing()!);
+  const signed = async (to: RouteName, body = "") => ({ to, body, headers: await signRequest(own.id, own.sign, routes[to].method, routes[to].path, routes[to].method === "POST" ? utf8(body) : new Uint8Array(), Date.now(), daemon.identity.id) });
+  expect((await speaks.pass(await signed("actions"))).status).toBe(403);
+  expect((await speaks.pass(await signed("decideAction", yes(await read(await file("Not its to answer")))))).status).toBe(403);
+  expect(await speaks.end()).toBe(0);
+}, 30_000);
+
 test("what isn't told, the node gone, there again, and told once the device may hear it", async () => {
   const gone = new AbortController();
   const lines: unknown[] = [];
@@ -180,7 +199,9 @@ test("what isn't told, the node gone, there again, and told once the device may 
   const steps: (() => void)[] = [refused, refused, away, away, refused, () => {}];
   const client = {
     call: async () => ({ actions: [{ id: "act_1", state: "waiting" }] }),
-    async *events() {
+    async *events(name: string) {
+      // (First what it is told by its ids: this device isn't.)
+      if (name === "waits") refused();
       const step = steps.shift();
       if (!step) gone.abort();
       (step ?? away)();

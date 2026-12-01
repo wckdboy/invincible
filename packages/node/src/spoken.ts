@@ -14,4 +14,6 @@ export const SPOKEN_ROUTES: ReadonlySet<RouteName> = new Set<RouteName>([
   "turns", "attachTurn", "stopTurn", "steerTurn", "queueMessage", "editQueued", "removeQueued", "sendQueued", "resumeQueue", "askAside", "bringBack",
   // Your agents, in rooms of its own, and the work it gives them.
   "team", "directAgent", "teamRoom", "postTeamMessage", "teamReplies", "stopTeamReplies", "giveTeamTask", "teamGiven",
+  // That something waits for you, by its ids.
+  "waits",
 ]);
