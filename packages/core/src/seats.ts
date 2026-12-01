@@ -169,7 +169,7 @@ const SeatProvider = z
 /** Anything a seat must never be given: an Anthropic key or token (a setup-token too: D3), a signed three-part token, or any key the scanner knows. */
 export function tokenShaped(text: string): string | null {
   // (Read as findSecrets reads it: as it is written, and with nothing in it that may be drawn as nothing.)
-  if ([text, withoutRuns(text)].some((read) => /sk-ant-/i.test(read))) return "an Anthropic key or token";
+  if ([text, withoutRuns(text).text].some((read) => /sk-ant-/i.test(read))) return "an Anthropic key or token";
   if (signedTokens(text, 8).length) return "a signed token";
   return findSecrets(text)[0]?.kind ?? null;
 }

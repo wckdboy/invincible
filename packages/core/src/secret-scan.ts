@@ -1,4 +1,4 @@
-import { holdsHidden, holdsRuns, MARK, type Reading, withControls, withMarks, withoutHidden } from "./hidden.ts";
+import { holdsHidden, holdsRuns, MARK, type Reading, withControls, withMarks, withoutHidden, withoutRuns } from "./hidden.ts";
 
 /*
  * Secrets never travel through chat or memory. Chat goes to model providers and
@@ -545,7 +545,7 @@ export function redact(text: string, knownValues: (string | null | undefined)[] 
   // before it, what is left of it isn't shown, nor the last of what was read, where a value may begin that goes on past it.)
   const read = text.slice(0, 2 * SCAN_LIMIT);
   let out = read;
-  for (const value of knownValues) if (value && value.length >= 6) out = without(out, value);
+  for (const value of knownValues) if (value && value.length >= 6) out = withoutValue(out, value);
   const findings = findSecrets(out, opts);
   if (read.length < text.length) {
     const from = out.lastIndexOf("\n", Math.max(0, out.length - SCAN_LIMIT / 4)) + 1;
@@ -569,18 +569,24 @@ export function redactedJson(value: unknown): string {
   return redact(JSON.stringify(value ?? null, (_, held: unknown) => clean(held)));
 }
 
-/** A text with a known value taken out, as either is written and as it is shown: where two of what is found lie over one another, all that either is. */
-function without(text: string, value: string): string {
-  const said = withoutHidden(value).text;
-  const hides = holdsHidden(text);
-  if (said.length < 6 || (!hides && said === value)) return text.split(value).join("[redacted]");
+/**
+ * A text with a known value taken out (of six characters or more), as either is written, as it is shown, and with no
+ * carriage return in it: where two of what is found lie over one another, all that either is.
+ */
+export function withoutValue(text: string, value: string): string {
+  const written = { text, from: null };
+  const forms = new Map<string, readonly { text: string; from: Uint32Array | null }[]>([[value, [written]]]);
+  const [hides, runs] = [holdsHidden(text), holdsRuns(text)];
+  for (const [said, reading] of [[withoutHidden(value).text, hides ? withoutHidden(text) : written], [withoutRuns(value).text, runs ? withoutRuns(text) : written]] as const) {
+    if (said.length >= 6 && !forms.get(said)?.includes(reading)) forms.set(said, [...(forms.get(said) ?? []), reading]);
+  }
+  if (forms.size === 1 && forms.get(value)!.length === 1) return text.split(value).join("[redacted]");
   const spans: [start: number, end: number][] = [];
-  const find = (where: string, what: string, from: Uint32Array | null): void => {
-    for (let at = where.indexOf(what); at >= 0; at = where.indexOf(what, at + what.length)) spans.push(from ? [from[at]!, from[at + what.length - 1]! + 1] : [at, at + what.length]);
-  };
-  find(text, value, null);
-  const shown = hides ? withoutHidden(text) : { text, from: null };
-  find(shown.text, said, shown.from);
+  for (const [what, readings] of forms) {
+    for (const { text: where, from } of readings) {
+      for (let at = where.indexOf(what); at >= 0; at = where.indexOf(what, at + what.length)) spans.push(from ? [from[at]!, from[at + what.length - 1]! + 1] : [at, at + what.length]);
+    }
+  }
   const parts: string[] = [];
   let at = 0;
   for (const [start, end] of spans.sort((a, b) => a[0] - b[0])) {

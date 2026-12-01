@@ -66,7 +66,7 @@ export const MARK = "\u200b";
 /** The same with a mark in place of each run of what may be drawn as nothing: where a word may begin or end, and may go on. */
 export const withMarks = (text: string): Reading => without(text, RUNS, MARK);
 /** The same with nothing in its place. */
-export const withoutRuns = (text: string): string => without(text, RUNS).text;
+export const withoutRuns = (text: string): Reading => without(text, RUNS);
 
 /** A half of a pair without its other, which is no character: drawn as one that can't be (U+FFFD). Left as it is, two of them would be one character once what is between them is out. */
 export const wholeCharacters = (text: string): string => text.replace(/\p{Cs}/gu, "\ufffd");

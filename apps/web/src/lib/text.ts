@@ -5,7 +5,7 @@
 import { withoutRuns } from "@invincible/core/plain";
 
 /** A key found in what you wrote, as it is moved to the vault: with nothing in it that may be drawn as nothing, which no provider takes. */
-export const movedKey = (found: string): string => withoutRuns(found);
+export const movedKey = (found: string): string => withoutRuns(found).text;
 
 /** Ranges [start, end) where any query term occurs (case-insensitive), merged and sorted. */
 export function matchRanges(text: string, query: string): [number, number][] {

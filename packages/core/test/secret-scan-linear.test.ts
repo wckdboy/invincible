@@ -78,13 +78,13 @@ const text = (c: Chance): string => Array.from({ length: 1 + c.below(9) }, () =>
 /** Whether a character is never drawn, as Unicode says what it is (plain.test.ts): the tab, and what ends a line, apart. */
 const undrawn = (char: string): boolean => !/[\t\n\r\u0085]/.test(char) && !/[\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u{110bd}\u{110cd}]/u.test(char) && /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Cf}\p{Cc}\u2800\u{1d159}]/u.test(char);
 const hides = (text: string): boolean => [...text].some((char) => undrawn(char) || char === "\u0085");
-/** A text as it is shown (or but for its controls, which are left), and where each of its characters is, worked out one character at a time. */
-function shownAs(text: string, controls = false): { text: string; from: number[] } {
+/** A text as it is shown (or but for its controls, which are left; or with no carriage return), and where each of its characters is, worked out one character at a time. */
+function shownAs(text: string, controls = false, returns = true): { text: string; from: number[] } {
   let shown = "";
   const from: number[] = [];
   let at = 0;
   for (const char of text) {
-    if ((controls && /\p{Cc}/u.test(char)) || (!undrawn(char) && !(char === "\r" && text[at + 1] === "\n"))) {
+    if ((controls && /\p{Cc}/u.test(char)) || (!undrawn(char) && !(char === "\r" && (!returns || text[at + 1] === "\n")))) {
       shown += /[\r\u0085\u2028\u2029]/.test(char) ? "\n" : char;
       for (let unit = 0; unit < char.length; unit++) from.push(at + unit);
     }
@@ -151,16 +151,19 @@ function foundAtEdges(text: string): SecretFinding[] {
 }
 /** What is left of a text once each known value, and all that, is taken out. */
 function leftBothWays(text: string, known: (string | null | undefined)[] = [], opts: ScanOptions = {}): string {
-  if (!hides(text)) return before.redact(text, known, opts);
+  if (!hides(text) && !/\r/.test(text)) return before.redact(text, known, opts);
   let left = text;
   for (const value of known) {
     if (!value || value.length < 6) continue;
-    // (Each place it is at, as it is written and as it is shown; those that lie over one another are one.)
-    const said = shownAs(value).text;
-    const shown = shownAs(left);
+    // (Each place it is at, as it is written, as it is shown and with no carriage return; those that lie over one another are one.)
     const spans: [number, number][] = [];
-    for (let at = left.indexOf(value); at >= 0; at = left.indexOf(value, at + value.length)) spans.push([at, at + value.length]);
-    if (said.length >= 6 && (hides(left) || said !== value)) for (let at = shown.text.indexOf(said); at >= 0; at = shown.text.indexOf(said, at + said.length)) spans.push([shown.from[at]!, shown.from[at + said.length - 1]! + 1]);
+    const find = (what: string, read: { text: string; from: number[] } | null): void => {
+      const where = read?.text ?? left;
+      if (what.length >= 6) for (let at = where.indexOf(what); at >= 0; at = where.indexOf(what, at + what.length)) spans.push(read ? [read.from[at]!, read.from[at + what.length - 1]! + 1] : [at, at + what.length]);
+    };
+    find(value, null);
+    find(shownAs(value).text, hides(left) ? shownAs(left) : null);
+    find(shownAs(value, false, false).text, runs(left) ? shownAs(left, false, false) : null);
     const apart: [number, number][] = [];
     for (const span of spans.sort((a, b) => a[0] - b[0])) {
       const last = apart.at(-1);
@@ -199,7 +202,7 @@ describe("the scan finds what it found before", () => {
       const it = text(c);
       const known = c.below(5) ? [] : [it.slice(3, 12)];
       const isPublic = c.below(6) ? undefined : (token: string) => token.length % 2 === 0;
-      const old = said(hides(it) ? scanBothWays : before, it, known, isPublic);
+      const old = said(hides(it) || /\r/.test(it) ? scanBothWays : before, it, known, isPublic);
       if (old.found.length) found++;
       if (hides(it)) {
         hidden++;

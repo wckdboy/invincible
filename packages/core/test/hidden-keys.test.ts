@@ -88,6 +88,19 @@ describe("a key with what is never drawn between its characters", () => {
     expect([redact("say known now", ["known\u200b"]), redact("known-value", ["known\u200b-value", "known-value"])]).toEqual(["say known now", "[redacted]"]);
   });
 
+  test("a known value with a carriage return in it, which a browser draws as nothing, is the value (3)", () => {
+    for (const spelled of ["known\r-value", [..."known-value"].join("\r"), "kn\r\rown\u200b\r-value"]) {
+      expect([spelled, redact(`say ${spelled} now`, ["known-value"])]).toEqual([spelled, "say [redacted] now"]);
+      expect([spelled, redact(`say known-value, ${spelled} now`, [spelled])]).toEqual([spelled, "say [redacted], [redacted] now"]);
+      expect([spelled, redact(`\u200b${spelled}\r\nnow`, ["known-value"])]).toEqual([spelled, "\u200b[redacted]\r\nnow"]);
+    }
+    // One of two lines is on two lines, however they end; and one that is all returns but for a few characters is told from no words.
+    for (const end of ["\n", "\r\n"]) expect([end, redact(`say one${end}two-of-it now`, ["one\ntwo-of-it"]) === `say one${end}two-of-it now`]).toEqual([end, end !== "\n"]);
+    // (A return alone ends a line as it is shown elsewhere, as NEL does: a value of two lines is on two that one parts.)
+    for (const end of ["\r", "\u0085", "\u2028"]) expect([end, redact(`say one${end}two-of-it\u200b now`, ["one\ntwo-of-it"])]).toEqual([end, "say [redacted]\u200b now"]);
+    expect([redact("say one\ntwo-of-it\u200b now", ["one\r\ntwo-of-it"]), redact("words\r", ["w\r\r\r\r\ro"])]).toEqual(["say [redacted]\u200b now", "words\r"]);
+  });
+
   test("a known value that is in the marker's own words is taken out of the text, and not of the marker (C8)", () => {
     expect(redact("say redact, redacted or r\u200bedacted, then redact", ["redact"])).toBe("say [redacted], [redacted]ed or [redacted]ed, then [redacted]");
     // One found as it is written and one found as it is shown, where they lie over one another: all that either is.
