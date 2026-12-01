@@ -113,7 +113,8 @@ describe("1. a call is sent once, and nothing checks its answer on this thread",
   }, 60_000);
 });
 
-describe("2. what a server asks ends with its call, is few, and never defeats Stop or the call's time", () => {
+// (Each with a server of its own: their waits pass beside each other.)
+describe.concurrent("2. what a server asks ends with its call, is few, and never defeats Stop or the call's time", () => {
   test("a 2025 server's asks, once its call has ended, are never asked; nor once it was refused", async () => {
     const origin = older((body) => {
       if (body.method !== "tools/call") return new Response(null, { status: 202 });
@@ -404,9 +405,9 @@ describe("4 and 7. what a server says is cleaned of keys where it is said, as wh
   });
 });
 
-describe("9. a stop, and a call's time, hold to the end", () => {
+describe.concurrent("9. a stop, and a call's time, hold to the end", () => {
   test("a server that never answers the end of its session holds nothing up", async () => {
-    for (const drip of [false, true]) {
+    await Promise.all([false, true].map(async (drip) => {
       const origin = older((body) => {
         if (body.method === "DELETE") return drip ? new Response(new ReadableStream({ async pull(c) { await Bun.sleep(200); c.enqueue(new Uint8Array([32])); } })) : new Promise<Response>(() => {});
         if (body.method === "tools/call") return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: "ok" }] } });
@@ -414,7 +415,7 @@ describe("9. a stop, and a call's time, hold to the end", () => {
       });
       const { ms, value } = await ended(callMcpTool({ vault, timeoutMs: 5_000 }, manifest(origin), call()));
       expect([drip, value?.body, ms < 4_000]).toEqual([drip, "ok", true]);
-    }
+    }));
   }, 30_000);
 
   test("reading a tool's declared shape stops with the call, and takes no longer than it may", async () => {
