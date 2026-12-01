@@ -12,6 +12,7 @@ import {
   type McpTool,
   pictureType,
   plainText,
+  randomId,
   proposedClass,
   redact,
   sha256B64u,
@@ -222,8 +223,8 @@ function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, how: { on
   };
 }
 
-/** Where a task the server answered a call with is carried to the client (the SDK takes no result but a complete one). */
-const TASK_META = "invincible/task";
+/** Where a task the server answered a call with is carried to the client (the SDK takes no result but a complete one): a name of this process's own, which no server can give. */
+const TASK_META = `invincible/task-${randomId(16)}`;
 
 /**
  * The transport as the client sees it, but for one thing: a call answered with a task (resultType "task", the tasks

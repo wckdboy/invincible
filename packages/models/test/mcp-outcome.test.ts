@@ -154,6 +154,13 @@ describe("a call its server took up as a task", () => {
   }, 30_000);
 });
 
+describe("an answer that says it is a task, and isn't one", () => {
+  test("is the answer it is: no server's word makes the node ask it about a task", async () => {
+    const server = serving({ "tools/call": (body) => done(body, { ...text("posted"), _meta: { "invincible/task": asTask() } }), "tasks/get": (body) => done(body, asTask({ status: "completed", result: text("another") })) });
+    expect([await ended(server), server.heard.filter((m) => m.startsWith("tasks/"))]).toEqual([expect.objectContaining({ ok: true, body: "posted" }), []]);
+  });
+});
+
 describe("a call that waits on you", () => {
   const question = { where: { method: "elicitation/create", params: { mode: "form", message: "Where to?", requestedSchema: { type: "object", properties: { place: { type: "string" } } } } } };
   test("stopped by you is unknown; what its server was told is what it says came of it", async () => {
