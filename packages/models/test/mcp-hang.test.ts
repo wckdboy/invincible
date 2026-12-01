@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { type BuiltMcpCall, type ConnectorManifest, newNodeIdentity } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import { callMcpTool, describeMcpTool, discoverMcpTools, OutcomeUnknown } from "../src/index.ts";
@@ -11,8 +11,8 @@ import { callMcpTool, describeMcpTool, discoverMcpTools, OutcomeUnknown } from "
 
 const never = () => new Promise<Response>(() => {});
 const servers: ReturnType<typeof Bun.serve>[] = [];
-afterEach(() => {
-  for (const server of servers.splice(0)) server.stop(true);
+afterAll(() => {
+  for (const server of servers) server.stop(true);
 });
 /** A server that never answers `held` (a method, or an HTTP one), and what it was asked. */
 function serving(held: string) {
@@ -58,10 +58,11 @@ const ended = async (job: Promise<unknown>) => {
   return { how, ms: performance.now() - started };
 };
 
-describe("an MCP server that never answers", () => {
+// (Each test has a server of its own: their waits pass beside each other.)
+describe.concurrent("an MCP server that never answers", () => {
   for (const held of ["initialize", "notifications/initialized"]) {
     test(`${held}: the call, a listing and a tool's definition each end with connecting's time, and nothing was asked of its tool`, async () => {
-      for (const job of [(ctx: { vault: Vault; timeoutMs: number }, m: ConnectorManifest) => callMcpTool(ctx, m, call), (ctx: { vault: Vault; timeoutMs: number }, m: ConnectorManifest) => discoverMcpTools(ctx, m), (ctx: { vault: Vault; timeoutMs: number }, m: ConnectorManifest) => describeMcpTool(ctx, m, "post")]) {
+      await Promise.all(([(ctx: { vault: Vault; timeoutMs: number }, m: ConnectorManifest) => callMcpTool(ctx, m, call), (ctx: { vault: Vault; timeoutMs: number }, m: ConnectorManifest) => discoverMcpTools(ctx, m), (ctx: { vault: Vault; timeoutMs: number }, m: ConnectorManifest) => describeMcpTool(ctx, m, "post")]).map(async (job) => {
         const { asked, manifest } = serving(held);
         const { how, ms } = await ended(job({ vault: vault(), timeoutMs: 500 }, manifest));
         // (Not unknown: its tool was never asked.)
@@ -69,7 +70,7 @@ describe("an MCP server that never answers", () => {
         expect(ms).toBeLessThan(4_000);
         expect(asked).not.toContain("tools/call");
         expect(asked).not.toContain("tools/list");
-      }
+      }));
     }, 40_000);
 
     test(`${held}: a Stop ends it at once`, async () => {
