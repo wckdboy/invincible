@@ -389,10 +389,21 @@ export class ArchiveService {
 
   // ---- Search and retrieval ---------------------------------------------------------
 
-  /** The query's vector, if an embedder is ready and the archive has its vectors (null: words only). */
-  private async queryVector(q: string, timeoutMs: number): Promise<{ model: string; vector: Float32Array } | null> {
+  /**
+   * The query's vector, if an embedder is ready and the archive has its vectors (null: words only). `soon`: how long it is
+   * waited for at most; one that is slower (a cold embedder, loading its model) goes on by itself, so the next is quick.
+   */
+  private async queryVector(q: string, timeoutMs: number, soon?: number): Promise<{ model: string; vector: Float32Array } | null> {
     const model = this.model();
     if (!model || !q.trim() || this.store.embeddedCount(model) === 0 || this.now() < this.embedRetryAt) return null;
+    const vector = this.vectorOf(model, q, timeoutMs);
+    if (soon === undefined) return vector;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), soon)));
+    return Promise.race([vector, late]).finally(() => clearTimeout(timer));
+  }
+
+  private async vectorOf(model: string, q: string, timeoutMs: number): Promise<{ model: string; vector: Float32Array } | null> {
     try {
       const e = await this.embedWith([scrub(q, "query").text.slice(0, 2000)], "query", timeoutMs);
       return { model, vector: e.vectors[0]! };
@@ -414,11 +425,12 @@ export class ArchiveService {
   /**
    * What the primary is given from the archive for a question: the most relevant entries
    * above a bar (by meaning: cosine similarity; by words: at least half the question's
-   * terms), fenced as data. Null when nothing clears the bar.
+   * terms), fenced as data. Null when nothing clears the bar. `soon`: how long its meaning is waited for at most, in
+   * milliseconds (an answer to you waits for nothing it can do without).
    */
-  async context(question: string, opts: { hideKinds?: string[]; limit?: number; nonce?: string } = {}): Promise<{ text: string; entries: { id: string; title: string; kind: string; trust: Trust }[] } | null> {
+  async context(question: string, opts: { hideKinds?: string[]; limit?: number; nonce?: string; soon?: number } = {}): Promise<{ text: string; entries: { id: string; title: string; kind: string; trust: Trust }[] } | null> {
     if (!question.trim() || this.store.counts().entries === 0) return null;
-    const query = await this.queryVector(question, 1500);
+    const query = await this.queryVector(question, opts.soon === undefined ? 1500 : 4000, opts.soon);
     const result = this.store.search(question, {}, { limit: 12, model: query?.model ?? null, query: query?.vector ?? null, hideKinds: opts.hideKinds ?? [] });
     const terms = queryTerms(question);
     const bar = terms.length <= 1 ? 1 : Math.max(2, Math.ceil(terms.length / 2));
