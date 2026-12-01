@@ -1399,8 +1399,10 @@ const REFUSED: Record<"egress" | "record", string> = {
  * such as their mail) is in the answer, nothing that can carry data out of
  * Invincible, or write it into the shared memory, runs for the rest of it. Mail's own tools
  * aside: a reply drafted from it stays in that mailbox, and sending one still asks.
+ * `computer`: waited for before anything works on the agent's computer, where what it works in is being made ready (a
+ * chat's own worktree); what it says then (null: nothing) goes before what came of it.
  */
-export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: unknown) => string, opts: { tag?: string; held?: LookHeld | null; few?: boolean; reads?: (connector: string, tool: string) => boolean; calls?: TurnToolCalls } = {}): ChatTools {
+export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: unknown) => string, opts: { tag?: string; held?: LookHeld | null; few?: boolean; reads?: (connector: string, tool: string) => boolean; calls?: TurnToolCalls; computer?: () => Promise<string | null> } = {}): ChatTools {
   const byName = new Map(tools.map((t) => [t.name, t]));
   const whole = tools.map((t) => ({
     name: t.name,
@@ -1515,12 +1517,18 @@ export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: u
       if (opts.tag && t.name === "remember") parsed.data.tags = [...new Set([...((parsed.data.tags as string[] | undefined) ?? []), opts.tag])];
       try {
         // (In a turn, each call runs in its own scope: how it's going goes into the turn, and it may be stopped alone.)
-        const result = opts.calls ? await opts.calls.run(call.id, () => t.run(api, parsed.data, { held })) : await t.run(api, parsed.data, { held });
-        const text = resultText(result);
+        let first = "";
+        const run = async () => {
+          const told = t.routes.includes("computerExec") ? await opts.computer?.() : null;
+          if (told) first = `${told}\n\n`;
+          return t.run(api, parsed.data, { held });
+        };
+        const result = await (opts.calls ? opts.calls.run(call.id, run) : run());
+        const text = first + resultText(result);
         const images = typeof result === "string" ? undefined : result.images;
         if (typeof result !== "string" && result.private && !held) held = { what: "connector", id: result.private };
-        const first = text.split("\n").find((l) => l.trim()) ?? "";
-        const summary = /^[[{]/.test(first.trim()) ? `${text.length} characters of data` : first.length > 140 ? `${first.slice(0, 139)}…` : first;
+        const line = text.split("\n").find((l) => l.trim()) ?? "";
+        const summary = /^[[{]/.test(line.trim()) ? `${text.length} characters of data` : line.length > 140 ? `${line.slice(0, 139)}…` : line;
         const content =
           text.length > CHAT_RESULT_MAX
             ? `${text.slice(0, CHAT_RESULT_MAX)}\n… (${text.length - CHAT_RESULT_MAX} more characters not shown. Ask for less rather than telling the user it was cut off: a narrower range, a filter, a search, or the next page.)`

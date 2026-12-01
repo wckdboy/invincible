@@ -124,6 +124,22 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
+test("what works on its computer waits for what that is being made ready with, and says what came of it; no other tool does", async () => {
+  const api: ToolApi = { call: async <T,>(route: string) => (route === "computerExec" ? { exitCode: 0, stdout: "out", stderr: "", durationMs: 1, truncated: false } : route === "recall" ? { memories: [] } : {}) as T, bytes: async () => ({ bytes: new Uint8Array(), type: "" }) };
+  let waited = 0;
+  let says: string | null = "It couldn't be made.";
+  const tools = chatTools(TOOLS.filter((t) => t.name === "computer" || t.name === "recall"), api, String, { computer: async () => (waited++, says) });
+  await tools.run({ id: "a", name: "recall", input: { query: "x" } });
+  expect(waited).toBe(0);
+  const came = await tools.run({ id: "b", name: "computer", input: { command: "ls" } });
+  expect([waited, came.content.startsWith("It couldn't be made.\n\nyour computer · exit 0")]).toEqual([1, true]);
+  says = null;
+  expect((await tools.run({ id: "c", name: "computer", input: { command: "ls" } })).content).toStartWith("your computer · exit 0");
+  // What is refused waits for nothing.
+  expect((await tools.run({ id: "d", name: "computer", input: {} })).isError).toBe(true);
+  expect(waited).toBe(2);
+});
+
 describe("Your agent's chat has its tools", () => {
   test("from a terminal: the same tools agents get, and the steps stream back", async () => {
     script = [callTool("recall", { query: "book club" }), say("Nothing about it yet.")];

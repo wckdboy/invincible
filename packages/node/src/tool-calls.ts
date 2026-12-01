@@ -57,6 +57,12 @@ export class TurnToolCalls {
     for (const id of [...this.running.keys()]) this.cancel(id);
   }
 
+  /** Something to say in the turn that isn't a call's of its model (a step of the node's own), as soon as it can. */
+  tell(event: ChatStreamEvent): void {
+    this.said.push(event);
+    this.wake?.();
+  }
+
   /** How a call is going, said as soon as the turn can: the latest for a call stands for those not yet said. */
   private say(event: ChatStreamEvent & { type: "tool_progress" }): void {
     this.said = [...this.said.filter((e) => !(e.type === "tool_progress" && e.id === event.id)), event];

@@ -13,7 +13,10 @@ import { z } from "zod";
 export const FEEL_PARTS = ["system", "tools", "memory", "context", "history", "turn"] as const;
 export type FeelPart = (typeof FEEL_PARTS)[number];
 
-/** What a turn may wait for besides its models' answers: before one is asked, or (`sort`) before a quick one's first word is shown. */
+/**
+ * What a turn may wait for besides its models' answers: before one is asked, (`sort`) before a quick one's first word is
+ * shown, or (`worktree`, being made) before what works on your agent's computer runs.
+ */
 export const FEEL_WAITS = ["slot", "worktree", "archive", "skills", "sort"] as const;
 export type FeelWait = (typeof FEEL_WAITS)[number];
 

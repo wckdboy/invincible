@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,6 +52,9 @@ let cloneHold: Promise<void> | undefined;
  * scope of the lease on its repository as the node held it while the clone ran (null: it had none).
  */
 const clonesInto: { command: string[]; token: { providers: string[] | null } | null }[] = [];
+/** A chat's worktree made only once this is let go; or not at all. */
+let worktreeHold: Promise<void> = Promise.resolve();
+let worktreeFails = false;
 /** A chat's own worktree made in its computer (project-git.ts's WORKTREE_SCRIPT): the command it was, and its lease's scope then. */
 const worktreesAdded: { command: string[]; token: { providers: string[] | null } | null }[] = [];
 /** GitHub's API for this test alone (whose a token is), reached through the node's fetch: the real github.com, never. */
@@ -108,7 +111,8 @@ const model = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request)
   if (turns.some((message) => /(USE|HOLD)_YOUR_COMPUTER/.test(message.content ?? ""))) {
     const command = turns.some((message) => message.content?.includes?.("HOLD_YOUR_COMPUTER")) ? "echo hold-its" : "echo computer-ok";
     const call = { tool_calls: [{ index: 0, id: "call_computer", function: { name: "computer", arguments: JSON.stringify({ command }) } }] };
-    const delta = turns.some((message) => message.role === "tool") ? { content: "It ran on my computer." } : call;
+    const calls = turns.some((message) => message.content?.includes?.("YOUR_COMPUTER_TWICE")) ? 2 : 1;
+    const delta = turns.filter((message) => message.role === "tool").length >= calls ? { content: "It ran on my computer." } : call;
     return new Response(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
   }
   const task = /TASK_(ALPHA|BETA|GAMMA|CLEANUP|STEER)/.exec(turns[0]?.content ?? "")?.[1] ?? "UNKNOWN";
@@ -206,7 +210,8 @@ beforeAll(async () => {
       const lease = leaseOf(command);
       const token = lease ? (JSON.parse(Buffer.from(lease.text.split("\n").at(-2)!, "base64").toString()) as { INVINCIBLE_TOKEN: string }).INVINCIBLE_TOKEN : null;
       worktreesAdded.push({ command, token: token ? tokenRow(token) : null });
-      return { code: 0, stdout: JSON.stringify({ ok: true, said: "", base: "origin/main" }) };
+      await worktreeHold;
+      return { code: 0, stdout: JSON.stringify(worktreeFails ? { ok: false, said: "its folder is there already" } : { ok: true, said: "", base: "origin/main" }) };
     }
     if (text.includes("'clone','--origin'")) {
       // (Its lease, where it has one, as the node wrote it a moment before: the scope its token has while the clone runs.)
@@ -963,34 +968,105 @@ test("a chat's own worktree: from origin, through the lease where your account i
   }
 });
 
-test("a chat's first turn in a project that gives each chat a worktree makes its own, cloning the project first; the model is told it", async () => {
-  if (!(await snapshot()).computer) await api("provisionAgent", { id: "primary" });
-  await api("setProject", { id: "site", name: "Site", remotes: [{ name: "origin", url: "https://example.test/team/site.git" }] });
+describe("a chat's first turn in a project that gives each chat a worktree", () => {
   const turn = (body: Record<string, unknown>) => fetch(`http://127.0.0.1:${port}${routes.chat.path}`, { method: "POST", headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" }, body: JSON.stringify(body) }).then((reply) => reply.text());
-  const [clones, worktrees, asked] = [clonesInto.length, worktreesAdded.length, prompts.length];
-  try {
+  const ranOn = (text: string) => events.filter((event) => event.kind === "exec" && event.text.includes(text));
+  const chatIn = (project: string) => daemon.chats.list().find((one) => one.project === project)!;
+  /** What the model was told before anything was said: what a provider keeps of one turn for the next. */
+  const toldFirst = (body: (typeof prompts)[number]) => body.messages.filter((m) => m.role === "system").map((m) => m.content);
+  let letGo: () => void = () => {};
+  const hold = () => {
+    const held = Promise.withResolvers<void>();
+    worktreeHold = held.promise;
+    letGo = held.resolve;
+  };
+  beforeEach(async () => {
+    if (!(await snapshot()).computer) await api("provisionAgent", { id: "primary" });
+    await api("setProject", { id: "site", name: "Site", remotes: [{ name: "origin", url: "https://example.test/team/site.git" }] });
+  });
+  afterEach(async () => {
+    letGo();
+    worktreeHold = Promise.resolve();
+    worktreeFails = false;
+    const chat = chatIn("site");
+    if (chat) daemon.chats.delete(chat.id);
+    await api("removeProject", { id: "site" });
+  });
+
+  test("makes its own, cloning the project first, and waits for none of it: the model is told where it will be, the same from then on", async () => {
+    const [clones, worktrees, asked] = [clonesInto.length, worktreesAdded.length, prompts.length];
+    hold();
     const said = await turn({ save: true, project: "site", messages: [{ role: "user", content: "Plan the sync." }] });
+    // Answered whole, its worktree still being made: its step says so.
     expect(said).toContain("Its own worktree");
-    // Cloned first (no checkout was there), then its worktree: at its public address, so no lease.
-    expect(clonesInto.slice(clones).map((one) => one.command.at(-1))).toEqual(["https://example.test/team/site.git"]);
-    expect(worktreesAdded.slice(worktrees).map((one) => one.command.at(-1))).toEqual(["remote"]);
-    const chat = daemon.chats.list().find((one) => one.project === "site")!;
+    expect(said).toContain("still being made");
+    expect(said).toContain("Make the change.");
+    const chat = chatIn("site");
+    expect(daemon.chats.summary(chat.id)!.worktree ?? null).toBeNull();
+    // A turn meanwhile begins no second one.
+    await turn({ conversation: chat.id, messages: [{ role: "user", content: "And then?" }] });
+    letGo();
+    await until(() => !!daemon.chats.summary(chat.id)?.worktree);
     const worktree = daemon.chats.summary(chat.id)!.worktree!;
     // (Each field read as it is: Bun's toMatchObject would write its matchers into the object it is given.)
     expect([worktree.path.startsWith("/work/worktrees/site/"), worktree.branch.startsWith("invincible/"), worktree.base]).toEqual([true, true, "origin/main"]);
+    // Cloned first (no checkout was there), then its worktree: at its public address, so no lease.
+    expect(clonesInto.slice(clones).map((one) => one.command.at(-1))).toEqual(["https://example.test/team/site.git"]);
+    expect(worktreesAdded.slice(worktrees).map((one) => one.command.at(-1))).toEqual(["remote"]);
     // The model was told to work there, never in the shared checkout.
     const told = JSON.stringify(prompts.slice(asked));
     expect(told).toContain(`a worktree of its own on your computer: ${worktree.path}`);
     expect(told).not.toContain("Its checkout on your computer is /work/projects/site");
-    // Its next turn: no other worktree, and it is told the same one.
+    // Made, it is told the very same.
     const before = prompts.length;
     await turn({ conversation: chat.id, messages: [{ role: "user", content: "And then?" }] });
     expect(worktreesAdded.length).toBe(worktrees + 1);
-    expect(JSON.stringify(prompts.slice(before))).toContain(`a worktree of its own on your computer: ${worktree.path}`);
-    daemon.chats.delete(chat.id);
-  } finally {
-    await api("removeProject", { id: "site" });
-  }
+    expect(toldFirst(prompts[before]!)).toEqual(toldFirst(prompts[asked]!));
+  }, 20_000);
+
+  test("what works on its computer waits for it, and what came of it is said in the answer", async () => {
+    const [ran, begun] = [ranOn("computer-ok").length, worktreesAdded.length];
+    hold();
+    const answer = turn({ save: true, project: "site", messages: [{ role: "user", content: "USE_YOUR_COMPUTER" }] });
+    await until(() => worktreesAdded.length > begun && daemon.turns.running().some((one) => daemon.turns.view(one, true).step === "Use your computer"));
+    await Bun.sleep(60);
+    expect(ranOn("computer-ok")).toHaveLength(ran);
+    letGo();
+    const said = await answer;
+    expect(ranOn("computer-ok")).toHaveLength(ran + 1);
+    const { path, branch } = daemon.chats.summary(chatIn("site").id)!.worktree!;
+    expect(said).toContain(`${path}, on ${branch}`);
+    expect(said).not.toContain("still being made");
+    expect(said).toContain("It ran on my computer.");
+  }, 20_000);
+
+  test("one that turned out not to be made after the answer had ended is said in the chat's next, once", async () => {
+    worktreeFails = true;
+    hold();
+    expect(await turn({ save: true, project: "site", messages: [{ role: "user", content: "Plan the sync." }] })).toContain("still being made");
+    letGo();
+    const chat = chatIn("site");
+    const next = () => turn({ conversation: chat.id, messages: [{ role: "user", content: "And then?" }] });
+    await Bun.sleep(100);
+    const said = await next();
+    expect(said).toContain("not made (its folder is there already): it works in the project's checkout, on a branch of its own");
+    expect(await next()).not.toContain("not made");
+  }, 20_000);
+
+  test("one that couldn't be made: what works on its computer is told so, and where to work instead; tried once", async () => {
+    worktreeFails = true;
+    const said = await turn({ save: true, project: "site", messages: [{ role: "user", content: "USE_YOUR_COMPUTER_TWICE" }] });
+    expect(said).toContain("not made (");
+    const [came, again] = prompts.at(-1)!.messages.filter((m) => m.role === "tool").map((m) => m.content) as [string, string];
+    expect(again).not.toContain("worktree");
+    expect(came).toStartWith("This chat's own worktree couldn't be made (its folder is there already). Work in the project's checkout instead, /work/projects/site, on a branch of its own.\n\n");
+    expect(came).toContain("command completed");
+    // From its next turn it is told the checkout, and it isn't tried again.
+    const [tried, before] = [worktreesAdded.length, prompts.length];
+    await turn({ conversation: chatIn("site").id, messages: [{ role: "user", content: "And then?" }] });
+    expect(worktreesAdded.length).toBe(tried);
+    expect(JSON.stringify(toldFirst(prompts[before]!))).toContain("Its checkout on your computer is /work/projects/site");
+  }, 20_000);
 });
 
 test("a checkout another node asks of this one: into that node's agent's computer here, named, alone; never another VM", async () => {

@@ -176,8 +176,9 @@ Its event kinds are Invincible's own (`chat.*`, `task.*`, `run.*`, `project.*`, 
   - its checkout is on your agent's computer (`/work/projects/<id>`), cloned through the node's git gateway on a lease
     for that one repository where an account of yours is on its forge;
   - a chat in it works in a worktree of its own (`/work/worktrees/<project>/<tag>`, on `invincible/<tag>`, begun from its
-    remote's default branch) where it has a remote and you didn't choose one checkout: made at the chat's first turn,
-    kept beside the chat in `chats.db`, the model told to work there;
+    remote's default branch) where it has a remote and you didn't choose one checkout: begun as the chat's first turn
+    does and waited for only by what works on that computer, kept beside the chat in `chats.db`, the model told from the
+    first to work there (or, by the call that waited, that it couldn't be made, and to work in the checkout);
   - a chat's pull requests: the one found from its branch through your account, read every 3 minutes, and those you link
     by their page, each kept beside the chat (`chat-pulls.ts`); each read through your account only where its
     repository is a remote of the project set by one who may use your accounts, any other as anyone reads it, every

@@ -1491,9 +1491,10 @@ export function createApp(ctx: AppContext) {
 
   /**
    * A project's context for an answer: its name, repository, its checkout on its computer (or this chat's own worktree,
-   * where its project gives each chat one), your instructions, and what was remembered in it.
+   * where its project gives each chat one: the same words while it is being made and after, for the provider's cache), your
+   * instructions, and what was remembered in it.
    */
-  function projectContext(project: ProjectView, worktree: ChatWorktree | null = null): string {
+  function projectContext(project: ProjectView, worktree: Pick<ChatWorktree, "path" | "branch"> | null = null): string {
     const memories = ctx.store.memoriesTagged(`project:${project.id}`, 10);
     // Where its work happens, when it has a computer to keep it on: the Build view shows that folder's files, changes and branch.
     const computer = ctx.team?.store.computer() ?? null;
@@ -1503,7 +1504,7 @@ export function createApp(ctx: AppContext) {
       `You are working in the owner's project "${project.name}" (${project.id}). What you remember in this conversation is tagged with it.`,
       repo ? `Its repository: ${repo}` : null,
       computer && worktree
-        ? `This chat has a worktree of its own on your computer: ${worktree.path}, on its own branch ${worktree.branch}${worktree.base ? `, begun from ${worktree.base}` : ""}. Work there, never in the project's checkout (${projectCheckout(project.id)}), which its other chats and the owner share; leave your changes uncommitted until the owner asks you to commit, on this chat's branch.`
+        ? `This chat has a worktree of its own on your computer: ${worktree.path}, on its own branch ${worktree.branch}${project.identity ? `, begun from ${project.identity.remote}'s default branch` : ""}. Work there, never in the project's checkout (${projectCheckout(project.id)}), which its other chats and the owner share; leave your changes uncommitted until the owner asks you to commit, on this chat's branch.`
         : computer
         ? `Its checkout on your computer is ${projectCheckout(project.id)}: work on it there (clone ${repo ? "its repository" : "or start it"} there first if the folder isn't there yet), on a branch of its own for each piece of work, and leave your changes uncommitted until the owner asks you to commit; they review them as they stand.`
         : null,
@@ -2296,7 +2297,7 @@ export function createApp(ctx: AppContext) {
     // with coding work, whose prompt stays the same text turn after turn so a provider can read it from its cache.
     const clockZone = zone ?? ctx.notify.zone();
     const clock = yours && !request.coding ? nowLine(Date.now(), clockZone) : null;
-    // (Its project's part may be said again as the turn makes this chat's own worktree: knownWith.)
+    // (Its project's part may be said again as the turn begins this chat's own worktree: stableWith.)
     const aboutYou = yours ? aboutYouContext() : null;
     const recalled = yours && recallFor ? (request.coding ? memoryContext(about ?? said(recallFor), true) : memoriesBeside(about ?? said(recallFor))) : null;
     meter.part("memory", (aboutYou?.length ?? 0) + (recalled?.length ?? 0));
@@ -2433,39 +2434,51 @@ export function createApp(ctx: AppContext) {
           ...(project ? { tag: `project:${project.id}` } : {}),
           ...(opts.held ? { held: opts.held } : {}),
           calls,
+          // What works on its computer waits for this chat's own worktree, where one is being made; nothing else does.
+          computer: async () => {
+            const came = making ? await meter.waited("worktree", () => making!) : null;
+            if (!came || came.made || unmadeSaid) return null;
+            unmadeSaid = true;
+            return `This chat's own worktree couldn't be made (${came.why || "no answer"}). Work in the project's checkout instead, ${projectCheckout(project!.id)}, on a branch of its own.`;
+          },
         });
+        let making = kept ? (worktreesMaking.get(kept.id) ?? null) : null;
+        let unmadeSaid = false;
+        /** The step of its making, while it has not said what came of it. */
+        let makingStep: string | null = null;
         const shown: AnswerRecord = { content: "", model: null, steps: [], error: null };
         let leave: (() => void) | null = null;
         let answered: (() => void) | null = null;
         let state: ChatFeel["state"] = "stopped";
-        // This chat's own worktree, where its project gives each chat one and it has none yet: made before it begins,
-        // its project cloned first where its checkout isn't there (the lead's answer 7). Tried once a chat while this node
-        // runs; one that can't be made says why, and the chat works in the project's checkout, as before.
-        if (kept && project && project.mode === "worktree" && project.identity && !kept.worktree && ctx.team?.store.computer() && !worktreesTried.has(kept.id)) {
-          worktreesTried.add(kept.id);
-          const id = `worktree-${kept.id}`;
-          const begun: ChatStreamEvent = { type: "tool", id, name: "worktree", title: "Its own worktree", input: `${chatWorktreeOf(project.id, kept.id).branch}, from ${project.identity.remote}'s default branch` };
-          keepStep(shown, begun);
-          yield begun;
-          let made: ChatWorktree | null = null;
-          let why = "";
-          try {
-            const computer = ctx.team.store.computer()!;
-            const checkedOut = project.checkouts.some((one) => one.environment === `vm:${computer.node}:${computer.id}`);
-            const owner = inProcess(teamOwner, signal);
-            await meter.waited("worktree", async () => {
-              if (!checkedOut) await owner.call("projectCheckout", { id: project.id });
-              await owner.call("projectCheckout", { id: project.id, chat: kept.id });
-            });
-            made = ctx.chats.summary(kept.id)?.worktree ?? null;
-          } catch (error) {
-            why = redact(String((error as Error).message ?? error)).replace(/^projectCheckout: /, "").slice(0, 300);
-          }
-          const ended: ChatStreamEvent = { type: "tool_result", id, name: "worktree", ok: made !== null, summary: made ? `${made.path}, on ${made.branch}` : `not made (${why || "no answer"}): it works in the project's checkout, on a branch of its own` };
-          keepStep(shown, ended);
-          yield ended;
-          if (made) stable = ready.stableWith(projectContext(project, made));
+        const step = function* (event: ChatStreamEvent): Generator<ChatStreamEvent> {
+          keepStep(shown, event);
+          yield event;
+        };
+        const worktreeId = `worktree-${kept?.id}`;
+        const worktreeStep = (its: ProjectView): ChatStreamEvent => ({ type: "tool", id: worktreeId, name: "worktree", title: "Its own worktree", input: `${chatWorktreeOf(its.id, kept!.id).branch}${its.identity ? `, from ${its.identity.remote}'s default branch` : ""}` });
+        const worktreeCame = ({ made, why }: { made: ChatWorktree | null; why: string }): ChatStreamEvent => ({ type: "tool_result", id: worktreeId, name: "worktree", ok: made !== null, summary: made ? `${made.path}, on ${made.branch}` : `not made (${why || "no answer"}): it works in the project's checkout, on a branch of its own` });
+        // This chat's own worktree, where its project gives each chat one and it has none yet: begun as the answer begins, its
+        // project cloned first where its checkout isn't there (the lead's answer 7), and waited for only by what works in it.
+        // Tried once a chat while this node runs; one that can't be made says why, and the chat works in the project's checkout.
+        if (kept && project && project.mode === "worktree" && project.identity && !kept.worktree && !making && ctx.team?.store.computer() && !worktreesTried.has(kept.id)) {
+          yield* step(worktreeStep(project));
+          makingStep = worktreeId;
+          making = makeWorktree(kept.id, project, inProcess(teamOwner, signal));
+          void making.then((came) => {
+            // (Once this answer has ended, one that wasn't made is said in the chat's next.)
+            if (!makingStep) return void (came.made || worktreesUntold.set(kept.id, came.why));
+            makingStep = null;
+            calls.tell(worktreeCame(came));
+          });
+        } else if (kept && project && worktreesUntold.has(kept.id)) {
+          const why = worktreesUntold.get(kept.id)!;
+          worktreesUntold.delete(kept.id);
+          yield* step(worktreeStep(project));
+          yield* step(worktreeCame({ made: null, why }));
         }
+        // (Made since this turn was prepared: the same.)
+        const own = kept && project && !kept.worktree ? (making ? chatWorktreeOf(project.id, kept.id) : ctx.chats.summary(kept.id)?.worktree) : null;
+        if (own) stable = ready.stableWith(projectContext(project!, own));
         try {
           // Yours, with its tools: it never waits for a slot.
           leave = await meter.waited("slot", () => ctx.governor.enterModel({ wait: false }, signal));
@@ -2497,6 +2510,12 @@ export function createApp(ctx: AppContext) {
           }
           // What your messages carry is read now, as the model is given them (uploads.ts).
           for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(messages, ctx.uploads), tools, context, beside, signal, steering, meter, live: true, ...(quickFirst ? { front: { role: choreRole(ctx.store, "chat"), words: asked.content, chosen: choreRole(ctx.store, "chat") === "chat" } } : {}) }))) {
+            if ((event.type === "done" || event.type === "error") && makingStep && kept && project) {
+              // It ends while its worktree is still being made: that goes on, and its chat's next turn waits for it the same.
+              const { path, branch } = chatWorktreeOf(project.id, kept.id);
+              makingStep = null;
+              yield* step({ type: "tool_result", id: worktreeId, name: "worktree", ok: true, summary: `still being made: ${path}, on ${branch}` });
+            }
             keepStep(shown, event);
             if (event.type === "done") state = "done";
             else if (event.type === "error" && !signal.aborted) state = "error";
@@ -3057,8 +3076,28 @@ export function createApp(ctx: AppContext) {
   };
   const noVm = (id: string) => (id === TEAM_PRIMARY ? "Your agent has no computer yet: Computer in its chat makes one, or invincible agents provision primary" : `this agent has no VM yet: invincible agents provision ${id} makes one`);
   const vmProvisioning = new Map<string, Promise<SandboxView>>();
-  /** Chats whose own worktree a turn tried to make since this node started: tried once each (turnSpec). */
+  /** Chats whose own worktree a turn tried to make since this node started: tried once each (turnSpec); those being made; and why one wasn't, not yet said in its chat. */
   const worktreesTried = new Set<string>();
+  const worktreesUntold = new Map<string, string>();
+  const worktreesMaking = new Map<string, Promise<{ made: ChatWorktree | null; why: string }>>();
+  /** A chat's own worktree made, its project cloned first where its checkout isn't there: what came of it. It never fails. */
+  function makeWorktree(chat: string, project: ProjectView, owner: ToolApi): Promise<{ made: ChatWorktree | null; why: string }> {
+    worktreesTried.add(chat);
+    const computer = ctx.team!.store.computer()!;
+    const making = (async () => {
+      try {
+        if (!project.checkouts.some((one) => one.environment === `vm:${computer.node}:${computer.id}`)) await owner.call("projectCheckout", { id: project.id });
+        await owner.call("projectCheckout", { id: project.id, chat });
+        return { made: ctx.chats.summary(chat)?.worktree ?? null, why: "" };
+      } catch (error) {
+        return { made: null, why: redact(String((error as Error).message ?? error)).replace(/^projectCheckout: /, "").slice(0, 300) };
+      } finally {
+        worktreesMaking.delete(chat);
+      }
+    })();
+    worktreesMaking.set(chat, making);
+    return making;
+  }
   /** The providers each agent's VM token covers now: those with a key when its current task began (prepareTeam). */
   const leased = new Map<string, readonly string[]>();
   /** What tools' calls through this node's gateway cost lately, by caller: an agent's task counts its VM's in its budget. */

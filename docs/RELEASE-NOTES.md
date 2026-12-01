@@ -9,7 +9,9 @@ What a release has to say beyond its commits: what you must do, and by when. The
     hire models for the role `chat`), with a third of the prompt there was; it hands over by itself to your planner's
     model when the answer plans, codes, gives work or needs thought, saying first what it will do. A chat's call carries
     nine tools whole and finds the rest as it needs them; a long chat is folded after its answer, never before; calls that
-    only look run together. `invincible doctor --chat` prints how your last 20 answers felt.
+    only look run together, each from the moment it is asked for. While a model has nothing to show, the answer says for
+    how long it has been at work. A project chat's own worktree is made while it answers: only what works on your agent's
+    computer waits for it. `invincible doctor --chat` prints how your last 20 answers felt.
   - **What you do:** nothing. To choose who answers first: `invincible roster set chat <provider/model>`; with your
     planner's own first model there, it answers everything itself, as before. A model or an effort chosen with a message
     stands.
