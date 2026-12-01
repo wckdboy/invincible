@@ -52,12 +52,15 @@ data class Job(
     val dependsOn: List<String>,
     /** A task's record, for its verdict once it has ended (null: a delivery, or none yet). */
     val record: TeamTask.Record? = null,
+    /** The connected app whose words began a task (null: none's). */
+    val app: AskingApp? = null,
 ) {
     companion object {
         fun task(j: Json) = Job(
             true, j["id"].string ?: "", j["title"].string ?: "", j["assignee"].string ?: "", j["status"].string ?: "", j["verified"].bool ?: false,
             j["updatedAt"].long ?: 0, j["progress"].string, j["error"].string, j["changes"]["files"].int, j["proposedBy"].string, j["room"].string,
             j["dependsOn"].list.mapNotNull { it.string }, (j["record"] as? Json.Obj)?.let(TeamTask.Record::of),
+            AskingApp.of(j["app"]),
         )
 
         fun delivery(j: Json) = Job(
@@ -145,6 +148,8 @@ data class RosterRow(
     /** The same in plain words, as a phone's list says it (lib/roster.ts RosterRow.plain, I10's phone-gaps): what it is
      * doing, never a status label; what waits on you as it would ask it. The row's dot says it needs you. */
     val plain: String = line,
+    /** Where what it says is a connected app's ask: its label, which begins [line] and [plain] and is never cut (null: it isn't). */
+    val app: String? = null,
 )
 
 object Roster {
@@ -190,17 +195,18 @@ object Roster {
     private fun proposals(jobs: List<Job>) = jobs.filter { it.task && it.status == "proposed" }.sortedByDescending { it.updatedAt }
     /** A task another node handed over, as its row says it while it waits for you (Handed.row); null: none did. */
     private fun handing(task: Job, nodes: Map<String, String>): String? = Handed.from(task.proposedBy)?.let { Handed.row(titled(task), nodes[it]) }
-    private fun proposing(proposed: List<Job>, nodes: Map<String, String>, by: (String) -> String?): String {
+    private fun proposing(proposed: List<Job>, nodes: Map<String, String>, nameOf: (String) -> String, by: (String) -> String?): String {
         val latest = proposed.first()
         val who = latest.proposedBy?.let(by)
-        val says = handing(latest, nodes) ?: "${if (who != null) "$who proposes" else "Proposes"} ${titled(latest)}"
+        // (A connected app's, named as the app's: never the agent's own, nor whoever's passed it on.)
+        val says = AppAsk.of(latest, nameOf)?.let { "${it.line}: ${titled(latest)}" } ?: handing(latest, nodes) ?: "${if (who != null) "$who proposes" else "Proposes"} ${titled(latest)}"
         return "$says${if (proposed.size > 1) ", and ${proposed.size - 1} more" else ""}"
     }
     /** The same as it would ask it (RosterRow.plain; lib/roster.ts proposingPlain): its own, a question; another's, who suggests it. */
-    private fun proposingPlain(proposed: List<Job>, nodes: Map<String, String>, by: (String) -> String?): String {
+    private fun proposingPlain(proposed: List<Job>, nodes: Map<String, String>, nameOf: (String) -> String, by: (String) -> String?): String {
         val latest = proposed.first()
         val who = latest.proposedBy?.let(by)
-        return handing(latest, nodes) ?: if (who != null) "$who suggests ${titled(latest)}" else "Shall I start ${titled(latest)}?"
+        return AppAsk.of(latest, nameOf)?.let { "${it.line}: ${titled(latest)}" } ?: handing(latest, nodes) ?: if (who != null) "$who suggests ${titled(latest)}" else "Shall I start ${titled(latest)}?"
     }
 
     /** The same in plain words (RosterRow.plain; lib/roster.ts endedPlain): finished, couldn't, stopped, never a verdict's label. */
@@ -265,12 +271,13 @@ object Roster {
         val rest = if (s.seen != null) {
             if (fresh != null) (if (fresh.task && fresh.verified) AgentState.VERIFIED else AgentState.UNREAD) else AgentState.RESTING
         } else if (expression == "pleased") AgentState.VERIFIED else AgentState.RESTING
-        fun say(line: String, needs: Boolean = false, state: AgentState = rest, plain: String = line) =
-            RosterRow("agent", person.id, person.name, room?.id, line, needs, fresh != null, expression, state, person.avatar, plain)
+        fun say(line: String, needs: Boolean = false, state: AgentState = rest, plain: String = line, app: String? = null) =
+            RosterRow("agent", person.id, person.name, room?.id, line, needs, fresh != null, expression, state, person.avatar, plain, app)
 
         asked.firstOrNull()?.let { return say("Asks for approval: ${it.connector}.${it.tool}${if (asked.size > 1) ", and ${asked.size - 1} more" else ""}", true, AgentState.NEEDS, "Asks to use ${it.connector}.${it.tool}") }
         val proposer = { id: String -> if (id == person.id) null else named(s, id) }
-        if (proposed.isNotEmpty()) return say(proposing(proposed, nodes, proposer), true, AgentState.NEEDS, proposingPlain(proposed, nodes, proposer))
+        val nameOf = { id: String -> named(s, id) }
+        if (proposed.isNotEmpty()) return say(proposing(proposed, nodes, nameOf, proposer), true, AgentState.NEEDS, proposingPlain(proposed, nodes, nameOf, proposer), AppAsk.of(proposed.first(), nameOf)?.label)
         jobs.firstOrNull { it.status == "running" && it.task }?.let {
             return say(if (firstLine(it.progress).isNotEmpty()) "${it.title} · ${firstLine(it.progress)}" else "Working on ${titled(it)}", false, AgentState.WORKING, "Working on ${titled(it)}")
         }
@@ -295,10 +302,10 @@ object Roster {
     private fun roomRow(room: Room, s: Snapshot, nodes: Map<String, String>): RosterRow {
         val jobs = roomJobs(s, room.id)
         val fresh = endedSince(jobs, s.seen?.get("room:${room.id}"), s.seen != null)
-        fun say(line: String, needs: Boolean = false, plain: String = line) = RosterRow("room", room.id, room.name, room.id, line, needs, fresh != null, plain = plain)
+        fun say(line: String, needs: Boolean = false, plain: String = line, app: String? = null) = RosterRow("room", room.id, room.name, room.id, line, needs, fresh != null, plain = plain, app = app)
         val proposed = proposals(jobs)
         val nameOf = { id: String -> named(s, id) }
-        if (proposed.isNotEmpty()) return say(proposing(proposed, nodes, nameOf), true, proposingPlain(proposed, nodes, nameOf))
+        if (proposed.isNotEmpty()) return say(proposing(proposed, nodes, nameOf, nameOf), true, proposingPlain(proposed, nodes, nameOf, nameOf), AppAsk.of(proposed.first(), nameOf)?.label)
         val working = jobs.filter { it.status == "running" && it.task }
         if (working.isNotEmpty()) return say("${if (working.size > 1) "${working.size} at work" else named(s, working[0].who)} · ${working[0].title}", false, "${if (working.size > 1) "${working.size} are" else "${named(s, working[0].who)} is"} working on ${titled(working[0])}")
         val writing = jobs.filter { it.status == "running" && !it.task }

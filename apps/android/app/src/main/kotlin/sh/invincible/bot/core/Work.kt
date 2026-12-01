@@ -56,9 +56,12 @@ data class TeamTask(
     val steered: Boolean = false,
     /** What was said to it while it ran, and by whom ("owner": you; else your agent), oldest first. */
     val steers: List<Steer> = emptyList(),
-    /** A connected app's words began it (core's TeamTask.app). */
-    val fromApp: Boolean = false,
+    /** The connected app whose words began it (core's TeamTask.app); null: none's. */
+    val app: AskingApp? = null,
 ) {
+    /** A connected app's words began it. */
+    val fromApp: Boolean get() = app != null
+
     /** One steer: when, who said it, and what. */
     data class Steer(val at: Long, val by: String, val text: String)
 
@@ -126,7 +129,7 @@ data class TeamTask(
                 interventions = j["interventions"].fields.mapNotNull { (k, v) -> v.int?.let { k to it } }.toMap(),
                 steered = j["steers"].list.isNotEmpty(),
                 steers = j["steers"].list.mapNotNull { s -> s["at"].long?.let { Steer(it, s["by"].string ?: "", s["text"].string ?: "") } },
-                fromApp = j["app"] is Json.Obj,
+                app = AskingApp.of(j["app"]),
             )
         }
 
@@ -399,6 +402,8 @@ object Work {
             Row("", "", "", OTHER, "", "", null, state, attention, word, state.tone, shownAge, detail, mono, 0)
         when (task.status) {
             "proposed" -> {
+                // (A connected app's, said as the app's.)
+                task.app?.let { return say(AgentState.NEEDS, Attention.NEEDS, "Approve?", "asked by ${AppAsk.connected(it)}") }
                 val by = if (!task.proposedBy.isNullOrEmpty() && task.proposedBy != task.assignee) "proposed for $name" else "proposed by its agent"
                 return say(AgentState.NEEDS, Attention.NEEDS, "Approve?", if (!task.proposedBy.isNullOrEmpty()) by else "waits for your approval")
             }

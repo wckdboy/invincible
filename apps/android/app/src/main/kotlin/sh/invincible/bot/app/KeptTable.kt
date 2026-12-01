@@ -31,7 +31,7 @@ object KeptTable {
     private val FIELDS = mapOf(
         "agents" to setOf("id", "name", "role", "enabled", "dailyTurns", "turnsToday", "createdBy", "avatar", "workspace", "repository", "createdAt"),
         "rooms" to setOf("id", "name", "direct", "members", "updatedAt", "paused"),
-        "tasks" to setOf("id", "title", "assignee", "status", "verified", "createdAt", "updatedAt", "progress", "error", "changes", "givenBy", "proposedBy", "room", "dependsOn", "shipped"),
+        "tasks" to setOf("id", "title", "assignee", "status", "verified", "createdAt", "updatedAt", "progress", "error", "changes", "givenBy", "proposedBy", "room", "dependsOn", "shipped", "app"),
         "deliveries" to setOf("id", "agent", "status", "updatedAt", "error", "room"),
         "removed" to setOf("id", "name"),
     )
@@ -85,12 +85,14 @@ object KeptTable {
     }
 
     /** An item with the fields it may keep (a task's changes: how many files, nothing of what they were; where it was
-     * shipped: its pull request's number and whether one was opened, not where it is, who sent it or its receipt). */
+     * shipped: its pull request's number and whether one was opened, not where it is, who sent it or its receipt; a connected
+     * app's: which, and whether you approved it, so its row is never said as an agent's own). */
     private fun only(item: Json.Obj, allowed: Set<String>): Json.Obj = Json.Obj(
         item.fields.filterKeys { it in allowed }.mapValues { (key, value) ->
             when {
                 key == "changes" && value is Json.Obj -> Json.Obj(value.fields.filterKeys { it == "files" })
                 key == "shipped" && value is Json.Obj -> Json.Obj(value.fields.filterKeys { it == "pr" || it == "pull" })
+                key == "app" && value is Json.Obj -> Json.Obj(value.fields.filterKeys { it == "id" || it == "name" || it == "approved" })
                 else -> value
             }
         },

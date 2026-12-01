@@ -595,22 +595,28 @@ object TaskWords {
         return said
     }
 
-    /** Who gave it, and how, at its thread's head (the PWA's dispatchWords): another node ([node], as your fleet names it),
-     * your agent or you to the agents, an agent's proposal ([proposer], by its name), or by name. No full stop: its time
-     * follows it. */
-    fun dispatch(task: TeamTask, agent: String, node: String?, proposer: String?): String = Handed.dispatch(task, agent, node) ?: when {
+    /** Who gave it, and how, at its thread's head (the PWA's dispatchWords): a connected app first, whoever passed it on
+     * ([nameOf]: an agent's name by its id), another node ([node], as your fleet names it), your agent or you to the agents, an
+     * agent's proposal ([proposer], by its name), or by name. No full stop: its time follows it. */
+    fun dispatch(task: TeamTask, agent: String, node: String?, proposer: String?, nameOf: (String) -> String = { it }): String = apps(task, nameOf) ?: Handed.dispatch(task, agent, node) ?: when {
         task.proposedBy != null -> if (task.status == "proposed") "${proposer ?: task.proposedBy} proposes it: it starts when you approve it" else "${proposer ?: task.proposedBy} proposed it, and it was approved"
         task.givenBy == "primary" -> "${Primary.name} gave it to the agents, and $agent took it as best suited"
         task.givenBy == "owner" -> "You gave it to the agents, and $agent took it as best suited"
         else -> "Given to $agent by name"
     }
 
+    /** A connected app's work, at its thread's head (null: no app's). */
+    private fun apps(task: TeamTask, nameOf: (String) -> String): String? = AppAsk.of(task, nameOf)?.let { ask ->
+        if (task.status == "proposed") "${ask.line}: it starts when you approve it" else "${AppAsk.asked(task)}${if (task.app?.approved != null) ", and you approved it" else ""}"
+    }
+
     /** Over a proposal's Approve and Decline in its thread. */
-    fun ask(task: TeamTask, agent: String, node: String?, proposer: String?): String =
-        if (Handed.state(task) != null) Handed.ask(node) else "${proposer ?: agent} proposes this. Nothing runs until you approve it."
+    fun ask(task: TeamTask, agent: String, node: String?, proposer: String?, nameOf: (String) -> String = { it }): String =
+        AppAsk.of(task, nameOf)?.note ?: if (Handed.state(task) != null) Handed.ask(node) else "${proposer ?: agent} proposes this. Nothing runs until you approve it."
 
     /** Who asks for a proposal's approval, over its title, where what waits for you is listed. */
-    fun asker(task: TeamTask?, agent: String, node: String?): String = if (task != null && Handed.state(task) != null) Handed.proposal(agent, node) else "$agent proposes"
+    fun asker(task: TeamTask?, agent: String, node: String?, nameOf: (String) -> String = { it }): String =
+        task?.let { AppAsk.of(it, nameOf) }?.line ?: if (task != null && Handed.state(task) != null) Handed.proposal(agent, node) else "$agent proposes"
 
     /** What can be done with a task: a proposal approved or declined, work in hand stopped, work that ended unverified
      * resumed or given again, and verified work it kept shipped as a pull request (not a fix: that goes onto its own). */
@@ -670,7 +676,8 @@ object TaskWords {
     }
 
     /** The same task, given again as a new one (POST /api/team/tasks): what was asked, of whom and where, and which it
-     * gives again, with what came of it last time. One in sensitive mode is again, on the same models. */
+     * gives again, with what came of it last time. One in sensitive mode is again, on the same models; a connected app's stays
+     * the app's, which it names, on the budget it was asked with. */
     fun giveAgain(task: TeamTask): Json = Json.obj(
         "room" to task.room,
         "assignee" to task.assignee,
@@ -680,5 +687,7 @@ object TaskWords {
         "dependsOn" to task.dependsOn,
         "models" to task.models.takeIf { it.isNotEmpty() },
         "again" to task.id,
+        "app" to AppAsk.echo(task),
+        "budgetUsd" to task.budgetUsd.takeIf { task.app != null },
     )
 }

@@ -121,7 +121,7 @@ object Receipts {
         // Its outcome unknown, it is neither sent nor failed: it may have gone through, and says why nobody knows.
         val unknown = action["outcome"].string == "unknown"
         val rows = buildList {
-            add(Row("Asked by", askedBy(action["by"].string ?: "", agentName), false))
+            add(Row("Asked by", AppAsk.asking(action)?.let(AppAsk::connected) ?: askedBy(action["by"].string ?: "", agentName), false))
             add(Row("Approved", approved, false))
             if (proof.isNotEmpty()) add(if (unknown) Row("Why", proof.removePrefix("outcome unknown: ").take(200), false) else Row("Proof", proof.take(200), true))
             if (note != null) add(Row("Said", note, false))
