@@ -44,10 +44,17 @@ final class EasyConnectTests: XCTestCase {
             XCTAssertTrue(named.label.contains("Sign in to \(place)"), "It says: \(named.label)")
             shot("01-join-signin", look)
             github.tap()
-            // The system asks once whether the app may sign in there, in the simulator's own language (its Mac's).
-            if let allow = consent(naming: node.front.host() ?? "", timeout: 10) { allow.tap() }
-            // GitHub's stand-in signs in at once; the node's own page asks whether to connect this device.
-            let connect = button(beginning: "Connect", in: [app, XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")], timeout: 30)
+            // The system asks once whether the app may sign in there, in the simulator's own language (its Mac's), whenever it
+            // gets to it: on a busy Mac that was after a wait of ten seconds had ended (1 December 2026). So it is answered for
+            // as long as the node's own page hasn't come; GitHub's stand-in signs in at once, and that page asks whether to
+            // connect this device.
+            let pages = [app, XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")]
+            var connect: XCUIElement?
+            let patience = Date().addingTimeInterval(60)
+            while connect == nil, Date() < patience {
+                consent(naming: node.front.host() ?? "", timeout: 1)?.tap()
+                connect = button(beginning: "Connect", in: pages, timeout: 2)
+            }
             XCTAssertNotNil(connect, "The node's confirmation page never came\(systemAlert())")
             if look != "system" { shot("02-node-confirm", look) }
             connect?.tap()
