@@ -456,9 +456,9 @@ export class A2AServer {
     const grant = verified.grant;
     if (grant.expiresAt <= this.now()) return said(401, a2aRestError("invalidRequest", "its grant has ended"), { "www-authenticate": `${challenge}, error="invalid_token"` });
     if (!grant.scopes.includes(ASK_SCOPE)) return said(403, a2aRestError("invalidRequest", `this grant doesn't hold ${ASK_SCOPE}, which asking for work here needs`));
-    if (encoded(req.headers)) return said(415, a2aRestError("contentType", "send the body as it is, not compressed"));
     const limited = apps.count(grant);
     if (limited) return said(429, a2aRestError("invalidRequest", limited), { "retry-after": "60" });
+    if (encoded(req.headers)) return said(415, a2aRestError("contentType", "send the body as it is, not compressed"));
     const version = (req.headers.get(A2A_VERSION_HEADER) ?? url.searchParams.get(A2A_VERSION_HEADER) ?? "").trim();
     if (version !== A2A_VERSION) {
       const message = `this node speaks A2A ${A2A_VERSION} (an empty or absent ${A2A_VERSION_HEADER} means 0.3)`;

@@ -138,7 +138,7 @@ function world(opts: Options = {}) {
     rpc(token, "SendMessage", { message: { messageId: more.id ?? crypto.randomUUID(), role: "ROLE_USER", parts: [{ text: words }], ...(more.skill ? { metadata: { skill: more.skill } } : {}) }, ...(more.metadata ? { metadata: more.metadata } : {}), ...(more.configuration ? { configuration: more.configuration } : {}) });
   const send = async (token: string, words: string, more: Parameters<typeof say>[2] = {}) => ((await (await say(token, words, more)).json()) as any).result.task;
   const call = async (token: string, method: string, params: unknown) => (await (await rpc(token, method, params)).json()) as any;
-  return { fail: (at: string, error: Error) => void failing.set(at, error), unhandled: () => unhandled, grants, lines, failures: () => new Database(opts.path!, { readonly: true }).query<{ failures: number }, []>("SELECT failures FROM served_push").all().map((r) => r.failures), rows: (table: string) => new Database(opts.path!, { readonly: true }).query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n, server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, origins: () => origins, logged, lasting, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
+  return { fail: (at: string, error: Error) => void failing.set(at, error), unhandled: () => unhandled, counted: () => counted, grants, lines, failures: () => new Database(opts.path!, { readonly: true }).query<{ failures: number }, []>("SELECT failures FROM served_push").all().map((r) => r.failures), rows: (table: string) => new Database(opts.path!, { readonly: true }).query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n, server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, origins: () => origins, logged, lasting, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
 }
 const done: Partial<TeamTask> = { status: "done", verified: true, progress: "", output: "Fixed the import of ISO dates; four tests cover it.\n\nReview: PASS", record: { startedAt: 0, endedAt: 42_000, ended: "done", said: "agent", commands: 3, revisions: 0, spent: [], proof: { before: [1], after: [0], review: "pass", sameModel: false } } };
 
@@ -265,13 +265,22 @@ describe("who may call it", () => {
     expect((await w.call("good", "ListTasks", {})).result.totalSize).toBe(1);
   });
 
-  test("a compressed body isn't read, and a page's origin is this node's however it is written", async () => {
+  test("a compressed body isn't read, and the call counts", async () => {
     const w = world();
     const gz = Bun.gzipSync(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ListTasks", params: {} })));
     for (const path of ["/a2a/rpc", "/a2a/message:send"]) {
       const answer = await fetch(`${w.origin}${path}`, { method: "POST", headers: { ...w.headers("good"), "content-encoding": "gzip" }, body: gz });
       expect([path, answer.status]).toEqual([path, 415]);
     }
+    // (It counts against its grant's limits as any call does, and one past them is told to wait, packed or not: L6.)
+    expect(w.counted()).toBe(2);
+    for (let i = w.counted(); i < 1000; i += 1) await w.server.handle(new Request(`${w.origin}/a2a/rpc`, { method: "POST", headers: { ...w.headers("good"), "content-encoding": "gzip" }, body: gz }), () => {});
+    const past = await fetch(`${w.origin}/a2a/rpc`, { method: "POST", headers: { ...w.headers("good"), "content-encoding": "gzip" }, body: gz });
+    expect([past.status, past.headers.get("retry-after")]).toEqual([429, "60"]);
+  });
+
+  test("a page's origin is this node's however it is written", async () => {
+    const w = world();
     expect((await w.rpc("good", "ListTasks", {}, { origin: w.origin.replace("http", "HTTP") })).status).toBe(200);
     expect((await w.rpc("good", "ListTasks", {}, { origin: "https://other.example.test" })).status).toBe(403);
     expect((await w.rpc("good", "ListTasks", {}, { origin: "null" })).status).toBe(403);
