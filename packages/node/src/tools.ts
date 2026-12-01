@@ -1371,6 +1371,12 @@ const CHAT_RESULT_MAX = 30_000;
  * whatever a chat comes to use (a provider's cache keeps it).
  */
 export const FEW: ReadonlySet<string> = new Set(["recall", "web_search", "remember", "connectors", "connector_call", "notices", "team", "archive_search", "archive_read"]);
+/**
+ * What a quick model that answers first may run besides what only looks (ChatTools.light): what keeps something the owner
+ * said, sets a look of its own, or asks them for something. Work (an agent's task, a sandbox, a loop, a skill, a computer)
+ * is the strong one's, and so is a connector's call that isn't a read (chatTools' `reads`).
+ */
+export const LIGHT: ReadonlySet<string> = new Set(["remember", "note_idea", "about_you", "look_later", "connector_request", "request_secret"]);
 /** Tools that come to no more than this, in characters, go whole: there is nothing to keep back. */
 const FEW_OVER = 12_000;
 /** How many tools one find_tool reads. */
@@ -1389,7 +1395,7 @@ const REFUSED: Record<"egress" | "record", string> = {
  * Invincible, or write it into the shared memory, runs for the rest of it. Mail's own tools
  * aside: a reply drafted from it stays in that mailbox, and sending one still asks.
  */
-export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: unknown) => string, opts: { tag?: string; held?: LookHeld | null; few?: boolean; calls?: TurnToolCalls } = {}): ChatTools {
+export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: unknown) => string, opts: { tag?: string; held?: LookHeld | null; few?: boolean; reads?: (connector: string, tool: string) => boolean; calls?: TurnToolCalls } = {}): ChatTools {
   const byName = new Map(tools.map((t) => [t.name, t]));
   const whole = tools.map((t) => ({
     name: t.name,
@@ -1456,6 +1462,15 @@ export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: u
     readOnly: (asked: ToolCall) => {
       const call = resolve(asked);
       return (kept.length > 0 && call.name === "find_tool") || byName.get(call.name)?.annotations?.readOnlyHint === true;
+    },
+    light: (asked: ToolCall) => {
+      const call = resolve(asked);
+      if ((kept.length > 0 && call.name === "find_tool") || LIGHT.has(call.name)) return true;
+      if (call.name === "connector_call") {
+        const { connector, tool } = (call.input ?? {}) as { connector?: unknown; tool?: unknown };
+        return typeof connector === "string" && typeof tool === "string" && opts.reads?.(connector, tool) === true;
+      }
+      return byName.get(call.name)?.annotations?.readOnlyHint === true;
     },
     // Beside others of its round: only looks, and can put nothing private in the answer (callConnector's alone can), so it
     // changes nothing about what another may carry out.

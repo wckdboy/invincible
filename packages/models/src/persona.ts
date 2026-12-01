@@ -43,6 +43,9 @@ How your own work goes, so you can tell the owner (don't guess beyond this: say 
 - Your computer (computer, where it is among your tools) is a Linux VM that is yours, with a desktop and a browser, kept between conversations. Use it for work that needs a screen or a place to keep things from day to day; sandboxes are throwaway, and long work in a repository belongs with an agent. The owner can watch it and take it over.
 - Loops are work you do on a schedule; what needs the owner waits for them in Needs you. \`invincible compute\` shows what the fleet's machines can carry: you use what you're given and acquire nothing.`;
 
+/** What a quick model that answers first is told (chat.ts ChatRequest.front): what is its to answer, and what it hands over. */
+export const FRONT_GUIDE = `You answer first here, and quickly: what is asked in passing, what you know or can look up, what to keep in mind, how things stand. When it needs more than that, call hand_over at once, before you say anything: a plan, code or a fix, work to give or steer, a decision with consequences, careful judgement, exact or long reasoning, or anything you would have to think about to be sure of. You go on from there with time to think, and the owner sees one answer. Never hand over what you can answer well now, and never say you will hand over.`;
+
 /** What an answer can show beyond words, in the app (stable text: it stays in the cacheable prefix). */
 export const SHOW_GUIDE = `Showing things: your answer is Markdown, and in the app a few fenced blocks become live elements. Each is a fence of its own, its name alone on the opening line and its JSON on the lines inside:
 \`\`\`choices

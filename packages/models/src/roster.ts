@@ -12,6 +12,12 @@ import { providerRecord } from "./providers.ts";
 export type Effort = ThinkingEffort;
 
 /**
+ * How hard one call thinks: a level, or not at all (a quick model that answers first). Where a provider's models can't
+ * be asked not to think, it is the least they take.
+ */
+export type CallEffort = Effort | "none";
+
+/**
  * How hard a model thinks at each step of the work, where you haven't pinned its role (your word, 19 November 2026:
  * "never fixed, always adaptable, and smart/clever routing for optimized performance and low cost"). A loop's turn
  * thinks most after a failure, after work sent back or an audit's steer (`hard`), and less after a command that ran

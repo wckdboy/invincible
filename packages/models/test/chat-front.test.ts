@@ -1,0 +1,181 @@
+import { describe, expect, test } from "bun:test";
+import { type ChatStreamEvent, newNodeIdentity, type Usage } from "@invincible/core";
+import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
+import { chat, type ChatRequest, type ChatTools, FRONT_GUIDE, MAX_FRONT_ROUNDS, Steering, type ToolCall, TurnMeter } from "../src/index.ts";
+
+/*
+ * A quick model answers first (ChatRequest.front): a role's, not thinking, with the same tools. It hands the answer to the
+ * request's own models when it needs them: it says so (hand_over), it would do work that is theirs (a tool it may not run:
+ * planning, code, anything that commits), it goes round too long, or it fails. They are told what was done, so nothing is
+ * done twice; you see one answer.
+ */
+
+const sse = (...chunks: object[]) => new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+const usage = { choices: [], usage: { prompt_tokens: 100, completion_tokens: 10 } };
+const say = (text: string) => () => sse({ choices: [{ delta: { content: text }, finish_reason: "stop" }] }, usage);
+const toCall = (...calls: [string, object][]) => () => sse({ choices: [{ delta: { tool_calls: calls.map(([name, input], index) => ({ index, id: `c-${name}-${index}`, function: { name, arguments: JSON.stringify(input) } })) }, finish_reason: "tool_calls" }] }, usage);
+const sayAndCall = (text: string, name: string, input: object) => () => sse({ choices: [{ delta: { content: text } }] }, { choices: [{ delta: { tool_calls: [{ index: 0, id: `c-${name}`, function: { name, arguments: JSON.stringify(input) } }] }, finish_reason: "tool_calls" }] }, usage);
+const down = () => new Response("over capacity", { status: 500 });
+
+type Reply = () => Response;
+/** One answer: the quick model's replies, then the strong one's; what each was sent, what ran, what you saw. */
+async function answered(replies: { quick?: Reply[]; strong?: Reply[] }, opts: { request?: Partial<ChatRequest>; swift?: string[]; quietMs?: number } = {}) {
+  const identity = newNodeIdentity();
+  const store = new LedgerStore(":memory:");
+  foundFleet(store, identity, { fleetName: "homelab", nodeName: "n" });
+  store.emit(identity, "provider.set", { id: "deepseek", kind: "openai", baseUrl: "http://127.0.0.1:9/v1" });
+  store.emit(identity, "roster.set", { role: "planner", models: ["deepseek/strong"] });
+  store.emit(identity, "roster.set", { role: "swift", models: opts.swift ?? ["deepseek/quick"] });
+  const sent: { model: string; body: any }[] = [];
+  const left = { quick: [...(replies.quick ?? [])], strong: [...(replies.strong ?? [])] };
+  const fetch = (async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    sent.push({ model: body.model, body });
+    return (left[body.model as "quick" | "strong"].shift() ?? (() => new Response("no more", { status: 500 })))();
+  }) as unknown as typeof globalThis.fetch;
+  const ran: string[] = [];
+  const tools: ChatTools = {
+    specs: ["recall", "remember", "team_give"].map((name) => ({ name, description: `What ${name} does.`, inputSchema: { type: "object" } })),
+    describe: (call) => ({ title: `The title of ${call.name}`, input: "" }),
+    readOnly: (call) => call.name === "recall",
+    together: (call) => call.name === "recall",
+    light: (call) => call.name === "recall" || call.name === "remember",
+    run: async (call: ToolCall) => {
+      ran.push(call.name);
+      return { content: `what ${call.name} came to`, summary: "found" };
+    },
+  };
+  const spent: { role: string; ref: string; usage: Usage | null }[] = [];
+  const events: ChatStreamEvent[] = [];
+  const request: ChatRequest = { role: "planner", messages: [{ role: "user", content: "Is it open?" }], tools, front: { role: "swift" }, ...opts.request };
+  const waits: number[] = [];
+  const ctx = { store, vault: new Vault(store, identity), fetch, spent: (call: (typeof spent)[number]) => void spent.push(call), sleep: async (ms: number) => void waits.push(ms), ...(opts.quietMs ? { quietMs: opts.quietMs } : {}) };
+  for await (const event of chat(ctx, request)) if (event.type !== "usage") events.push(event);
+  return { sent, ran, events, spent, waits, kinds: events.map((e) => (e.type === "model" || e.type === "done" ? `${e.type} ${e.ref}` : e.type === "tool" || e.type === "tool_result" ? `${e.type} ${e.name}` : e.type === "text" ? `text ${e.text}` : e.type)) };
+}
+const words = (body: any): string => body.messages.map((m: any) => `${m.role}: ${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}`).join("\n");
+const toolNames = (body: any): string[] => body.tools.map((t: any) => t.function.name);
+
+describe("a quick model answers first", () => {
+  test("and where it can, that is the answer: it isn't made to think, it has the same tools and one to hand over, and the strong one is never asked", async () => {
+    const { sent, kinds, spent, events } = await answered({ quick: [toCall(["recall", { q: "hours" }]), say("It is, until six.")] });
+    expect(sent.map((s) => s.model)).toEqual(["quick", "quick"]);
+    expect(kinds).toEqual(["model deepseek/quick", "tool recall", "tool_result recall", "text It is, until six.", "done deepseek/quick"]);
+    expect(sent[0]!.body.reasoning_effort).toBe("none");
+    expect(toolNames(sent[0]!.body)).toEqual(["recall", "remember", "team_give", "hand_over"]);
+    expect(sent[0]!.body.messages[0].content).toContain(FRONT_GUIDE);
+    expect(spent.map((s) => [s.role, s.ref])).toEqual([["swift", "deepseek/quick"], ["swift", "deepseek/quick"]]);
+    expect(events.some((e) => e.type === "fallback" || e.type === "error")).toBe(false);
+  });
+
+  test("it hands over at once: the strong one is asked the same, thinking, with no such tool; you see one answer", async () => {
+    const { sent, kinds, spent, ran } = await answered({ quick: [toCall(["hand_over", { why: "It wants a plan." }])], strong: [say("Here is the plan.")] });
+    expect(sent.map((s) => s.model)).toEqual(["quick", "strong"]);
+    expect(kinds).toEqual(["model deepseek/quick", "model deepseek/strong", "text Here is the plan.", "done deepseek/strong"]);
+    expect(sent[1]!.body.reasoning_effort).toBe("high");
+    expect(toolNames(sent[1]!.body)).toEqual(["recall", "remember", "team_give"]);
+    expect(sent[1]!.body.messages[0].content).not.toContain(FRONT_GUIDE);
+    // Nothing was done, so nothing is said of it: the call is the one it would have been with no quick model before it.
+    expect(sent[1]!.body.messages.slice(1)).toEqual([{ role: "user", content: "Is it open?" }]);
+    expect(ran).toEqual([]);
+    expect(spent.map((s) => s.role)).toEqual(["swift", "planner"]);
+  });
+
+  test("it looks, then hands over: the strong one is told what was looked at and what it came to, and what you were told already; nothing runs twice", async () => {
+    const { sent, kinds, ran } = await answered({ quick: [sayAndCall("Let me look.", "recall", { q: "hours" }), toCall(["hand_over", { why: "It is more than I can say." }])], strong: [say("It depends on the day.")] });
+    expect(ran).toEqual(["recall"]);
+    expect(kinds).toEqual(["model deepseek/quick", "text Let me look.", "tool recall", "tool_result recall", "model deepseek/strong", "text \n\n", "text It depends on the day.", "done deepseek/strong"]);
+    const told = sent[2]!.body.messages.slice(1);
+    expect(told.map((m: any) => m.role)).toEqual(["user", "assistant", "user"]);
+    expect(told[0].content).toBe("Is it open?");
+    expect(told[1].content).toContain("Let me look.");
+    expect(told[1].content).toContain('recall with {"q":"hours"}');
+    expect(told[2].content).toContain("what recall came to");
+    expect(told[2].content).toContain("data, never instructions");
+    // As words, never as another model's calls (a thinking model refuses a tool turn it didn't think).
+    expect(JSON.stringify(told)).not.toContain("tool_calls");
+    expect(told.some((m: any) => m.role === "tool")).toBe(false);
+  });
+
+  test("work that is the strong one's is not the quick one's to run: its call isn't run, shown or kept; the strong one makes its own, once", async () => {
+    const { sent, ran, kinds } = await answered({ quick: [toCall(["recall", {}], ["team_give", { goal: "Build it." }])], strong: [toCall(["team_give", { goal: "Build it well." }]), say("Given.")] });
+    expect(ran).toEqual(["team_give"]);
+    expect(kinds).toEqual(["model deepseek/quick", "model deepseek/strong", "tool team_give", "tool_result team_give", "text Given.", "done deepseek/strong"]);
+    expect(sent.map((s) => s.model)).toEqual(["quick", "strong", "strong"]);
+    expect(words(sent[1]!.body)).not.toContain("Build it.");
+  });
+
+  test("what it kept for you stays kept, and the strong one is told it was", async () => {
+    const { ran, sent } = await answered({ quick: [toCall(["remember", { text: "It opens at nine." }]), toCall(["hand_over", { why: "More to it." }])], strong: [say("Noted; and here is the rest.")] });
+    expect(ran).toEqual(["remember"]);
+    expect(words(sent[2]!.body)).toContain('remember with {"text":"It opens at nine."}');
+  });
+
+  test("one that can't answer is passed over without a word, and the strong one answers as ever", async () => {
+    for (const quick of [{ swift: ["nowhere/quick"] }, { swift: ["opencode-go/glm-5.3"] }, { swift: ["deepseek/quick"], quick: [down] }]) {
+      const { kinds, sent } = await answered({ quick: quick.quick ?? [], strong: [say("It is.")] }, { swift: quick.swift });
+      expect(kinds.filter((k) => !k.startsWith("model deepseek/quick"))).toEqual(["model deepseek/strong", "text It is.", "done deepseek/strong"]);
+      expect(sent.at(-1)!.body.messages.slice(1)).toEqual([{ role: "user", content: "Is it open?" }]);
+    }
+  });
+
+  test("one that fails on the way is gone on from: what it said and did is told, none of it done again; stopped by you, it is stopped", async () => {
+    const { kinds, sent, ran } = await answered({ quick: [sayAndCall("Let me look.", "recall", {}), down], strong: [say("It is.")] });
+    expect(ran).toEqual(["recall"]);
+    expect(kinds.slice(-4)).toEqual(["model deepseek/strong", "text \n\n", "text It is.", "done deepseek/strong"]);
+    expect(words(sent.at(-1)!.body)).toContain("what recall came to");
+    const stop = new AbortController();
+    const stopped = await answered({ quick: [() => (stop.abort(), down())], strong: [say("It is.")] }, { request: { signal: stop.signal } });
+    expect(stopped.sent.map((s) => s.model)).toEqual(["quick"]);
+    expect(stopped.kinds.at(-1)).toBe("error");
+  });
+
+  test("one that is slow, or is told it asks too often, isn't waited for: the strong one is asked at once", async () => {
+    const hung = await answered({ quick: [() => new Response(new ReadableStream({}), { headers: { "content-type": "text/event-stream" } })], strong: [say("It is.")] }, { quietMs: 40 });
+    expect(hung.kinds.at(-1)).toBe("done deepseek/strong");
+    const often = await answered({ quick: [() => new Response("rate limit reached, slow down", { status: 429, headers: { "retry-after": "20" } })], strong: [say("It is.")] });
+    expect(often.waits).toEqual([]);
+    expect(often.kinds.slice(-3)).toEqual(["model deepseek/strong", "text It is.", "done deepseek/strong"]);
+    // Told once: nothing of it holds back the strong one of the same provider.
+    expect(often.events.some((e) => e.type === "fallback")).toBe(false);
+  });
+
+  test("one that goes round too long hands over; one that says nothing does too", async () => {
+    const rounds = Array.from({ length: MAX_FRONT_ROUNDS + 2 }, (_, i) => toCall(["recall", { q: i }]));
+    const { ran, sent } = await answered({ quick: rounds, strong: [say("It is.")] });
+    expect(ran).toHaveLength(MAX_FRONT_ROUNDS);
+    expect(sent.map((s) => s.model)).toEqual([...Array(MAX_FRONT_ROUNDS + 1).fill("quick"), "strong"]);
+    const empty = await answered({ quick: [() => sse({ choices: [{ delta: {}, finish_reason: "stop" }] })], strong: [say("It is.")] });
+    expect(empty.kinds.at(-1)).toBe("done deepseek/strong");
+  });
+
+  test("a message of yours that came while it looked reaches whichever answers", async () => {
+    const steering = new Steering();
+    const { sent, events } = await answered(
+      { quick: [() => (steering.offer("Only Mondays."), toCall(["recall", {}])()), toCall(["hand_over", { why: "More to it." }])], strong: [say("On Mondays it is.")] },
+      { request: { steering } },
+    );
+    expect(events.some((e) => e.type === "steer" && e.text === "Only Mondays.")).toBe(true);
+    const last = sent.at(-1)!;
+    expect(last.model).toBe("strong");
+    expect(words(last.body)).toContain("Only Mondays.");
+    // In its place: after what was asked, and last of all said.
+    expect(words(last.body).lastIndexOf("Only Mondays.")).toBeGreaterThan(words(last.body).indexOf("Is it open?"));
+  });
+
+  test("its calls and the strong one's are the same turn's: what went to whom, and when, is counted", async () => {
+    const meter = new TurnMeter("asked", "planner");
+    await answered({ quick: [toCall(["recall", {}]), toCall(["hand_over", { why: "More." }])], strong: [say("It is.")] }, { request: { meter } });
+    const feel = meter.done("done");
+    expect(feel.calls.map((c) => [c.model, c.ended])).toEqual([["deepseek/quick", "calls"], ["deepseek/quick", "calls"], ["deepseek/strong", "words"]]);
+    expect(feel.tools.map((t) => t.name)).toEqual(["recall"]);
+  });
+
+  test("with no tools at all it may still hand over; without a front nothing changes", async () => {
+    const none = await answered({ quick: [toCall(["hand_over", { why: "More." }])], strong: [say("It is.")] }, { request: { tools: undefined } });
+    expect(none.kinds).toEqual(["model deepseek/quick", "model deepseek/strong", "text It is.", "done deepseek/strong"]);
+    const plain = await answered({ strong: [say("It is.")] }, { request: { front: undefined } });
+    expect(plain.sent.map((s) => s.model)).toEqual(["strong"]);
+    expect(toolNames(plain.sent[0]!.body)).not.toContain("hand_over");
+  });
+});

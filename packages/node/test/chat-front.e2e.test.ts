@@ -1,0 +1,185 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type ChatFeelView, type ChatStreamEvent, type RouteName, routes } from "@invincible/core";
+import { foundFleet, LedgerStore } from "@invincible/ledger";
+import { FRONT_GUIDE } from "@invincible/models";
+import type { Capabilities } from "../src/capabilities.ts";
+import { type Daemon, startDaemon } from "../src/daemon.ts";
+import { Home } from "../src/home.ts";
+import { chatTools, LIGHT, TOOLS, type ToolApi } from "../src/tools.ts";
+import { ownWords, toldIn } from "./offered.ts";
+import { freePort } from "./ports.ts";
+
+/*
+ * A message of the owner's in a chat is answered first by the swift role's model, not thinking, which hands it over to the
+ * planner's when it needs more (models' chat-front.test.ts has the handing over itself): end to end over a real node's
+ * HTTP, with stand-in models. When it does, and when it doesn't: what you chose stands.
+ */
+
+const caps: Capabilities = { os: "linux", arch: "x64", hostname: "front", cores: 4, cpu: "test", memoryGb: 8, hasBattery: false, gpu: [], docker: false, vm: { kvm: false, tools: [] }, tools: [], localModels: [], tailscale: null };
+const root = mkdtempSync(join(tmpdir(), "invincible-front-"));
+const home = new Home(join(root, "node"));
+const port = freePort();
+let daemon: Daemon;
+const bodies: any[] = [];
+let script: Partial<Record<string, (() => Response)[]>> = {};
+const frame = (c: object): string => `data: ${JSON.stringify(c)}\n\n`;
+const sse = (...chunks: object[]) => () => new Response(chunks.map(frame).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+const say = (text: string) => sse({ choices: [{ delta: { content: text }, finish_reason: "stop" }] });
+const toCall = (name: string, args: object) => sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: `call_${name}`, function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: "tool_calls" }] });
+const model = Bun.serve({
+  port: 0,
+  hostname: "127.0.0.1",
+  fetch: async (req) => {
+    const body: any = await req.json();
+    bodies.push(body);
+    return (script[body.model]?.shift() ?? say(`${body.model} says so.`))();
+  },
+});
+const call = async (name: RouteName, input?: unknown): Promise<Response> => {
+  const route = routes[name];
+  const response = await fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" }, ...(route.method === "POST" ? { body: JSON.stringify(input ?? {}) } : {}) });
+  expect([name, response.status]).toEqual([name, 200]);
+  return response;
+};
+async function ask(content: string, extra: object = {}, message: object = {}): Promise<ChatStreamEvent[]> {
+  bodies.length = 0;
+  const response = await call("chat", { messages: [{ role: "user", content, ...message }], ...extra });
+  return (await response.text()).split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)) as ChatStreamEvent).filter((e) => e.type !== "usage");
+}
+const asked = () => bodies.map((b) => b.model);
+const textOf = (events: ChatStreamEvent[]) => events.flatMap((e) => (e.type === "text" ? [e.text] : [])).join("");
+
+beforeAll(async () => {
+  const { identity, keystore } = await home.createIdentity("file");
+  const store = new LedgerStore(home.ledgerPath);
+  const fleet = foundFleet(store, identity, { fleetName: "scratch", nodeName: "front" });
+  store.close();
+  home.writeConfig({ v: 1, name: "front", fleet, port, keystore, advertise: "127.0.0.1" });
+  daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, sandboxNetworks: false, backups: false });
+  // (DeepSeek's preset, whose thinking can be turned off, at the stand-in's address.)
+  await call("setProvider", { id: "deepseek", kind: "openai", baseUrl: `http://127.0.0.1:${model.port}/v1` });
+  await call("setRoster", { role: "planner", models: ["deepseek/strong"] });
+  await call("setRoster", { role: "swift", models: ["deepseek/quick"] });
+});
+beforeEach(() => void (script = {}));
+afterAll(async () => {
+  await daemon.stop();
+  model.stop(true);
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("your message is answered first by a quick model", () => {
+  test("in a chat kept or not: the swift role's, not thinking, told what goes first; the planner's isn't asked", async () => {
+    for (const extra of [{}, { save: true }]) {
+      const events = await ask("Good morning.", extra);
+      expect(textOf(events)).toBe("quick says so.");
+      expect(asked()).toEqual(["quick"]);
+      expect(bodies[0].reasoning_effort).toBe("none");
+      expect(toldIn(bodies[0])).toContain(FRONT_GUIDE);
+      expect(events.filter((e) => e.type === "model")).toEqual([{ type: "model", ref: "deepseek/quick" }]);
+    }
+  });
+
+  test("it hands over: the planner's answers, thinking as it does, in the one answer that is kept", async () => {
+    script = { quick: [toCall("hand_over", { why: "It wants a plan." })], strong: [say("Here is the plan.")] };
+    const events = await ask("Plan my week.", { save: true });
+    expect(asked()).toEqual(["quick", "strong"]);
+    expect(bodies[1].reasoning_effort).toBe("high");
+    expect(textOf(events)).toBe("Here is the plan.");
+    const id = (events.find((e) => e.type === "conversation") as { id: string }).id;
+    const { conversation } = (await (await call("conversation", { id })).json()) as { conversation: { messages: { role: string; content: string; model: string | null }[] } };
+    expect(conversation.messages.map((m) => [m.role, m.content])).toEqual([["user", "Plan my week."], ["assistant", "Here is the plan."]]);
+    expect(conversation.messages[1]!.model).toBe("deepseek/strong");
+    const { turns } = (await (await call("chatFeel", { limit: 1 })).json()) as ChatFeelView;
+    expect(turns[0]!.calls.map((c) => c.model)).toEqual(["deepseek/quick", "deepseek/strong"]);
+  });
+
+  test("work is the planner's: an agent's task it would give is handed over with it, through use_tool as by its own name", async () => {
+    for (const given of [toCall("use_tool", { name: "team_give", input: { goal: "Build it." } }), toCall("team_give", { goal: "Build it." }), toCall("use_tool", { name: "sandbox_run", input: { command: "true" } })]) {
+      script = { quick: [given], strong: [say("I'd ask Ada.")] };
+      const events = await ask("Have it built.");
+      expect(asked()).toEqual(["quick", "strong"]);
+      expect(events.some((e) => e.type === "tool")).toBe(false);
+      expect(textOf(events)).toBe("I'd ask Ada.");
+    }
+  });
+
+  test("it looks for itself, and keeps what you tell it", async () => {
+    script = { quick: [toCall("recall", { query: "harbour" }), toCall("remember", { text: "The harbour opens at nine." }), say("Kept.")] };
+    const events = await ask("The harbour opens at nine: remember it.");
+    expect(asked()).toEqual(["quick", "quick", "quick"]);
+    expect(events.filter((e) => e.type === "tool_result").map((e) => (e.type === "tool_result" ? [e.name, e.ok] : []))).toEqual([["recall", true], ["remember", true]]);
+    expect(daemon.store.recall("harbour nine", 5).map((m) => [m.text, m.trust])).toContainEqual(["The harbour opens at nine.", "agent"]);
+  });
+
+  test("what you chose stands: a model, a role, how hard to think, the planner's level pinned; and a run's call is never a quick one's", async () => {
+    await ask("Good morning.", { model: "deepseek/strong" });
+    expect(asked()).toEqual(["strong"]);
+    await ask("Good morning.", { role: "engineer", tools: false });
+    expect(asked()).not.toContain("quick");
+    await ask("Good morning.", {}, { effort: "max" });
+    expect(asked()).toEqual(["strong"]);
+    expect(bodies[0].reasoning_effort).toBe("max");
+    await ask("Good morning.", { tools: false });
+    expect(asked()).toEqual(["strong"]);
+    await call("setRosterEffort", { role: "planner", effort: "high" });
+    await ask("Good morning.");
+    expect(asked()).toEqual(["strong"]);
+    await call("setRosterEffort", { role: "planner", effort: "auto" });
+    await ask("Good morning.");
+    expect(asked()).toEqual(["quick"]);
+    // The swift role's own level, where you pinned one.
+    await call("setRosterEffort", { role: "swift", effort: "low" });
+    await ask("Good morning.");
+    expect(bodies[0].reasoning_effort).toBe("low");
+    await call("setRosterEffort", { role: "swift", effort: "auto" });
+  });
+
+  test("a queued message's turn is quick too; what comes back by itself is the planner's", async () => {
+    const events = await ask("Good morning.", { save: true });
+    const id = (events.find((e) => e.type === "conversation") as { id: string }).id;
+    bodies.length = 0;
+    await call("queueMessage", { conversation: id, text: "And again." });
+    for (let i = 0; i < 200 && (daemon.turns.running().length || bodies.length === 0); i++) await Bun.sleep(10);
+    expect(asked()).toEqual(["quick"]);
+    expect(ownWords(bodies[0].messages.at(-1).content)).toBe("And again.");
+    // A look of its own, come.
+    daemon.chats.lookAdd({ conversation: id, at: Date.now() - 1000, note: "Is it up?", zone: "UTC", by: { kind: "admin", device: "test" }, held: null });
+    bodies.length = 0;
+    daemon.looks.tick();
+    for (let i = 0; i < 200 && (daemon.turns.running().length || bodies.length === 0); i++) await Bun.sleep(10);
+    expect(asked()).toEqual(["strong"]);
+  });
+
+  test("a swift role whose model can't answer leaves the answer the planner's, and says nothing of it", async () => {
+    await call("setRoster", { role: "swift", models: ["ollama/*", "nowhere/quick"] });
+    const events = await ask("Good morning.");
+    expect(asked()).toEqual(["strong"]);
+    expect(events.some((e) => e.type === "fallback")).toBe(false);
+    await call("setRoster", { role: "swift", models: ["deepseek/quick"] });
+  });
+});
+
+describe("what a quick model may run", () => {
+  const api: ToolApi = { call: async <T,>() => ({}) as T, bytes: async () => ({ bytes: new Uint8Array(), type: "" }) };
+  const tools = chatTools(TOOLS, api, String, { few: true, reads: (connector, tool) => connector === "mail" && tool === "search" });
+  const light = (name: string, input: object = {}) => tools.light!({ id: "x", name, input });
+
+  test("what only looks, and what keeps something for you; nothing that plans, codes, gives or steers work, or commits to anything", () => {
+    const run = TOOLS.map((t) => t.name).filter((name) => light(name));
+    expect(run.sort()).toEqual([...TOOLS.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name), ...LIGHT].sort());
+    for (const name of ["team_give", "team_recruit", "team_message", "team_steer", "team_merge", "team_outcome", "team_stop", "sandbox_run", "sandbox_exec", "sandbox_destroy", "computer", "mac", "loop_draft", "skill_write", "outside_give", "connector_call"]) expect([name, light(name)]).toEqual([name, false]);
+    expect(light("find_tool")).toBe(true);
+    expect(light("vault_read")).toBe(false);
+  });
+
+  test("a connector's read, as it was installed; never a call that changes something, or one it can't tell", () => {
+    expect(light("connector_call", { connector: "mail", tool: "search" })).toBe(true);
+    for (const input of [{ connector: "mail", tool: "send" }, { connector: "bank", tool: "search" }, {}, { connector: 7, tool: "search" }]) expect(light("connector_call", input)).toBe(false);
+    expect(light("use_tool", { name: "team_give", input: {} })).toBe(false);
+    expect(light("use_tool", { name: "ledger", input: {} })).toBe(true);
+  });
+});

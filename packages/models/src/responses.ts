@@ -84,7 +84,7 @@ export function openAIResponsesConversation(input: CompletionInput): Conversatio
   }
   // How hard it thinks: the level the newest message that says one says, else the call's (OpenAI takes a level on each
   // request; the primary's five are the five GPT-6.2 Astra takes).
-  const effort = () => input.messages.findLast((m) => m.role === "user" && m.effort)?.effort ?? input.effort;
+  const effort = () => input.messages.findLast((m) => m.role === "user" && m.effort)?.effort ?? (input.effort === "none" ? "low" : input.effort);
   let last = "";
   /** The last turn ended whole and isn't in `items` yet (a message arriving now follows it). */
   let finalPending = false;

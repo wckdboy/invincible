@@ -38,6 +38,8 @@ test("a turn reads as one row: when its first call left, the first byte, the fir
     reasoning: 100,
     tools: [{ name: "team", ms: 180, ok: true }],
   });
+  // A quick model's that handed over names both.
+  expect(feelRow(turn({ calls: [{ ...turn().calls[0]!, model: "stand-in/quick" }, turn().calls[1]!] })).model).toBe("stand-in/quick → stand-in/m");
   // One that never reached a model, and one whose provider counted nothing: unknown, never 0.
   expect(feelRow(turn({ calls: [], tools: [], word: null, state: "error" }))).toMatchObject({ model: null, sent: null, byte: null, word: null, rounds: 0, firstInput: null, mostInput: null, cached: null });
   expect(feelRow(turn({ calls: [{ ...turn().calls[0]!, usage: null }] }))).toMatchObject({ rounds: 1, firstInput: null, mostInput: null, cached: null, output: 0 });

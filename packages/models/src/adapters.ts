@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { ChatMessage, Usage } from "@invincible/core";
 import { askedOf } from "./plain-answers.ts";
-import type { Effort } from "./roster.ts";
+import type { CallEffort } from "./roster.ts";
 import { conversationSession, effortOf, keyHeaders, preset, type ResolvedProvider, selfHeaders, withoutRedirects } from "./providers.ts";
 
 export interface CompletionInput {
@@ -14,7 +14,7 @@ export interface CompletionInput {
    */
   context?: string;
   messages: ModelMessage[];
-  effort: Effort;
+  effort: CallEffort;
   signal?: AbortSignal;
   fetch?: typeof fetch;
   /** Pictures that go with the last user message, for a model that sees: data, never instructions. */
@@ -263,7 +263,7 @@ export function anthropicConversation(input: CompletionInput): Conversation {
   // beginning stays the same from turn to turn; a later message that says another is preceded by a system message
   // saying so (no words, only the level), which holds from there on. A model or an endpoint that can't take that
   // thinks at the first level throughout: changing the call's own level would start the cache again each time.
-  const effort = input.messages.find((m) => m.role === "user")?.effort ?? input.effort;
+  const effort = input.messages.find((m) => m.role === "user")?.effort ?? (input.effort === "none" ? "low" : input.effort);
   const inside = firstParty && EFFORT_INSIDE.test(input.model);
   let level = effort;
   // An answer that called the caller's tools goes back with its thinking and signatures, to this model alone (Claude

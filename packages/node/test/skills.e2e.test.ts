@@ -173,6 +173,8 @@ beforeAll(async () => {
   daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, loopIntervalMs: 60_000, docker: docker.runner, measure, slotWaitMs: 4_000, archiveIntervalMs: false, fetch: outbound });
   await call("setProvider", { id: "stand-in", kind: "openai", baseUrl: `http://127.0.0.1:${models.port}/v1` });
   for (const role of ["planner", "reviewer", "engineer", "swift"]) await call("setRoster", { role, models: ["stand-in/m"] });
+  // (Its level pinned, the planner's model answers itself: one of the swift role's answering first is chat-front.e2e's to check.)
+  await call("setRosterEffort", { role: "planner", effort: "high" });
 });
 
 afterAll(async () => {

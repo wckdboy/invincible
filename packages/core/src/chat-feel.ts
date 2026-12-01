@@ -85,7 +85,7 @@ export interface FeelRow {
   at: number;
   how: FeelHow;
   state: ChatFeel["state"];
-  /** The model of its last call; null: none was asked. */
+  /** The models asked, in their order (a quick one, then the one it handed over to); null: none was. */
   model: string | null;
   /** From your message to the first call's leaving (this node's own share), its first byte, the first word, the end. */
   sent: number | null;
@@ -112,7 +112,7 @@ export function feelRow(turn: ChatFeel): FeelRow {
     at: turn.at,
     how: turn.how,
     state: turn.state,
-    model: turn.calls.at(-1)?.model ?? null,
+    model: [...new Set(turn.calls.map((c) => c.model))].join(" → ") || null,
     sent: first?.sent ?? null,
     byte: turn.calls.find((c) => c.byte !== null)?.byte ?? null,
     word: turn.word,

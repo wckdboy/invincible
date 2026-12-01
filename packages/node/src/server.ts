@@ -178,7 +178,7 @@ import {
   ssoEnrolledNoticeKey,
 } from "@invincible/core";
 import { AGENTS, acpDriver, ENGRAM_PROBE, ENGRAM_VERSION, agentCleanupCommand, chooseAgentModels, endLeftovers, sweepLeftovers, engramFound, checkModel, eyesForVm, clip, type Trip, tellsAfter, tripOf } from "@invincible/agents";
-import { CATALOG, clientMetadata, isEmbeddingModel, roleModels, ROLES, workRole, chat, decide, DecisionError, GatewayTokens, installedConnector, installedConnectors, keyState, type OAuthEndpoints, handleGateway, ISSUER_CALLBACK, offeredModels, originOf, parseRef, planOf, PLAN_PROVIDERS, PRESETS, preset, providerRecord, providerViews, resolveProvider, roster, SIGN_INS, signIn, signInWindowsOf, windowsOf, choreRole, Steering, countable, paidFor, nowLine, PRIMARY_NAME, Pacer, TurnMeter } from "@invincible/models";
+import { CATALOG, clientMetadata, isEmbeddingModel, roleModels, ROLES, workRole, chat, decide, DecisionError, GatewayTokens, installedConnector, installedConnectors, keyState, type OAuthEndpoints, handleGateway, ISSUER_CALLBACK, offeredModels, originOf, parseRef, planOf, PLAN_PROVIDERS, PRESETS, preset, providerRecord, providerViews, resolveProvider, roster, SIGN_INS, signIn, signInWindowsOf, windowsOf, choreRole, Steering, countable, paidFor, nowLine, pinnedEffort, PRIMARY_NAME, Pacer, TurnMeter } from "@invincible/models";
 import { answerPush, answerSync, PairingError, type PairingHost, peerOf, signedFetch, signedPost, type SyncEngine } from "@invincible/link";
 import { type Device, enrollDevice, type HandoffGrantRecord, isFullNode, type LedgerStore, revokeDevice, type SecretInfo, type Vault } from "@invincible/ledger";
 import { DESKTOP_IMAGE, HARDWARE_IMAGE, type LedgerEntryInput, remakeAsk, SandboxError, type SandboxStream, STREAM_LINE_LIMIT, TEAM_LEASE_MINUTES } from "@invincible/sandbox";
@@ -2303,7 +2303,7 @@ export function createApp(ctx: AppContext) {
     // The archive's most relevant entries, fenced as data: with tools by default; runs ask for it at their start.
     const fromArchive = yours && (wantArchive ?? wantTools !== false) && asked.role === "user";
     // What it is about, for the archive and its skills: the question, or `about` when the last message holds more (a room's answer).
-    return { request, wantTools, kept, messages, asked, recallFor, project, known, stable, stableWith, beside, fromArchive, attempt, run, topic: about ?? said(asked), story, zone: clockZone, meter };
+    return { request, wantTools, kept, messages, asked, recallFor, project, known, stable, stableWith, beside, fromArchive, attempt, run, topic: about ?? said(asked), story, zone: clockZone, meter, how };
   }
 
   /**
@@ -2381,10 +2381,14 @@ export function createApp(ctx: AppContext) {
    * instead of a request's, so nothing about it depends on a connection.
    */
   function turnSpec(ready: ReturnType<typeof prepareAnswer>, p: Principal, opts: { held?: LookHeld | null } = {}): TurnSpec {
-    const { request, messages, asked, project, fromArchive, kept, topic, zone, meter } = ready;
+    const { request, messages, asked, project, fromArchive, kept, topic, zone, meter, how } = ready;
     let stable = ready.stable;
     const agent = primaryFor(p);
     const role = request.role ?? "planner";
+    // A message of yours in a chat is answered first by a quick model (the swift role's), which hands it over when it needs
+    // more (chat's `front`); but as you say where you said: a model or a role you chose, how hard to think, or a level you
+    // pinned the planner's role to. What comes back to it by itself (a look, a room) is the planner's.
+    const quickFirst = (how === "asked" || how === "queued") && role === "planner" && !request.model && !request.coding && !asked.effort && pinnedEffort(ctx.store, "planner") === null;
     const waits: TurnSpec["waits"] = { actions: [], secrets: [] };
     const calls = new TurnToolCalls();
     return {
@@ -2405,6 +2409,7 @@ export function createApp(ctx: AppContext) {
         // runs in its own scope (tool-calls.ts): how it's going comes into this turn, and it may be stopped alone.
         const tools = chatTools(toolsIn(agent, kept), noting(inProcess(agent, signal), waits, { conversation: kept?.id ?? null, by: byOf(p), zone }), explain, {
           few: true,
+          reads: (connector, tool) => installedConnector(ctx.store, connector)?.tools[tool]?.class === "read",
           ...(project ? { tag: `project:${project.id}` } : {}),
           ...(opts.held ? { held: opts.held } : {}),
           calls,
@@ -2471,7 +2476,7 @@ export function createApp(ctx: AppContext) {
             }
           }
           // What your messages carry is read now, as the model is given them (uploads.ts).
-          for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(messages, ctx.uploads), tools, context, beside, signal, steering, meter }))) {
+          for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(messages, ctx.uploads), tools, context, beside, signal, steering, meter, ...(quickFirst ? { front: { role: "swift" } } : {}) }))) {
             keepStep(shown, event);
             if (event.type === "done") state = "done";
             else if (event.type === "error" && !signal.aborted) state = "error";

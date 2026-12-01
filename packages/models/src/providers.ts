@@ -302,6 +302,9 @@ export const PRESETS: ProviderPreset[] = [
 
 export const preset = (id: string): ProviderPreset | undefined => PRESETS.find((p) => p.id === id);
 
+/** The word a provider takes for no thinking at all, where its docs give one (DeepSeek's: "none" disables thinking mode). */
+const NO_THINKING: ReadonlyMap<ProviderPreset["effort"], string> = new Map([[preset("deepseek")!.effort, "none"]]);
+
 /** Thinking levels from least to most, in the words providers use: the primary's five among them. */
 const EFFORT_SCALE = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -310,9 +313,10 @@ const EFFORT_SCALE = ["none", "minimal", "low", "medium", "high", "xhigh", "max"
  * its value for the level (one level for all its models, or the model's own: the lowest at or above the one asked for,
  * else its highest). Null where it takes none (the provider, or this model of it): asked with no level.
  */
-export function effortOf(spec: ProviderPreset["effort"], model: string, level: ThinkingEffort): { field: string; value: string } | null {
+export function effortOf(spec: ProviderPreset["effort"], model: string, level: ThinkingEffort | "none"): { field: string; value: string } | null {
   if (!spec) return null;
-  if (spec.levels) return { field: spec.field, value: spec.levels[level] };
+  // (Not at all, in the word of a provider that takes one for it; else the least it takes.)
+  if (spec.levels) return { field: spec.field, value: level === "none" ? (NO_THINKING.get(spec) ?? spec.levels.low) : spec.levels[level] };
   const takes = (spec.models?.[model] ?? []).filter((value) => EFFORT_SCALE.includes(value));
   if (!takes.length) return null;
   const asked = EFFORT_SCALE.indexOf(level);
