@@ -46,14 +46,17 @@ function editorVm(dialog: number, write: number): BenchVm {
 test("a scripted way counts the task's own commands, the same however long the bench waits for the page or the saved file: never its polls or its checks", async () => {
   // Settings, the naive way: ctrl+l, the address, Return, its one look for the font size select, the click and Down
   // Return. Fast (found and saved at once) and slow (two polls for the page, three for Preferences): six both times.
-  const fast = await runTask(settingsVm(0, 0), "settings", "naive", 1);
-  const slow = await runTask(settingsVm(2, 3), "settings", "naive", 2);
+  // (The four wait beside each other, each on a VM of its own.)
+  const [settings, editor] = [
+    Promise.all([runTask(settingsVm(0, 0), "settings", "naive", 1), runTask(settingsVm(2, 3), "settings", "naive", 2)]),
+    Promise.all([runTask(editorVm(0, 0), "editor", "naive", 1), runTask(editorVm(3, 2), "editor", "naive", 2)]),
+  ];
+  const [fast, slow] = await settings;
   expect([fast.pass, slow.pass]).toEqual([true, true]);
   expect([fast.commands, slow.commands]).toEqual([6, 6]);
   // The editor, the naive way: its look for the editor, the click, the text, ctrl+s, its look for Save As, the path
   // and Return. The bench's own (whether the editor is there, its start, its reads of the file) are none of them.
-  const quick = await runTask(editorVm(0, 0), "editor", "naive", 1);
-  const late = await runTask(editorVm(3, 2), "editor", "naive", 2);
+  const [quick, late] = await editor;
   expect([quick.pass, late.pass]).toEqual([true, true]);
   expect([quick.commands, late.commands]).toEqual([7, 7]);
 }, 30_000);
