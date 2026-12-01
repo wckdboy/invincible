@@ -95,6 +95,10 @@ const DOORS: readonly (readonly [RouteName, (words: string) => unknown])[] = [
   ["draftLoop", run],
   ["setConnector", (w) => ({ id: "shop", manifest: { id: "shop", label: "Shop", origin: "https://shop.example.test", tools: { look: { description: w, method: "GET", path: "/", class: "read" } } } })],
   ["decide", (w) => ({ state: w, questions: { which: { type: "noul", instructions: "Which?" } } })],
+  // (What another node would be handed: its goal, its title and its gates.)
+  ["handTask", (w) => ({ node: "beta", goal: w })],
+  ["handTask", (w) => ({ node: "beta", goal: "Tidy it.", title: w.slice(0, 200) })],
+  ["handTask", (w) => ({ node: "beta", goal: "Tidy it.", gates: ["true", w] })],
 ];
 
 describe("a key with what is never drawn between its characters, at the routes", () => {

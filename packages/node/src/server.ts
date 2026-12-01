@@ -5994,6 +5994,8 @@ export function createApp(ctx: AppContext) {
     },
     handTask: (input, p) => {
       ownerOnly(p);
+      // (Its words leave this node, for another's agents and its models: no keys in them.)
+      guardAgainstSecrets(input.goal, input.title ?? "", ...(input.gates ?? []));
       return handErrors(() => {
         const node = resolveNode(input.node);
         if (node.id === ctx.identity.id) throw new HttpError(400, "that is this node: give the task to its agents here (invincible give, or the agents' page)");
