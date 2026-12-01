@@ -74,6 +74,8 @@ export interface ConnectScreenOptions {
   error?: string;
   /** The sign-in under way in this browser, if any (renderConnect reads it). */
   pending?: PendingSso | null;
+  /** An app sent you here to be allowed, which waits until this browser is in. */
+  app?: boolean;
   /** Override top-level redirect in tests. */
   navigate?: (url: string) => void;
 }
@@ -706,6 +708,7 @@ export function renderConnectScreen(
 
   const screen = solo(
     hero(heading, lede),
+    options.app ? callout("info", "Sign this browser in first, here. Then you're asked what the app may do, if anything.", { title: "An app asks to connect to this node" }) : null,
     note === "pair-this-app"
       ? callout(
           "info",

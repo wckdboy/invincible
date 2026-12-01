@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { AppRequestView } from "@invincible/core";
-import { consentOf, endsWords, Held, keepConsent, leave, preselected, returnsWords, scopeWords, takeConsent } from "./apps.ts";
+import { consentOf, endsWords, Held, keepConsent, keptConsent, leave, preselected, returnsWords, scopeWords, takeConsent } from "./apps.ts";
 
 /*
  * The consent page's helpers (views/apps.ts): the address the node sends your browser to, the request kept while you sign
@@ -30,10 +30,11 @@ describe("the consent page's address", () => {
 describe("kept while you sign in", () => {
   test("taken once, and only while the node keeps it waiting", () => {
     keepConsent(ID);
-    expect(takeConsent()).toBe(ID);
-    expect(takeConsent()).toBeNull();
+    // (Looked at, as the page you sign in at does to say an app waits, it is still there to take.)
+    expect([keptConsent(), keptConsent(), takeConsent()]).toEqual([ID, ID, ID]);
+    expect([keptConsent(), takeConsent()]).toEqual([null, null]);
     keepConsent(ID);
-    expect(takeConsent(Date.now() + 10 * 60_000 + 1)).toBeNull();
+    expect([keptConsent(Date.now() + 10 * 60_000 + 1), takeConsent(Date.now() + 10 * 60_000 + 1), keptConsent()]).toEqual([null, null, null]);
     kept.set("invincible.app-consent", JSON.stringify({ request: "javascript:alert(1)", at: Date.now() }));
     expect(takeConsent()).toBeNull();
   });

@@ -13,7 +13,7 @@ import { isShare, readShare } from "./lib/share.ts";
 import { namePrimary } from "./lib/primary.ts";
 import { syncPush, takeDownWithdrawn } from "./views/notifications.ts";
 import { preloadTerminal } from "./views/terminal.ts";
-import { consentOf, keepConsent, renderAppConsent, takeConsent } from "./views/apps.ts";
+import { consentOf, keepConsent, keptConsent, renderAppConsent, takeConsent } from "./views/apps.ts";
 
 /*
  * Boot: secure context → device key → (pairing | welcome | the app).
@@ -134,7 +134,7 @@ async function boot(): Promise<void> {
     // Easy Connect (SSO discovery + pasted invite): lazy-loaded with /pair.js; falls back to static welcome if offline.
     try {
       const { renderConnect } = (await import(PAIR_MODULE)) as typeof import("./pair.ts");
-      await renderConnect(root, identity, { onInvite, onConnected: () => void boot() });
+      await renderConnect(root, identity, { onInvite, onConnected: () => void boot() }, { app: keptConsent() !== null });
     } catch {
       renderWelcome(root, identity, onInvite);
     }

@@ -37,16 +37,26 @@ export function keepConsent(request: string): void {
   }
 }
 
-/** The request kept, taken once, if it is still young enough to be waiting; else null. */
-export function takeConsent(now = Date.now()): string | null {
+/** The request kept, if it is still young enough to be waiting; else null. */
+export function keptConsent(now = Date.now()): string | null {
   try {
     const raw = localStorage.getItem(CONSENT_KEPT);
-    localStorage.removeItem(CONSENT_KEPT);
     const kept = raw ? (JSON.parse(raw) as { request?: unknown; at?: unknown }) : null;
     return kept && typeof kept.request === "string" && typeof kept.at === "number" && now - kept.at < CONSENT_KEPT_MS ? consentOf(`#/apps/allow/${kept.request}`) : null;
   } catch {
     return null;
   }
+}
+
+/** The same, taken once. */
+export function takeConsent(now = Date.now()): string | null {
+  const kept = keptConsent(now);
+  try {
+    localStorage.removeItem(CONSENT_KEPT);
+  } catch {
+    /* no storage: nothing was kept */
+  }
+  return kept;
 }
 
 const SHORT: Record<AppScopeName, string> = {
