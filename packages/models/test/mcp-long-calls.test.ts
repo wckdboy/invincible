@@ -15,14 +15,13 @@ import { callMcpTool, type McpProgress, taskPace } from "../src/mcp-connectors.t
 
 let upstream: ReturnType<typeof Bun.serve>;
 const sessions = new Map<string, WebStandardStreamableHTTPServerTransport>();
-const heard: { method: string; name: string | null; at: number; params: Record<string, unknown> }[] = [];
 let stoppedAt2025 = false;
-/** What a 2025 server that keeps no session is asked. */
-const statelessHeard: string[] = [];
-/** Called once `forever` has begun at its server. */
-let begun: () => void = () => {};
+/** What a 2025 server that keeps no session is asked, by its path. (Each test asks at a path of its own: their waits pass beside each other.) */
+const statelessHeard: Record<string, string[]> = {};
+/** Called once `forever` has begun at its server, by the path it was asked at. */
+const begun: Record<string, () => void> = {};
 
-function legacy(): McpServer2025 {
+function legacy(path: string): McpServer2025 {
   const server = new McpServer2025({ name: "builder", version: "1.0.0" });
   server.registerTool("build", { description: "Builds, saying how far it's got." }, async (extra) => {
     for (let step = 1; step <= 4; step++) {
@@ -32,16 +31,26 @@ function legacy(): McpServer2025 {
     return { content: [{ type: "text", text: "built" }] };
   });
   server.registerTool("forever", { description: "Never ends." }, async (extra) => {
-    await new Promise<void>((done) => (extra.signal.addEventListener("abort", () => ((stoppedAt2025 = true), done())), begun()));
+    await new Promise<void>((done) => (extra.signal.addEventListener("abort", () => ((stoppedAt2025 = true), done())), begun[path]?.()));
     return { content: [{ type: "text", text: "stopped" }] };
   });
   return server;
 }
 
-/** A 2026 server whose `report` tool answers with a task: working, then a question for you, then done (or as `plan` says). */
-const plan: { never?: boolean; fails?: boolean; garbled?: unknown; pace?: number } = {};
-const tasks = new Map<string, { polls: number; answered: unknown; cancelled: boolean }>();
-function modern(body: { id: number; method: string; params?: Record<string, unknown> }): Record<string, unknown> {
+/** A 2026 server, by its path, whose `report` tool answers with a task: working, then a question for you, then done (or as `plan` says); and what it heard. */
+interface Plan {
+  never?: boolean;
+  fails?: boolean;
+  garbled?: unknown;
+  pace?: number;
+}
+const servers = new Map<string, { plan: Plan; tasks: Map<string, { polls: number; answered: unknown; cancelled: boolean }>; heard: { method: string; name: string | null; at: number; params: Record<string, unknown> }[] }>();
+function server(path: string, plan: Plan = {}) {
+  const made = { plan, tasks: new Map(), heard: [] };
+  servers.set(path, made);
+  return servers.get(path)!;
+}
+function modern({ plan, tasks }: { plan: Plan; tasks: Map<string, { polls: number; answered: unknown; cancelled: boolean }> }, body: { id: number; method: string; params?: Record<string, unknown> }): Record<string, unknown> {
   const done = (result: Record<string, unknown>) => ({ jsonrpc: "2.0", id: body.id, result: { resultType: "complete", ...result } });
   if (body.method === "server/discover") {
     return done({ supportedVersions: ["2026-07-28"], capabilities: { tools: {}, extensions: { "io.modelcontextprotocol/tasks": {} } }, _meta: { "io.modelcontextprotocol/serverInfo": { name: "reports", version: "1.0.0" } }, ttlMs: 0, cacheScope: "private" });
@@ -70,16 +79,17 @@ beforeAll(() => {
     hostname: "127.0.0.1",
     async fetch(req) {
       const path = new URL(req.url).pathname;
-      if (path === "/new") {
+      const at = servers.get(path);
+      if (at) {
         const body = (await req.json()) as { id: number; method: string; params?: Record<string, unknown> };
-        heard.push({ method: body.method, name: req.headers.get("mcp-name"), at: performance.now(), params: body.params ?? {} });
+        at.heard.push({ method: body.method, name: req.headers.get("mcp-name"), at: performance.now(), params: body.params ?? {} });
         if (body.id === undefined) return new Response(null, { status: 202 });
-        return Response.json(modern(body));
+        return Response.json(modern(at, body));
       }
-      if (path === "/stateless") {
-        statelessHeard.push(((await req.clone().json().catch(() => ({}))) as { method?: string }).method ?? req.method);
+      if (path.startsWith("/stateless")) {
+        (statelessHeard[path] ??= []).push(((await req.clone().json().catch(() => ({}))) as { method?: string }).method ?? req.method);
         const each = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-        await legacy().connect(each);
+        await legacy(path).connect(each);
         return each.handleRequest(req);
       }
       // (Keeping its sessions, as a 2025 server that can be told a call was stopped does: it hears it in the call's session.)
@@ -88,7 +98,7 @@ beforeAll(() => {
       if (!transport) {
         const made: WebStandardStreamableHTTPServerTransport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: () => crypto.randomUUID(), onsessioninitialized: (sid) => void sessions.set(sid, made) });
         transport = made;
-        await legacy().connect(transport);
+        await legacy(path).connect(transport);
       }
       return transport.handleRequest(req);
     },
@@ -100,7 +110,7 @@ const manifest = (path: string) => ({ id: "reports", label: "Reports", origin: `
 const call = (remote: string): BuiltMcpCall => ({ kind: "mcp", remote, args: {}, class: "read", target: `mcp ${remote}` }) as BuiltMcpCall;
 const vault = {} as Vault;
 
-describe("a long call", () => {
+describe.concurrent("a long call", () => {
   test("that says how it's going: shown so, and its time starts again each time it does", async () => {
     const said: McpProgress[] = [];
     const result = await callMcpTool({ vault, timeoutMs: 2_500, progress: (p) => said.push(p) }, manifest("/old"), call("build"));
@@ -112,7 +122,7 @@ describe("a long call", () => {
 
   test("stopped by you: its server hears it, and the answer says so", async () => {
     const stop = new AbortController();
-    begun = () => stop.abort(new Error("you stopped it"));
+    begun["/old"] = () => stop.abort(new Error("you stopped it"));
     const result = await callMcpTool({ vault, signal: stop.signal }, manifest("/old"), call("forever"));
     expect(result).toMatchObject({ ok: false, body: "Stopped by you before Reports answered." });
     const end = Date.now() + 10_000;
@@ -121,7 +131,7 @@ describe("a long call", () => {
   }, 20_000);
 });
 
-describe("a long call at a server that keeps no session", () => {
+describe.concurrent("a long call at a server that keeps no session", () => {
   /** A network on which the notice that a call was stopped takes `ms` to leave. */
   const slow = (ms: number) =>
     (async (url: string | URL | Request, init?: RequestInit) => {
@@ -134,32 +144,30 @@ describe("a long call at a server that keeps no session", () => {
 
   test("stopped by you, or out of time: its server hears it, however long the notice takes to leave", async () => {
     const stop = new AbortController();
-    begun = () => stop.abort(new Error("you stopped it"));
-    expect(await callMcpTool({ vault, signal: stop.signal, fetch: slow(300) }, manifest("/stateless"), call("forever"))).toMatchObject({ ok: false });
-    expect(statelessHeard.filter((m) => m !== "GET")).toEqual(["server/discover", "initialize", "notifications/initialized", "tools/call", "notifications/cancelled"]);
-    begun = () => {};
-    statelessHeard.length = 0;
-    expect(await callMcpTool({ vault, timeoutMs: 1_000, fetch: slow(300) }, manifest("/stateless"), call("forever"))).toMatchObject({ ok: false });
-    expect(statelessHeard.at(-1)).toBe("notifications/cancelled");
+    begun["/stateless/stopped"] = () => stop.abort(new Error("you stopped it"));
+    expect(await callMcpTool({ vault, signal: stop.signal, fetch: slow(300) }, manifest("/stateless/stopped"), call("forever"))).toMatchObject({ ok: false });
+    expect(statelessHeard["/stateless/stopped"]!.filter((m) => m !== "GET")).toEqual(["server/discover", "initialize", "notifications/initialized", "tools/call", "notifications/cancelled"]);
+    expect(await callMcpTool({ vault, timeoutMs: 1_000, fetch: slow(300) }, manifest("/stateless/late"), call("forever"))).toMatchObject({ ok: false });
+    expect(statelessHeard["/stateless/late"]!.at(-1)).toBe("notifications/cancelled");
   }, 20_000);
 
   test("one whose notice never leaves is left to it: your Stop waits on no server", async () => {
     const stop = new AbortController();
     let at = 0;
-    begun = () => ((at = performance.now()), stop.abort(new Error("you stopped it")));
-    expect(await callMcpTool({ vault, signal: stop.signal, fetch: slow(60_000) }, manifest("/stateless"), call("forever"))).toMatchObject({ ok: false });
+    begun["/stateless/never"] = () => ((at = performance.now()), stop.abort(new Error("you stopped it")));
+    expect(await callMcpTool({ vault, signal: stop.signal, fetch: slow(60_000) }, manifest("/stateless/never"), call("forever"))).toMatchObject({ ok: false });
     expect(performance.now() - at).toBeLessThan(8_000);
   }, 20_000);
 });
 
-describe("a task (MCP 2026-07-28's tasks extension)", () => {
+describe.concurrent("a task (MCP 2026-07-28's tasks extension)", () => {
   test("asked about until it ends, no more than once a second, each ask naming it; its question asked of you; its result the call's", async () => {
-    heard.length = 0;
+    const { heard } = server("/new/asked");
     const said: McpProgress[] = [];
     const asked: unknown[] = [];
     const result = await callMcpTool(
       { vault, timeoutMs: 5_000, progress: (p) => said.push(p), elicit: async (params) => (asked.push(params), { action: "accept", content: { place: "the board" } }) },
-      manifest("/new"),
+      manifest("/new/asked"),
       call("report"),
     );
     expect(result).toMatchObject({ ok: true, body: "report sent to the board" });
@@ -175,55 +183,39 @@ describe("a task (MCP 2026-07-28's tasks extension)", () => {
   }, 30_000);
 
   test("one that fails says why; the pace follows the server within 1 to 30 s", async () => {
-    plan.fails = true;
-    try {
-      expect(await callMcpTool({ vault }, manifest("/new"), call("report"))).toMatchObject({ ok: false, body: "Reports's task failed: the printer is on fire" });
-    } finally {
-      plan.fails = false;
-    }
+    server("/new/fails", { fails: true });
+    expect(await callMcpTool({ vault }, manifest("/new/fails"), call("report"))).toMatchObject({ ok: false, body: "Reports's task failed: the printer is on fire" });
     expect([taskPace(10, 2000), taskPace(5000, 2000), taskPace(120_000, 2000), taskPace(undefined, 2000), taskPace(undefined, 29_000)]).toEqual([1000, 5000, 30_000, 3000, 30_000]);
   }, 30_000);
 
   test("the wait between asks is the node's own, never the server's silence: a pace longer than the call's clock doesn't cut it off", async () => {
-    plan.pace = 2_500;
-    try {
-      expect(await callMcpTool({ vault, timeoutMs: 2_000, elicit: async () => ({ action: "accept", content: { place: "the board" } }) }, manifest("/new"), call("report"))).toMatchObject({ ok: true, body: "report sent to the board" });
-    } finally {
-      delete plan.pace;
-    }
+    server("/new/pace", { pace: 2_500 });
+    expect(await callMcpTool({ vault, timeoutMs: 2_000, elicit: async () => ({ action: "accept", content: { place: "the board" } }) }, manifest("/new/pace"), call("report"))).toMatchObject({ ok: true, body: "report sent to the board" });
   }, 30_000);
 
   test("one that ends with no result a tool gives is said so, never read as one", async () => {
-    try {
-      for (const garbled of [{ content: "nope" }, { content: [{ type: 7 }] }, { content: [null] }, "done", null]) {
-        plan.garbled = garbled;
-        expect(await callMcpTool({ vault }, manifest("/new"), call("report"))).toMatchObject({ ok: false, body: "Reports's task ended with no result a tool gives" });
-      }
-    } finally {
-      delete plan.garbled;
-    }
+    await Promise.all(
+      [{ content: "nope" }, { content: [{ type: 7 }] }, { content: [null] }, "done", null].map(async (garbled, n) => {
+        server(`/new/garbled/${n}`, { garbled });
+        expect(await callMcpTool({ vault }, manifest(`/new/garbled/${n}`), call("report"))).toMatchObject({ ok: false, body: "Reports's task ended with no result a tool gives" });
+      }),
+    );
   }, 30_000);
 
   test("past the longest it is waited for, it is left to go on at the server, and the answer says so", async () => {
-    plan.never = true;
-    heard.length = 0;
-    try {
-      const result = await callMcpTool({ vault, maxWaitMs: 3_000 }, manifest("/new"), call("report"));
-      expect(result.ok).toBe(false);
-      expect(result.body.replace(/task-\d+/, "task-N")).toBe("Reports is still working on it (its task task-N): Invincible stopped waiting after 3 seconds, and the task goes on at the server.");
-      expect(heard.some((h) => h.method === "tasks/cancel")).toBe(false);
-    } finally {
-      plan.never = false;
-    }
+    const { heard } = server("/new/never", { never: true });
+    const result = await callMcpTool({ vault, maxWaitMs: 3_000 }, manifest("/new/never"), call("report"));
+    expect(result.ok).toBe(false);
+    expect(result.body.replace(/task-\d+/, "task-N")).toBe("Reports is still working on it (its task task-N): Invincible stopped waiting after 3 seconds, and the task goes on at the server.");
+    expect(heard.some((h) => h.method === "tasks/cancel")).toBe(false);
   }, 30_000);
 
   test("stopped by you: its server is asked to stop the task", async () => {
-    plan.never = true;
-    heard.length = 0;
+    const { heard } = server("/new/stopped", { never: true });
     const stop = new AbortController();
     const asked = setInterval(() => heard.some((h) => h.method === "tasks/get") && stop.abort(new Error("you stopped it")), 20);
     try {
-      const result = await callMcpTool({ vault, signal: stop.signal }, manifest("/new"), call("report"));
+      const result = await callMcpTool({ vault, signal: stop.signal }, manifest("/new/stopped"), call("report"));
       expect(result).toMatchObject({ ok: false, body: "Stopped by you before Reports answered." });
       const cancel = heard.find((h) => h.method === "tasks/cancel");
       const taskId = String(cancel?.params.taskId);
@@ -231,7 +223,6 @@ describe("a task (MCP 2026-07-28's tasks extension)", () => {
       expect(cancel?.name).toBe(taskId);
     } finally {
       clearInterval(asked);
-      plan.never = false;
     }
   }, 30_000);
 });
