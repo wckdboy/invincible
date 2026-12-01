@@ -3742,7 +3742,8 @@ export function createApp(ctx: AppContext) {
       ranAgain: (task) => {
         const grant = authServer?.grant(task.app!.id);
         if (!grant || !authServer) throw new Error("its grant isn't on this node");
-        authServer.spent(grant, task.budgetUsd ?? 0, "run_again");
+        if (task.app!.began === undefined) authServer.recharge(grant, task.id, task.budgetUsd ?? 0, "run_again");
+        else authServer.spent(grant, task.budgetUsd ?? 0, "run_again");
         apps?.record(grant, "modify", "run_again", "ok", { agent: task.assignee, usd: task.budgetUsd ?? 0 });
       },
       // What a connected app asked of an agent over A2A isn't started once you offer that agent no longer.

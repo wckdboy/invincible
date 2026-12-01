@@ -991,6 +991,19 @@ export class AuthServer {
     return { ok: true, key };
   }
 
+  /**
+   * What was charged under `key`, spent now: it counts on this day, whenever it was charged (and given back, as a task you
+   * declined and took up later was). Charged anew where nothing of it is kept.
+   */
+  recharge(grant: Grant, key: string, usd: number, what: string): void {
+    if (this.db.query("UPDATE oauth_spend SET at = ? WHERE grant_id = ? AND key = ?").run(this.now(), grant.id, key).changes === 0) {
+      if (!(usd > 0)) return;
+      this.db.query("INSERT INTO oauth_spend (grant_id, usd, what, key, at) VALUES (?, ?, ?, ?, ?)").run(grant.id, usd, what.slice(0, 64), key, this.now());
+    }
+    const left = this.left(grant);
+    if (left <= 0) this.opts.onEvent?.({ kind: "limit", grant, usd, left });
+  }
+
   /** What a grant spent after the fact (a turn's model calls, as its provider counted them): kept, and said if it passed its day. */
   spent(grant: Grant, usd: number, what: string): void {
     if (!(usd > 0)) return;

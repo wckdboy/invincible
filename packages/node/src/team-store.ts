@@ -1387,6 +1387,7 @@ export class TeamStore {
       for (const row of rows) {
         const data = untaken(JSON.parse(row.data));
         if (data.rest) data.rest = { count: data.rest.count };
+        if (data.app?.answered && data.app.began === undefined) data.app = { ...data.app, resumed: this.now() };
         this.db.query("UPDATE team_jobs SET status='queued',error=NULL,chain_id=?,data=?,updated_at=? WHERE id=?").run(this.anew(row), JSON.stringify(data), this.now(), row.id);
       }
     })();

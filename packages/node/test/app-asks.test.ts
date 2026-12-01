@@ -410,16 +410,10 @@ describe("work whose answer goes back to the app (answered)", () => {
   test("each run of it after the first is charged to the app's day, as it begins; an app's that reads no answer, and your own, aren't", async () => {
     const { service, store, ask } = answering({ executeTask: async () => ({ verified: false, output: "Not proven." }) });
     const first = ask("First"), plain = ask("Plain", NAMED);
-    const unrun = ask("Unrun");
     for (const task of [first, plain]) service.control({ task: task.id, action: "approve", app: NAMED.id });
-    service.control({ task: unrun.id, action: "stop" });
     service.start();
     await service.settled();
     expect([store.task(first.id)!.status, store.task(plain.id)!.status, charged]).toEqual(["failed", "failed", []]);
-    // (Resumed, declined before it ever ran: its first run, charged as it was asked.)
-    service.control({ task: unrun.id, action: "resume", app: NAMED.id });
-    await service.settled();
-    expect([store.task(unrun.id)!.status, charged]).toEqual(["failed", []]);
     for (const times of [1, 2]) {
       service.control({ task: first.id, action: "resume", app: NAMED.id });
       service.control({ task: plain.id, action: "resume" });
@@ -442,6 +436,53 @@ describe("work whose answer goes back to the app (answered)", () => {
     await after.settled();
     expect([store.task(task.id)!.status, charged]).toEqual(["done", [task.id]]);
     await after.stop();
+  });
+
+  test("nothing of it begins once its app's access has ended: waiting its turn, taken up by you, or by itself after a restart", async () => {
+    let stands = true;
+    const gone = "“Example App”, the app that asked for this, no longer has access, so it isn't started: give the work in your own words.";
+    const { service, store, ran, ask, ended } = answering({ appStands: () => stands });
+    const waits = ask("Waits"), plain = ask("Plain", NAMED);
+    for (const task of [waits, plain]) service.control({ task: task.id, action: "approve", app: NAMED.id });
+    const resumed = ended("failed", "Its gates failed.");
+    service.control({ task: resumed.id, action: "resume", app: NAMED.id });
+    stands = false;
+    service.start();
+    await service.settled();
+    for (const task of [waits, resumed]) expect([store.task(task.id)!.title, store.task(task.id)!.status, store.task(task.id)!.error]).toEqual([task.title, "stopped", gone]);
+    // (An app's that reads no answer, which you approved, runs, as before.)
+    expect([store.task(plain.id)!.status, ran.map((one) => one.title), charged]).toEqual(["done", ["Plain"], []]);
+    expect(store.task(waits.id)!.app!.began).toBeUndefined();
+
+    stands = true;
+    const cut = answering({ appStands: () => stands, restartWaitMs: 1, shutdownGraceMs: 50, executeTask: async (_a, _t, context) => { await new Promise<void>((resolve) => context.signal.addEventListener("abort", () => resolve())); return { verified: false, output: "" }; } });
+    const task = cut.ask("Cut off");
+    cut.service.control({ task: task.id, action: "approve", app: NAMED.id });
+    cut.service.start();
+    for (let i = 0; i < 200 && cut.store.task(task.id)!.status !== "running"; i++) await Bun.sleep(1);
+    await cut.service.stop();
+    cut.clock.now += 60_000;
+    let runs = 0;
+    const after = new TeamService({ store: cut.store, respond: async () => "", executeTask: async () => (runs++, { verified: true, output: "Verified" }), appStands: () => false, ranAgain: () => void charged.push("charged") });
+    after.start();
+    await after.settled();
+    expect([cut.store.task(task.id)!.status, cut.store.task(task.id)!.error, runs, charged]).toEqual(["stopped", gone, 0, []]);
+    await after.stop();
+  });
+
+  test("one you declined, then took up, is charged as it runs, whatever was charged and given back as it was asked", async () => {
+    const { service, store, ask } = answering();
+    const declined = ask("Declined"), never = ask("Never declined");
+    service.control({ task: declined.id, action: "stop" });
+    service.control({ task: declined.id, action: "resume", app: NAMED.id });
+    // (Taken up and called off again before it ran: given back again, and charged nothing.)
+    service.control({ task: declined.id, action: "stop" });
+    expect([store.neverBegan(declined.id), charged]).toEqual([true, []]);
+    service.control({ task: declined.id, action: "resume", app: NAMED.id });
+    service.control({ task: never.id, action: "approve", app: NAMED.id });
+    service.start();
+    await service.settled();
+    expect([store.task(declined.id)!.status, store.task(never.id)!.status, charged]).toEqual(["done", "done", [`${declined.id} $0.5`]]);
   });
 
   test("a run that can't be charged isn't run", async () => {

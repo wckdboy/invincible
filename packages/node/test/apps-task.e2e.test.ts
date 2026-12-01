@@ -194,7 +194,7 @@ test("each run of an app's answered task after its first is charged to the app's
   const team = new TeamStore(join(home.dir, "team.db"));
   const room = team.direct("ada").id;
   const ask = (answered: boolean) => team.createTask({ room, assignee: "ada", title: "Fails", goal: "TASK_FAILS: write the file.", budgetUsd: 2 }, { words: { of: "app", app: { ...GRANT, ...(answered ? { answered: true as const } : {}) } } });
-  const [answered, plain] = [ask(true), ask(false)];
+  const [answered, plain, declined] = [ask(true), ask(false), ask(true)];
   team.close();
   const before = await committed();
   for (const one of [answered, plain]) {
@@ -213,4 +213,9 @@ test("each run of an app's answered task after its first is charged to the app's
   expect(await committed()).toBe(Math.round((before + 2) * 100) / 100);
   const lines = (await api<{ entries: { resource: string; detail?: string }[] }>("ledger")).entries.filter((line) => line.resource === "app" && line.detail?.includes("tool=run_again"));
   expect(lines.map((line) => line.detail)).toEqual([expect.stringContaining("agent=ada usd=2.00 ok")]);
+  // One you declined, and took up since, is charged as it runs, once.
+  await api("controlTeam", { task: declined.id, action: "stop" });
+  await api("controlTeam", { task: declined.id, action: "resume", app: GRANT.id });
+  await until(async () => (await task(declined.id)).status === "done", 45_000, `${declined.id} done`);
+  expect(await committed()).toBe(Math.round((before + 4) * 100) / 100);
 });

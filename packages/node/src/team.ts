@@ -51,7 +51,8 @@ export interface TeamServiceOptions {
   mayStart?(task: string): string | null;
   /** A task another node handed over, taken up again by its id: the hand-offs follow it from now (handoff.ts resumed). */
   resumedHanded?(task: TeamTask): void;
-  /** A task whose answer goes back to an app begins again (it ran before): charged to that app's day, before it does. One that can't be isn't run. */
+  /** A task whose answer goes back to an app begins, having run before, or been taken up once it was declined (`app.began`
+   * says which): charged to that app's day, before it does. One that can't be isn't run. */
   ranAgain?(task: TeamTask): void;
   /** Whether a connected app's access still stands (its grant): nothing of its is started once it has ended. Absent: it does. */
   appStands?(grant: string): boolean;
@@ -768,7 +769,7 @@ export class TeamService {
       if (this.active.has(job.agent) || waiting.has(job.agent) || !this.mayStart(job)) continue;
       const before = job.kind === "task" ? this.store.task(job.id) : null;
       if (!this.store.claim(job.id)) continue;
-      if (before?.app?.answered && before.app.began !== undefined && !this.charged(before)) continue;
+      if (before?.app?.answered && (before.app.began !== undefined || before.app.resumed !== undefined) && !this.charged(before)) continue;
       this.launch(job);
     }
     if (!this.options.answer) return;
@@ -777,12 +778,14 @@ export class TeamService {
       if (this.store.claimAnswer(answer.id)) this.answerIn(this.store.answer(answer.id)!);
     }
   }
-  /** Whether a job may start as its turn comes (options.mayStart): a task that may not ends here. */
+  /** Whether a job may start as its turn comes (an app's answered one only while its access stands; options.mayStart): a task that may not ends here. */
   private mayStart(job: TeamJob): boolean {
-    if (job.kind !== "task" || !this.options.mayStart) return true;
+    if (job.kind !== "task") return true;
     let why: string | null;
     try {
-      why = this.options.mayStart(job.id);
+      const app = this.store.task(job.id)?.app;
+      const gone = app?.answered && !(this.options.appStands?.(app.id) ?? true);
+      why = gone ? `${appName(app.name)}, the app that asked for this, no longer has access, so it isn't started: give the work in your own words.` : (this.options.mayStart?.(job.id) ?? null);
     } catch {
       return false;
     }

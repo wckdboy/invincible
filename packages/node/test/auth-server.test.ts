@@ -512,6 +512,26 @@ describe("a grant's day: one count, whichever resource it acts at", () => {
     expect(w.auth.left(grant)).toBe(2);
   });
 
+  test("what was charged one day and is spent another counts on that day alone, once; with nothing of it kept it is charged anew", async () => {
+    const w = world();
+    const grant = w.auth.grant((await connected(w, ["chat"], `${ORIGIN}/a2a`, { dailyUsd: 2 })).grant)!;
+    const other = w.auth.grant((await connected(w, ["chat"], `${ORIGIN}/a2a`, { dailyUsd: 2 })).grant)!;
+    expect(w.auth.charge(grant, 1.5, "a task", () => "task-1").ok).toBe(true);
+    // (Taken up the same day: once.)
+    w.auth.recharge(grant, "task-1", 1.5, "its run");
+    expect(w.auth.committed(grant.id)).toBe(1.5);
+    w.clock.now += 2 * 86_400_000;
+    expect(w.auth.committed(grant.id)).toBe(0);
+    w.auth.recharge(grant, "task-1", 1.5, "its run");
+    expect([w.auth.committed(grant.id), w.auth.committed(other.id)]).toEqual([1.5, 0]);
+    expect(w.auth.charge(grant, 1, "a task").ok).toBe(false);
+    // Nothing of it kept: charged anew, whatever is left of its day, and a limit reached is said.
+    w.auth.recharge(grant, "task-2", 1, "its run");
+    expect([w.auth.committed(grant.id), w.events.at(-1)]).toMatchObject([2.5, { kind: "limit", usd: 1, left: 0 }]);
+    w.auth.recharge(grant, "task-3", 0, "its run");
+    expect(w.auth.committed(grant.id)).toBe(2.5);
+  });
+
   test("$0 a day takes nothing; a charge given back (a declined task) no longer counts", async () => {
     const w = world();
     const free = w.auth.grant((await connected(w)).grant)!;

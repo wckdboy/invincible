@@ -752,6 +752,8 @@ export interface TeamTaskApp {
   answered?: true;
   /** When the app canceled it (absent: it didn't): nobody takes it up again. */
   canceled?: number;
+  /** When you last took it up having ended before it ever began, as you declined it (absent: you didn't): its charge counts on the day it runs. */
+  resumed?: number;
 }
 
 /**
