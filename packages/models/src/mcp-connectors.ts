@@ -250,10 +250,7 @@ function carryingTasks(transport: StreamableHTTPClientTransport): StreamableHTTP
 }
 
 /** A server that broke when asked what it speaks (server/discover answered 5xx), as one from before that may: not down for all that. */
-const brokeOnDiscover = (error: unknown): boolean => {
-  for (const cause of causes(error)) if (cause instanceof ConnectorError) return false;
-  return (statusOf(error) ?? 0) >= 500;
-};
+const brokeOnDiscover = (error: unknown): boolean => (statusOf(error) ?? 0) >= 500;
 
 /** One job at a server (withMcpIn; `once`: it changes something, SENT_ONCE), and once more as it was before 2026-07-28 where asking what it speaks broke it. */
 async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number, job: Job) => Promise<T>, how: { tasks?: boolean; once?: boolean } = {}): Promise<{ value: T; key: string | null; protocol: string | null }> {

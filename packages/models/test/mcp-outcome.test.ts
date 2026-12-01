@@ -197,6 +197,15 @@ describe("a call that never left", () => {
     expect([gone.unknown, gone.ok, server.heard]).toEqual([null, null, ["server/discover"]]);
   }, 20_000);
 
+  test("nor was one refused, or broken, as it is asked what it speaks and as it is begun with: each is asked once", async () => {
+    for (const status of [401, 403, 404, 410, 429, 500, 503]) {
+      const no = () => new Response("no", { status });
+      const server = serving({ "server/discover": no, initialize: no });
+      const said = await ended(server);
+      expect([status, said.unknown, server.heard.filter((m) => m === "server/discover").length, server.heard.filter((m) => m === "initialize").length <= 1, server.heard.includes("tools/call")]).toEqual([status, null, 1, true, false]);
+    }
+  });
+
   test("nor was one whose server points elsewhere as it is asked what it speaks, which is said as that", async () => {
     const said = await ended({ "server/discover": () => new Response(null, { status: 302, headers: { location: "https://example.test/" } }) });
     expect([said.unknown, said.threw, said.body]).toEqual([null, "ConnectorError", "the server redirected (302); redirects are never followed"]);
