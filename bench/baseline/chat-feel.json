@@ -1,11 +1,11 @@
 {
   "suite": "chat-feel",
-  "commit": "49a6dea3ab01",
-  "at": 1796091641784,
+  "commit": "d1626db77b16+dirty",
+  "at": 1796092680582,
   "seed": 20261112,
   "machine": {
     "name": "Apple M3 Pro",
-    "calibration": 89768,
+    "calibration": 90970,
     "cores": 12
   },
   "metrics": [
@@ -28,13 +28,14 @@
     {"id":"chat.waits.cold-embed","value":0,"unit":"calls","kind":"quality","better":"lower","note":"calls to an embedder 2 s slow that a turn waits for before its model is asked"},
     {"id":"chat.waits.fold","value":0,"unit":"calls","kind":"quality","better":"lower","note":"calls to the quick model a long chat's turn waits for before its own model is asked"},
     {"id":"chat.prompt.long-history","value":4921,"unit":"chars","kind":"quality","better":"lower","spread":8,"note":"what was said before (its story, then its newest words), as a long chat's call is given it once folded"},
-    {"id":"chat.front.calls","value":1,"unit":"calls","kind":"quality","better":"lower","note":"model calls an ordinary question takes, answered by the quick model"},
-    {"id":"chat.front.prompt","value":6776,"unit":"tokens","kind":"quality","better":"lower","spread":16.304347826086957,"note":"what its one call is given, at 3.68 characters a token"},
-    {"id":"chat.front.handed","value":2,"unit":"calls","kind":"quality","better":"lower","note":"model calls a question handed over at once takes: the quick model's, then the strong one's"},
+    {"id":"chat.front.sort-beside","value":1,"unit":"","kind":"quality","better":"higher","note":"the sorting is asked beside the answer, not before it"},
+    {"id":"chat.front.calls","value":2,"unit":"calls","kind":"quality","better":"lower","note":"model calls an ordinary question takes, answered by the quick model: its answer, and the sorting of what was asked beside it"},
+    {"id":"chat.front.prompt","value":6865,"unit":"tokens","kind":"quality","better":"lower","spread":16.304347826086957,"note":"what its one call is given, at 3.68 characters a token"},
+    {"id":"chat.front.handed","value":3,"unit":"calls","kind":"quality","better":"lower","note":"model calls a question handed over at once takes: the quick model's, the sorting beside it, then the strong one's"},
     {"id":"chat.front.same-prefix","value":1,"unit":"","kind":"quality","better":"higher","spread":0.002,"note":"of the strong one's call after a hand-over, all before the question, the share that is what it would have been asked with no quick model before it"},
     {"id":"chat.ours.handed-over","value":0,"unit":"ms","kind":"speed","better":"lower","spread":1,"n":12,"note":"from the quick model's handing over to the strong one's being asked"},
-    {"id":"chat.ours.sent","value":68.92,"unit":"ms","kind":"speed","better":"lower","spread":0.999,"n":12,"note":"from your message to its leaving for the model"},
-    {"id":"chat.ours.first-word","value":71.41,"unit":"ms","kind":"speed","better":"lower","spread":1.25,"n":12,"note":"from your message to the first word, the stand-in's 150 ms taken off"},
-    {"id":"chat.ours.end","value":110.9,"unit":"ms","kind":"speed","better":"lower","spread":4.99,"n":12,"note":"from your message to the end, the stand-in's own time taken off (timers' lateness in it)"}
+    {"id":"chat.ours.sent","value":40.29,"unit":"ms","kind":"speed","better":"lower","spread":24.8,"n":12,"note":"from your message to its leaving for the model"},
+    {"id":"chat.ours.first-word","value":42.58,"unit":"ms","kind":"speed","better":"lower","spread":26.2,"n":12,"note":"from your message to the first word, the stand-in's 150 ms taken off"},
+    {"id":"chat.ours.end","value":64.58,"unit":"ms","kind":"speed","better":"lower","spread":39.8,"n":12,"note":"from your message to the end, the stand-in's own time taken off (timers' lateness in it)"}
   ]
 }

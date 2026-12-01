@@ -26,7 +26,7 @@ export const suite: Suite = {
   name: "chat-feel",
   about: "your chat on a node of the owner's shape with stand-in models of a set speed: what a call is given by part, what the provider's cache can keep, what is waited for, and our own share of the time",
   headline: ["chat.prompt.tokens", "chat.prompt.tools", "chat.prompt.memory", "chat.cache.next-turn", "chat.waits.embed", "chat.waits.fold", "chat.waits.cold-embed", "chat.results.connectors", "chat.front.calls", "chat.front.handed", "chat.ours.first-word", "chat.ours.end", "chat.ours.handed-over"],
-  held: { "chat.prompt.tokens": CHAT_TARGETS.prompt, "chat.front.prompt": CHAT_TARGETS.prompt, "chat.waits.fold": 0, "chat.waits.cold-embed": 0, "chat.wire.repeated": 0, "chat.front.calls": 1, "chat.front.handed": 2 },
+  held: { "chat.prompt.tokens": CHAT_TARGETS.prompt, "chat.front.prompt": CHAT_TARGETS.prompt, "chat.waits.fold": 0, "chat.waits.cold-embed": 0, "chat.wire.repeated": 0, "chat.front.calls": 2, "chat.front.handed": 3 },
   async run(ctx) {
     const node = await ChatNode.start(ctx.seed);
     try {
@@ -78,10 +78,11 @@ export const suite: Suite = {
       await node.quickFirst();
       const question = "Which build should the agent review this week, and what does the test report say of it?";
       const quick = await node.ask(question, [], undefined, [{ say: answer }]);
-      ctx.quality("chat.front.calls", quick.asked.filter((a) => a.what !== "embed").length, "calls", "lower", { note: "model calls an ordinary question takes, answered by the quick model" });
+      ctx.quality("chat.front.sort-beside", quick.asked.find((a) => a.what === "sort")!.at <= quick.asked.find((a) => a.what === "quick")!.at + SPEED.sort ? 1 : 0, "", "higher", { note: "the sorting is asked beside the answer, not before it" });
+      ctx.quality("chat.front.calls", quick.asked.filter((a) => a.what !== "embed").length, "calls", "lower", { note: "model calls an ordinary question takes, answered by the quick model: its answer, and the sorting of what was asked beside it" });
       ctx.quality("chat.front.prompt", Math.round(promptText(quick.asked.find((a) => a.what === "quick")!.body).length / PER_TOKEN), "tokens", "lower", { note: `what its one call is given, at ${PER_TOKEN} characters a token`, resolution: CLOCK / PER_TOKEN });
       const handed = await node.ask(question, [{ say: answer }]);
-      ctx.quality("chat.front.handed", handed.asked.filter((a) => a.what !== "embed").length, "calls", "lower", { note: "model calls a question handed over at once takes: the quick model's, then the strong one's" });
+      ctx.quality("chat.front.handed", handed.asked.filter((a) => a.what !== "embed").length, "calls", "lower", { note: "model calls a question handed over at once takes: the quick model's, the sorting beside it, then the strong one's" });
       const strongly = handed.asked.find((a) => a.what === "strong")!.body;
       ctx.quality("chat.front.same-prefix", samePrefix(promptText({ ...strongly, messages: strongly.messages.slice(0, -1) }), whole) / promptText({ ...strongly, messages: strongly.messages.slice(0, -1) }).length, "", "higher", { resolution: 0.002, note: "of the strong one's call after a hand-over, all before the question, the share that is what it would have been asked with no quick model before it" });
       const gaps: number[] = [];

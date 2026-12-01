@@ -13,8 +13,8 @@ import { z } from "zod";
 export const FEEL_PARTS = ["system", "tools", "memory", "context", "history", "turn"] as const;
 export type FeelPart = (typeof FEEL_PARTS)[number];
 
-/** What a turn may wait for before a model is asked. */
-export const FEEL_WAITS = ["slot", "worktree", "archive", "skills"] as const;
+/** What a turn may wait for besides its models' answers: before one is asked, or (`sort`) before a quick one's first word is shown. */
+export const FEEL_WAITS = ["slot", "worktree", "archive", "skills", "sort"] as const;
 export type FeelWait = (typeof FEEL_WAITS)[number];
 
 /** What began a turn: a message of yours, one that was queued, a look of its own, a message in a room. */
@@ -187,12 +187,12 @@ export function feelLines(view: ChatFeelView): string[] {
     ),
     "",
   );
-  // What it waited for, where anything: this node's own doing, before a model was asked.
+  // What it waited for, where anything, besides its models' answers.
   const waits = FEEL_WAITS.flatMap((what) => {
     const values = view.turns.flatMap((t) => (t.waits[what] ? [t.waits[what]!] : []));
     return values.length ? [`${what} ${seconds(rank(values, 0.5))} (most ${seconds(rank(values, 1))}, ${values.length} turn${values.length === 1 ? "" : "s"})`] : [];
   });
-  if (waits.length) lines.push(`Waited before a model was asked, at p50: ${waits.join(", ")}.`, "");
+  if (waits.length) lines.push(`Waited besides, at p50: ${waits.join(", ")}.`, "");
   // What the first call of a turn is given, by part: the provider's tokens shared as the characters are.
   const firsts = view.turns.flatMap((t) => {
     const call = t.calls.find((c) => c.usage);

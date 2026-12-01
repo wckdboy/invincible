@@ -69,7 +69,7 @@ test("the table: a row a turn, what is typical against the targets, what was wai
   expect(text).toMatch(/first word +2\.50 s +2\.50 s +2\.50 s +1\.50 s at p50, 3\.00 s at p95/);
   // (A turn that was stopped says nothing of how long an answer takes.)
   expect(text).toMatch(/\nend +6\.01 s +6\.01 s +6\.01 s +5\.00 s for a simple answer/);
-  expect(text).toContain("Waited before a model was asked, at p50: archive 0.09 s (most 0.09 s, 1 turn).");
+  expect(text).toContain("Waited besides, at p50: archive 0.09 s (most 0.09 s, 1 turn).");
   expect(text).toContain("10.0k (the target: under 8.0k): system 1.0k, tools 6.0k, memory 1.0k, context 500, history 1.0k, turn 500.");
   // A line is as wide as it has to be and no more, and none ends in blanks.
   for (const line of lines) expect(line).toBe(line.trimEnd());

@@ -1,15 +1,15 @@
 import { canonical, type ChatMessage, type ChatStreamEvent, handoffPrices, type Json, type Price, priceFor, type Prices, pricesOf, randomId, redact, type Usage } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
-import { type ModelMessage, RefusalError, refusalWords, type ToolCall, type ToolImage, type ToolOutcome, type ToolSpec, ToolsUnsupportedError, type TurnEnd } from "./adapters.ts";
+import { type Conversation, type ModelMessage, RefusalError, refusalWords, type ToolCall, type ToolImage, type ToolOutcome, type ToolSpec, ToolsUnsupportedError, type TurnEnd } from "./adapters.ts";
 import { conversationFor } from "./responses.ts";
 import { isEmbeddingModel } from "./embeddings.ts";
-import { FRONT_GUIDE, PRIMARY_SYSTEM, runtimeContext, SHOW_GUIDE, TOOL_GUIDE } from "./persona.ts";
+import { FRONT_GUIDE, PRIMARY_SYSTEM, runtimeContext, SHOW_GUIDE, SORT_GUIDE, TOOL_GUIDE } from "./persona.ts";
 import { isBurst, windowScope, windowsOf } from "./windows.ts";
 import { type Pacer, waitingOutBursts } from "./bursts.ts";
 import { refusedKeysOf } from "./refused-keys.ts";
 import { followsFormat, readModelCheck, readsScreens, type ModelCheck } from "@invincible/core";
 import { offeredModels, onPlan, PLAN_PROVIDERS, planOf, preset, providerRecords, QUIET_MS, quietly, resolveProvider, whyNoKey } from "./providers.ts";
-import { apartMatches, effortFor, parseRef, pinnedEffort, roleModels, rotated, sameModel } from "./roster.ts";
+import { apartMatches, type CallEffort, effortFor, parseRef, pinnedEffort, roleModels, rotated, sameModel } from "./roster.ts";
 import { type CallMeter, toolChars, type TurnMeter } from "./turn-meter.ts";
 
 export interface ModelsContext {
@@ -269,13 +269,42 @@ const saidWith = (call: ToolCall): string => {
 export const MAX_FRONT_ROUNDS = 4;
 /** How long a quick model may send nothing before the strong one is asked instead. */
 const FRONT_QUIET_MS = 6_000;
+/** How long what a message asks for may take to be sorted, before it counts as asking for something done. */
+const SORT_MS = 3_000;
+/** How much of a message, and of what was said just before it, is sorted. */
+const SORT_CHARS = { message: 2_000, before: 400 } as const;
+
+/**
+ * Whether a message asks for something done (or may: anything but a plain ASK in time), so that nothing a quick model
+ * merely says of it is shown. A call of its own beside the answer's, with no tools and nothing but the message and the end
+ * of what was said just before it (a yes is sorted by what it answers).
+ */
+async function asksForDoing(messages: readonly ModelMessage[], start: (system: string, messages: ModelMessage[], signal: AbortSignal) => Conversation, signal: AbortSignal | undefined, spent: (usage: Usage | null) => void): Promise<boolean> {
+  const before = messages.at(-2);
+  const words = messages.at(-1)!.content;
+  const message = words.length > SORT_CHARS.message ? `${words.slice(0, SORT_CHARS.message / 2)} … ${words.slice(-SORT_CHARS.message / 2)}` : words;
+  const content = JSON.stringify({ ...(before?.role === "assistant" && before.content ? { "the assistant said just before": before.content.slice(-SORT_CHARS.before) } : {}), message });
+  const stop = AbortSignal.any([AbortSignal.timeout(SORT_MS), ...(signal ? [signal] : [])]);
+  const conversation = start(SORT_GUIDE, [{ role: "user", content }], stop);
+  let said = "";
+  try {
+    const turn = conversation.turn([]);
+    for (let next = await turn.next(); !next.done; next = await turn.next()) said += next.value;
+  } catch {
+    said = "";
+  }
+  const usage = conversation.spent?.();
+  if (usage !== undefined) spent(usage);
+  return !/^ask\b/i.test(said.trim());
+}
+
 /** Said by a quick model's round of calls that hands the answer over (never an error anyone is told). */
 class HandOver extends Error {}
 
 /** What a quick model said and did before it handed the answer over. */
 interface Begun {
   said: string;
-  did: { name: string; input: unknown; content: string; isError: boolean }[];
+  did: { name: string; input: unknown; content: string; isError: boolean; kept: boolean }[];
 }
 
 /**
@@ -473,18 +502,17 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
     // A quick model thinks no more than it must, whatever the messages say; the strong one goes on from what it began.
     const given = first ? messages.map(({ effort: _, ...m }: ModelMessage): ModelMessage => m) : goingOn(messages, begun);
     const carried = messageChars(given) - messageChars(messages);
-    const start = () => {
-      exchange = carried + handed.flat().reduce((sum, text) => sum + text.length, 0);
-      const fresh = conversationFor({
+    const begin = (system: string, messages: ModelMessage[], signal: AbortSignal | undefined, context: string | undefined, effort: CallEffort, heard?: () => void): Conversation =>
+      conversationFor({
         provider,
         model: parsed.model,
         ...(sees === null ? {} : { sees }),
         system,
         ...(context ? { context } : {}),
-        messages: given,
-        effort: first ? (pinnedEffort(ctx.store, role) ?? "none") : (pinned ?? effortFor(req.role)),
-        signal: req.signal,
-        heard: () => metered?.heard(),
+        messages,
+        effort,
+        signal,
+        ...(heard ? { heard } : {}),
         // A call that goes silent is ended as a failed one (QUIET_MS): no turn hangs on a provider that stopped sending.
         // And too many calls at once is waited out and asked again (bursts.ts), except on your own machine's runtime.
         // (A quick model that is slow to answer, or told to wait, is no quick answer: the strong one is asked at once.)
@@ -494,6 +522,9 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
           ? quietly(ctx.fetch ?? fetch, ctx.quietMs ?? QUIET_MS.local)
           : waitingOutBursts(quietly(ctx.fetch ?? fetch, ctx.quietMs ?? QUIET_MS.remote), { provider: parsed.provider, now: () => windowsOf(ctx.store).now(), ...(ctx.sleep ? { sleep: ctx.sleep } : {}), ...(ctx.pacer && preset(parsed.provider)?.pace ? { pace: { pacer: ctx.pacer, perMinute: preset(parsed.provider)!.pace! } } : {}) }),
       });
+    const start = () => {
+      exchange = carried + handed.flat().reduce((sum, text) => sum + text.length, 0);
+      const fresh = begin(system, given, req.signal, context, first ? (pinnedEffort(ctx.store, role) ?? "none") : (pinned ?? effortFor(req.role)), () => metered?.heard());
       for (const texts of handed) fresh.interject(texts, "");
       return fresh;
     };
@@ -501,6 +532,10 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
     let offered = first ? [...(tools?.quick ?? tools?.specs ?? []), HAND_OVER] : (tools?.specs ?? req.clientTools ?? []);
     let emitted = false;
     if (first) quickAsked = true;
+    // What the message asks for, sorted beside the answer (asksForDoing): of one that asks for something done, nothing is
+    // said until a tool that does something has run (what only looked, or failed, has done nothing).
+    const doing = first ? asksForDoing(levelled, (guide, sorted, signal) => begin(guide, sorted, signal, undefined, "none"), req.signal, (usage) => ctx.spent?.({ role, ref, usage })) : null;
+    const maySay = async (): Promise<boolean> => !doing || begun.did.some((d) => d.kept && !d.isError) || !(await (req.meter ? req.meter.waited("sort", () => doing) : doing));
     try {
       yield { type: "model", ref };
       let spoke = false;
@@ -515,6 +550,8 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
         handed.push(texts);
         exchange += (partial?.length ?? 0) + texts.reduce((sum, text) => sum + text.length, 0);
         for (const text of texts) yield { type: "steer", text };
+        // (A quick model's answer is the strong one's from here: it was asked one thing, and is told another.)
+        if (first) throw new HandOver();
         // What follows answers a new message: its own paragraphs, its own continuations, its own calls ("look again").
         spoke = resumed = false;
         continued = 0;
@@ -547,9 +584,13 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             turn: messageChars(levelled.slice(-1)) + exchange,
           }) ?? null;
         try {
-          const turn = conversation.turn(offered, steering ? (req.signal ? AbortSignal.any([req.signal, cut.signal]) : cut.signal) : undefined);
+          const turn = conversation.turn(offered, steering || first ? (req.signal ? AbortSignal.any([req.signal, cut.signal]) : cut.signal) : undefined);
           let next = await turn.next();
           for (; !next.done; next = await turn.next()) {
+            if (!said && !(await maySay())) {
+              cut.abort();
+              throw new HandOver();
+            }
             // Text after a round of tools starts a new paragraph.
             if (resumed || apart) yield { type: "text", text: "\n\n" };
             resumed = apart = false;
@@ -700,7 +741,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             running.delete(at);
             exchange += outcome.content.length;
             yield { type: "tool_result", id: call.id, name: call.name, ok: !outcome.isError, summary: outcome.summary };
-            if (first) begun.did.push({ name: call.name, input: call.input, content: outcome.content, isError: outcome.isError === true });
+            if (first) begun.did.push({ name: call.name, input: call.input, content: outcome.content, isError: outcome.isError === true, kept: !tools!.readOnly?.(call) });
             outcomes[at] = { id: call.id, content: outcome.content, ...(outcome.isError ? { isError: true } : {}), ...(outcome.images?.length ? { images: outcome.images } : {}) };
           }
         }

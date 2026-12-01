@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ChatFeelView, type ChatStreamEvent, nodeIdentity, type RouteName, routes } from "../../packages/core/src/index.ts";
 import { foundFleet, LedgerStore } from "../../packages/ledger/src/index.ts";
+import { SORT_GUIDE } from "../../packages/models/src/persona.ts";
 import { type Daemon, startDaemon } from "../../packages/node/src/daemon.ts";
 import { Home } from "../../packages/node/src/home.ts";
 import { freePort } from "../../packages/node/test/ports.ts";
@@ -15,12 +16,12 @@ import { intBelow, pick, rng, subSeed } from "../lib.ts";
  */
 
 /** How long the stand-ins take, in milliseconds: to a chat's first byte, between its chunks, to an embedding, to a quick model's first byte (a fold, or an answer it gives first). */
-export const SPEED = { first: 150, chunk: 4, embed: 60, quick: 200 } as const;
+export const SPEED = { first: 150, chunk: 4, embed: 60, quick: 200, sort: 120 } as const;
 export const CHUNKS = 40;
 
 /** One request a stand-in was sent: when (performance.now()), and what. */
 export interface Asked {
-  what: "strong" | "quick" | "embed";
+  what: "strong" | "quick" | "embed" | "sort";
   at: number;
   ended: number | null;
   body: any;
@@ -103,6 +104,14 @@ export class ChatNode {
       const r = rng(subSeed(1, inputs.join("\u0000")));
       asked.ended = performance.now();
       return Response.json({ data: inputs.map((_, index) => ({ index, embedding: Array.from({ length: 64 }, () => intBelow(r, 2000) / 1000 - 1) })) });
+    }
+    // (What a message asks for, sorted beside a quick model's answer: a question.)
+    if (body.messages?.[0]?.content === SORT_GUIDE) {
+      const asked: Asked = { what: "sort", at: performance.now(), ended: null, body };
+      this.asked.push(asked);
+      await Bun.sleep(SPEED.sort);
+      asked.ended = performance.now();
+      return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "ASK" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
     }
     if (!path.endsWith("/chat/completions")) return Response.json({ data: [{ id: "strong" }, { id: "quick" }, { id: "embed" }] });
     const what = body.model === "quick" ? "quick" : "strong";

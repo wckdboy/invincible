@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ChatFeelView, type ChatStreamEvent, type RouteName, routes } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
-import { FRONT_GUIDE } from "@invincible/models";
+import { FRONT_GUIDE, SORT_GUIDE } from "@invincible/models";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
@@ -25,6 +25,7 @@ const port = freePort();
 let daemon: Daemon;
 const bodies: any[] = [];
 let script: Partial<Record<string, (() => Response)[]>> = {};
+let sort: (() => Response) | null = null;
 const frame = (c: object): string => `data: ${JSON.stringify(c)}\n\n`;
 const sse = (...chunks: object[]) => () => new Response(chunks.map(frame).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
 const say = (text: string) => sse({ choices: [{ delta: { content: text }, finish_reason: "stop" }] });
@@ -34,6 +35,8 @@ const model = Bun.serve({
   hostname: "127.0.0.1",
   fetch: async (req) => {
     const body: any = await req.json();
+    // (What the message asks for is sorted beside it: a question, unless a test says otherwise.)
+    if (body.messages[0].content === SORT_GUIDE) return (sort ?? say("ASK"))();
     bodies.push(body);
     return (script[body.model]?.shift() ?? say(`${body.model} says so.`))();
   },
@@ -64,7 +67,10 @@ beforeAll(async () => {
   await call("setRoster", { role: "planner", models: ["deepseek/strong"] });
   await call("setRoster", { role: "swift", models: ["deepseek/quick"] });
 });
-beforeEach(() => void (script = {}));
+beforeEach(() => {
+  script = {};
+  sort = null;
+});
 afterAll(async () => {
   await daemon.stop();
   model.stop(true);
@@ -120,6 +126,20 @@ describe("your message is answered first by a quick model", () => {
       expect([name, asked()]).toEqual([name, ["quick", "strong"]]);
       expect(events.some((e) => e.type === "tool")).toBe(false);
     }
+  });
+
+  test("asked to keep something, what it merely says of it is never shown: it keeps it, or the planner's does", async () => {
+    sort = say("ACT");
+    script = { quick: [say("Noted and saved.")], strong: [toCall("remember", { text: "The quay is closed on Sundays." }), say("Kept.")] };
+    const told = await ask("Remember the quay is closed on Sundays.", { save: true });
+    expect(textOf(told)).toBe("Kept.");
+    expect(daemon.store.recall("quay Sundays", 5).map((m) => m.text)).toContain("The quay is closed on Sundays.");
+    const id = (told.find((e) => e.type === "conversation") as { id: string }).id;
+    expect(daemon.chats.history(id).map((m) => m.content)).toEqual(["Remember the quay is closed on Sundays.", "Kept."]);
+    script = { quick: [toCall("remember", { text: "The ferry leaves at ten." }), say("Kept: the ferry.")] };
+    expect(textOf(await ask("Remember the ferry leaves at ten."))).toBe("Kept: the ferry.");
+    const { turns } = (await (await call("chatFeel", { limit: 1 })).json()) as ChatFeelView;
+    expect(turns[0]!.calls.map((c) => c.model)).toEqual(["deepseek/quick", "deepseek/quick"]);
   });
 
   test("it looks for itself, and keeps what you tell it", async () => {
