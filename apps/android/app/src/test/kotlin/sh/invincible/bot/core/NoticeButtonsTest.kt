@@ -32,6 +32,20 @@ class NoticeButtonsTest {
         }
     }
 
+    /** A connected app's approval, as the node tells it (core's notify.ts actionItem): said as an app's, and declined alone. Its
+     * yes is the whole of it's, in the app. */
+    @Test fun aConnectedAppsApprovalIsDeclinedAloneWhereItIsTold() {
+        val payload = """{"v":1,"kind":"approval","title":"A connected app asks your approval","body":"An action is waiting for your answer in Needs you.","open":"inbox","tag":"action.a_0123456789abcdefghijkl","action":"a_0123456789abcdefghijkl"""
+        for (approvable in listOf("\",\"approvable\":false}", "\"}")) {
+            val told = NotifyPayload.read(Json.parse(payload + approvable))!!
+            assertEquals("the app is said first, in the node's own words", "A connected app asks your approval", told.title)
+            for (sdk in listOf(31, 33, 36)) assertEquals(listOf(Button.DECLINE), NoticeButtons.of(told, sdk))
+            assertEquals("and a tap opens what waits", "inbox", NotifyPayload.address(told))
+        }
+        val notices = java.io.File("src/main/kotlin/sh/invincible/bot/app/Notices.kt").readText()
+        assertTrue("shown as it is told", ".setContentTitle(n.title)" in notices && ".setContentText(n.body)" in notices)
+    }
+
     /** A yes is never given from a notification: its button opens the app, as Ship it… does; Decline alone is answered there. */
     @Test fun onlyDeclineIsAnsweredWhereItIsTold() = assertEquals(listOf(Button.DECLINE), Button.entries.filter { !it.inApp })
 
