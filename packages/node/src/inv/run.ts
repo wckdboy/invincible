@@ -12,6 +12,7 @@ import { desktopCommand } from "./desktop.ts";
 import { CliError, EXIT, usageError } from "./exit.ts";
 import type { Command, Flags, Io } from "./io.ts";
 import { pairCommand } from "./pair.ts";
+import { relayCommand } from "./relay.ts";
 import { steerCommand } from "./steer.ts";
 import { seatCommand, seatsCommand } from "./seats.ts";
 import { showCommand } from "./show.ts";
@@ -49,6 +50,7 @@ export const HELP = `inv: your agent and its work, from a terminal (docs/CLI.md 
   inv connect <origin|link>    connects via Easy Connect SSO (--google|--cloudflare|--github --manual --name <name>) or invite link
   inv acp                      your agent for an app that speaks the Agent Client Protocol: a thread there is a chat of yours
   inv who                      whom you can talk to here
+  inv relay                    for an app's server: passes on what your own devices sign, and says what waits for you
   inv seats                    your accounts with Claude, ChatGPT, Google and others, where each stands and whom it serves
   inv seat add <claude|chatgpt|gemini> ["label"] [--email <address>] [--agent <agent>]
                                adds one and signs it in on its vendor's page · inv seat sign-in <seat> · inv seat remove <seat>
@@ -120,6 +122,7 @@ const COMMANDS: Readonly<Record<string, { run: Command | "pair" | "connect"; tak
   seat: { run: seatCommand, takes: ["email", "json", "no-ask"] },
   acp: { run: acpCommand, takes: [] },
   who: { run: whoCommand, takes: ["json"] },
+  relay: { run: relayCommand, takes: [] },
   /** (inv ask "…" is inv "…", for the hand used to invincible ask.) */
   ask: { run: askCommand, takes: ["chat", "json"] },
 };

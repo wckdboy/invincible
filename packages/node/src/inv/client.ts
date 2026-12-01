@@ -1,4 +1,4 @@
-import { type DeviceId, judgeNodeProof, nodeChallenge, type NodeProven, type RouteName, routes, signRequest, type Signer, utf8, ZONE_HEADER } from "@invincible/core";
+import { AUTH, type DeviceId, judgeNodeProof, nodeChallenge, type NodeProven, type RouteName, routes, signRequest, type Signer, utf8, ZONE_HEADER } from "@invincible/core";
 import { CliError, EXIT } from "./exit.ts";
 
 /*
@@ -12,13 +12,31 @@ import { CliError, EXIT } from "./exit.ts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+/** A request made elsewhere, to be passed on as it was made: another device's, signed, or a step of its pairing, which its invite proves. */
+export interface PassedOn {
+  method: "GET" | "POST";
+  /** With its query, as it was signed. */
+  path: string;
+  /** Its signature's headers; absent for a step of a pairing. */
+  headers?: Readonly<Record<string, string>>;
+  body?: string;
+}
+
 export interface NodeClient {
   /** What inv calls the node it talks to, in what it says: its name, or its address. */
   readonly label: string;
   call<T = unknown>(name: RouteName, input?: unknown, signal?: AbortSignal): Promise<T>;
   /** A route that answers with server-sent events (the live stream, a chat's turn): each event's data, as it comes. */
   events(name: RouteName, input?: unknown, signal?: AbortSignal): AsyncGenerator<string>;
+  /**
+   * A request made elsewhere, passed on as it was made, and the answer as it came: that device asks the node, and nothing
+   * of this one's goes with it. Absent where this client can't (the admin socket, whose token is the owner's).
+   */
+  passed?(sent: PassedOn, signal?: AbortSignal): Promise<{ status: number; body: string }>;
 }
+
+/** The longest answer passed on. */
+export const PASSED_LIMIT = 4_000_000;
 
 /** How long a request may take before the node counts as not answering. */
 export const CALL_TIMEOUT_MS = 60_000;
@@ -84,12 +102,37 @@ interface Way {
   unknown: string;
   headers(method: string, path: string, body: Uint8Array): Promise<Record<string, string>>;
   fetch: FetchLike;
+  /** Sent beside every request, whoever made it (a service token of the edge's); present: it may pass on what another device made. */
+  edge?: Record<string, string>;
 }
 
 function client(way: Way): NodeClient {
   const root = way.base.replace(/\/+$/, "");
   const at = way.where ?? root;
   const unreachable = (why: string) => new CliError(`${way.label} isn't answering at ${at} (${why})`, EXIT.unreachable);
+
+  /** Only a signature's own headers are passed on: never a cookie, a token or an address. */
+  async function passed(sent: PassedOn, signal?: AbortSignal): Promise<{ status: number; body: string }> {
+    const headers: Record<string, string> = { ...way.edge, "content-type": "application/json" };
+    if (sent.headers) {
+      for (const header of Object.values(AUTH)) {
+        const value = Object.entries(sent.headers).find(([key]) => key.toLowerCase() === header)?.[1];
+        if (!value) throw new CliError("that request isn't signed");
+        headers[header] = value;
+      }
+    }
+    const limit = AbortSignal.timeout(CALL_TIMEOUT_MS);
+    try {
+      const response = await way.fetch(`${root}${sent.path}`, { method: sent.method, headers, body: sent.method === "POST" ? utf8(sent.body ?? "") : undefined, redirect: "error", signal: signal ? AbortSignal.any([signal, limit]) : limit });
+      if (fromProxy(response)) throw new Error(`what answered (${response.status}) wasn't the node`);
+      const body = await response.text();
+      if (body.length > PASSED_LIMIT) throw new Error("its answer is too long to pass on");
+      return { status: response.status, body };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw unreachable((error as Error).message);
+    }
+  }
 
   /** The answer, once it has begun; `limit` bounds how long that may take (and, unless `streaming`, the whole of it). */
   async function begin(name: RouteName, input: unknown, signal: AbortSignal | undefined, limit: AbortController): Promise<Response> {
@@ -121,6 +164,7 @@ function client(way: Way): NodeClient {
 
   return {
     label: way.label,
+    ...(way.edge ? { passed } : {}),
     async call<T>(name: RouteName, input?: unknown, signal?: AbortSignal): Promise<T> {
       const limit = new AbortController();
       const timer = setTimeout(() => limit.abort(), CALL_TIMEOUT_MS);
@@ -170,6 +214,7 @@ export function signedClient(base: string, device: string, sign: Signer, opts: {
       ...(await signRequest(device, sign, method, path, body, Date.now(), opts.node as DeviceId | undefined)),
     }),
     fetch: opts.fetch ?? fetch,
+    edge: opts.extraHeaders ?? {},
   });
 }
 

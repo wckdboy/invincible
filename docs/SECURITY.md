@@ -1136,6 +1136,18 @@ It reaches you by Web Push, to your own paired devices only. No messaging gatewa
   encrypted, what the requests and answers hold could be read in passing. Q-AMP carries the links between nodes (the
   fabric, below); a client's, `inv`'s among them, is still HTTP.
 
+- **An app's server in between** (`inv relay`, `inv acp`). An app whose server reaches the node for your devices is given a
+  device of its own, which chats and reads and never answers for you: no `fleet:admin`. Whatever shares that server's
+  account (the shells of the coding agents it runs) can speak to your agent as that device does, so it is given nothing
+  you wouldn't give them. Your phone and your Mac pair through it as devices of their own, their keys never on it, and sign
+  what they ask; it passes on five requests and no others, with a signature's own headers and nothing of its own.
+  - A yes it could make is refused by the node: unsigned, signed by its own device, changed on the way, made for another
+    ask, another node, another path, an older minute, or passed on twice.
+  - What it shows is bound too: a device's answer carries a digest of the whole ask it was shown (`askShown`), and the node
+    refuses an answer to anything that isn't exactly what waits. What it can still do is keep an ask from you, or a yes from
+    the node; an unanswered ask is a no.
+  - Tested against a real node (`packages/node/test/inv/relay.e2e.test.ts`, `packages/core/test/ask-shown.test.ts`).
+
 ## Easy Connect: devices that sign in (tested)
 
 Easy Connect (`packages/core/src/connect.ts`, `packages/node/src/sso.ts`, tested in `packages/node/test/sso.test.ts`,
