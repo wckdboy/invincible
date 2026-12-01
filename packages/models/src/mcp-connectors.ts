@@ -252,8 +252,8 @@ function carryingTasks(transport: StreamableHTTPClientTransport): StreamableHTTP
 /** A server that broke when asked what it speaks (server/discover answered 5xx), as one from before that may: not down for all that. */
 const brokeOnDiscover = (error: unknown): boolean => (statusOf(error) ?? 0) >= 500;
 
-/** One job at a server (withMcpIn; `once`: it changes something, SENT_ONCE), and once more as it was before 2026-07-28 where asking what it speaks broke it. */
-async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number, job: Job) => Promise<T>, how: { tasks?: boolean; once?: boolean } = {}): Promise<{ value: T; key: string | null; protocol: string | null }> {
+/** One job at a server (withMcpIn; `once`: it changes something, SENT_ONCE; `failed`: told as it fails, before its goodbye), and once more as it was before 2026-07-28 where asking what it speaks broke it. */
+async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number, job: Job) => Promise<T>, how: { tasks?: boolean; once?: boolean; failed?: () => void } = {}): Promise<{ value: T; key: string | null; protocol: string | null }> {
   const late = new AbortController();
   const limit = setTimeout(() => late.abort(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out")), Math.min(ctx.timeoutMs ?? CONNECT_MS, CONNECT_MS));
   const begin = { by: ctx.signal ? AbortSignal.any([ctx.signal, late.signal]) : late.signal, begun: false };
@@ -294,7 +294,7 @@ interface Job {
   apart<V>(work: () => Promise<V>): Promise<V>;
 }
 
-async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number, job: Job) => Promise<T>, how: { tasks?: boolean; once?: boolean }, mode: "auto" | "legacy", begin: Beginning): Promise<{ value: T; key: string | null; protocol: string | null }> {
+async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number, job: Job) => Promise<T>, how: { tasks?: boolean; once?: boolean; failed?: () => void }, mode: "auto" | "legacy", begin: Beginning): Promise<{ value: T; key: string | null; protocol: string | null }> {
   if (!manifest.mcp) throw new ConnectorError(`${manifest.id} is not an MCP server`);
   // A fence that refused an answer ends the job at once: what the SDK makes of an answer stream that errs (it may wait on
   // it until the time runs out) isn't waited for.
@@ -368,6 +368,7 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
     await endedBy(begin.by, fenced(client.connect(transport, { timeout: Math.min(timeout, CONNECT_MS), signal: begin.by })));
     return { value: await fenced(work(client, timeout, { signal: end, secrets, ...(elicit ? { elicit } : {}), reached: () => reached, apart })), key, protocol: client.getNegotiatedProtocolVersion() ?? null };
   } catch (error) {
+    how.failed?.();
     // One of our fences said no (a redirect, another origin, an answer too big), perhaps inside the SDK's own error.
     for (const cause of causes(error)) {
       if (cause instanceof ConnectorError) throw cause;
@@ -706,6 +707,8 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
   let text: string;
   let asked = false;
   let taken = false;
+  // (Whether you had stopped it as it failed: its goodbye goes on a moment after that, and a Stop in it stops nothing.)
+  let stopped: boolean | null = null;
   let unknown: string | null = null;
   let over: McpTransport | undefined;
   let structured: ConnectorResult["structured"];
@@ -784,7 +787,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
         }).catch(() => UNREAD_SHAPE);
         return { result, came, shape };
       },
-      { tasks: !given, once: call.class !== "read" },
+      { tasks: !given, once: call.class !== "read", failed: () => void (stopped = ctx.signal?.aborted === true) },
     );
     const { result, came, shape } = done.value;
     if (came.unknown && call.class !== "read") unknown = came.unknown;
@@ -810,13 +813,13 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
   } catch (error) {
     // (You stopped it: what it asked may have been done all the same, where it changes something. Taken up as a task, only
     // what its server says came of the task is what came of it: that it won't be asked about it any more isn't.)
-    const stopped = ctx.signal?.aborted === true;
+    stopped ??= ctx.signal?.aborted === true;
     if (asked && call.class !== "read") unknown = over?.lost ?? (stopped ? "you stopped it before an answer came" : lostCall(error) ?? (taken ? "it took it up as a task, and couldn't be asked what came of that" : null));
     // The server answered, but refused the call (unknown tool, bad arguments), or took too long, or answered what isn't
     // an answer: that is its answer. Not reaching it at all is a failure to call it.
     const answered = error instanceof ProtocolError || (error instanceof SdkError && ANSWERED.has(error.code));
     if (unknown && !answered && !stopped) throw new OutcomeUnknown(unknown);
-    if (error instanceof ConnectorError) throw error;
+    if (!unknown && error instanceof ConnectorError) throw error;
     if (stopped) {
       // You stopped it: that is how it ended (its server was told, and asked to stop its task where it had one).
       ok = false;

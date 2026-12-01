@@ -188,6 +188,45 @@ describe("a call stopped by you, or out of time", () => {
   }, 30_000);
 });
 
+describe("a call that failed, and is stopped by you as its server is told goodbye", () => {
+  /** A 2025 server that keeps a session, and never answers its end: two seconds in which you may press Stop. */
+  const lingering = (call: Says): Record<string, Says> => ({
+    "server/discover": (body) => fails(body, -32601, "no such method"),
+    initialize: (body) => Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "board", version: "1.0.0" } } }, { headers: { "mcp-session-id": "s1" } }),
+    DELETE: never,
+    "tools/call": call,
+  });
+  test("is what it was as it failed: unknown where it left and nobody said what came of it, else what its server said", async () => {
+    const stopped = (call: Says, is: "read" | "outward" = "outward") => {
+      const stop = new AbortController();
+      setTimeout(() => stop.abort(new Error("you stopped it")), 900);
+      return ended(lingering(call), { signal: stop.signal }, is);
+    };
+    const lost: [string, Says][] = [...REFUSED.map(([how, answer]) => [how, answer] as [string, Says]), ["elsewhere (302)", () => new Response(null, { status: 302, headers: { location: "https://example.test/" } })], ["broken (500)", () => new Response("no", { status: 500 })]];
+    const refuses: Says = (body) => fails(body, -32602, "bad words");
+    const [unknown, read, refused, keyless] = await Promise.all([
+      Promise.all(lost.map(async ([how, answer]) => [how, await stopped(answer)] as const)),
+      Promise.all(lost.map(async ([how, answer]) => [how, await stopped(answer, "read")] as const)),
+      stopped(refuses),
+      stopped(() => new Response("no", { status: 401 })),
+    ]);
+    for (const [how, said] of unknown) expect([how, said.threw, said.unknown === null, said.unknown]).toEqual([how, "OutcomeUnknown", false, expect.not.stringContaining("you stopped it")]);
+    // (A read that failed wasn't stopped, and says what it failed of.)
+    for (const [how, said] of read) expect([how, said.unknown, said.body.startsWith("Stopped by you")]).toEqual([how, null, false]);
+    expect(refused).toMatchObject({ ok: false, unknown: null, body: expect.stringContaining("bad words") });
+    expect([keyless.unknown, keyless.threw, keyless.body]).toEqual([null, "ConnectorError", expect.stringContaining("without a valid key")]);
+  }, 30_000);
+});
+
+describe("a task you stopped, whose calling off is answered with what can't be taken", () => {
+  for (const [how, answer] of REFUSED)
+    test(`${how}: unknown still, as you stopped it, never what isn't done`, async () => {
+      const stop = new AbortController();
+      const said = await ended({ "tools/call": (body) => ({ jsonrpc: "2.0", id: body.id, result: { resultType: "task", ...asTask() } }), "tasks/get": () => (setTimeout(() => stop.abort(new Error("you stopped it")), 20), never()), "tasks/cancel": answer }, { signal: stop.signal });
+      expect([how, said.ok, said.unknown, said.body]).toEqual([how, false, "you stopped it before an answer came", ""]);
+    }, 20_000);
+});
+
 describe("a call that never left", () => {
   test("wasn't sent: nothing listening as it went", async () => {
     // (Nothing listens there: what the runtime says of that is its own.)
