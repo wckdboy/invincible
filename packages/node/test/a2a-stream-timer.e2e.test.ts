@@ -34,7 +34,9 @@ describe("a stream over A2A, at a listener with a short idle timer", () => {
 
   const owner = async (name: keyof typeof routes, input?: unknown) => {
     const answer = await fetch(`http://127.0.0.1:${port}${routes[name].path}`, { method: routes[name].method, headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" }, body: routes[name].method === "POST" ? JSON.stringify(input ?? {}) : undefined });
-    return (await answer.json()) as any;
+    const said = (await answer.json()) as any;
+    expect([name, answer.status, said.error]).toEqual([name, 200, undefined]);
+    return said;
   };
   const rpc = (method: string, params: unknown) =>
     fetch(`${origin}/a2a/rpc`, { method: "POST", headers: { "content-type": "application/json", "a2a-version": "1.0", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
@@ -77,7 +79,11 @@ describe("a stream over A2A, at a listener with a short idle timer", () => {
     // (The node's own timer is there to be outlasted: longer than this, but not none.)
     expect(timers.length).toBeGreaterThan(0);
     expect(timers.every((t) => t === 255)).toBe(true);
-    const asked = async () => ((await (await rpc("SendMessage", { message: { messageId: crypto.randomUUID(), role: "ROLE_USER", parts: [{ text: "Fix it" }] } })).json()) as any).result.task.id as string;
+    const asked = async () => {
+      const said = (await (await rpc("SendMessage", { message: { messageId: crypto.randomUUID(), role: "ROLE_USER", parts: [{ text: "Fix it" }] } })).json()) as any;
+      expect([said.error, typeof said.result?.task?.id]).toEqual([undefined, "string"]);
+      return said.result.task.id as string;
+    };
     const follow = async (open: () => Promise<Response>) => {
       const answer = await open();
       expect(answer.headers.get("content-type")).toBe("text/event-stream");
