@@ -3,6 +3,7 @@ import {
   CLOUDFLARE_BYPASS_PATHS,
   type ConnectInfoResponse,
   encodeQr,
+  plainLine,
   PublicOrigin,
   qrToTerminal,
   type RouteName,
@@ -115,7 +116,9 @@ Secrets are read via hidden prompt or --secret-stdin — never as a CLI argument
       else io.log("Not set. Run: invincible connect origin https://node.example.test");
       return;
     }
-    const origin = PublicOrigin.parse(rest[0]);
+    const read = PublicOrigin.safeParse(rest[0]);
+    if (!read.success) throw new Error(`${plainLine(rest[0]!)} can't be this node's public origin: it ${read.error.issues[0]!.message}`);
+    const origin = read.data;
     const updated = await admin.call<{ publicOrigin: string | null; originSource: string | null }>("setPublicOrigin", { origin });
     if (flags.json) io.log(JSON.stringify(updated));
     else io.log(`Public origin: ${io.bold(updated.publicOrigin ?? origin)} ${io.dim(`(${updated.originSource ?? "config"})`)}`);

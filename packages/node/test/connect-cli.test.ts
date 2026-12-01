@@ -258,6 +258,11 @@ describe("invincible connect (node admin CLI)", () => {
     await connectCliCommand(admin, ["origin", proxyOrigin], {}, io);
     expect(lines.at(-1)).toContain(proxyOrigin);
     lines.length = 0;
+    for (const wrong of ["http://node.example.test", "https://node.example.test/path", "node.example.test"]) {
+      const said = connectCliCommand(admin, ["origin", wrong], {}, io);
+      await expect(said).rejects.toThrow(`${wrong} can't be this node's public origin: it must be an https:// origin (no path, query, fragment or credentials)`);
+      await expect(said).rejects.not.toThrow("{");
+    }
     await connectCliCommand(admin, ["origin"], {}, io);
     expect(lines.at(-1)).toContain(proxyOrigin);
 
