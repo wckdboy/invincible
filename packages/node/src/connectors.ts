@@ -159,6 +159,9 @@ export interface LostOutcome {
   said?: string;
 }
 
+/** How long a connected app's read of an MCP server is waited for at most, however its server goes on with it: it has nobody to stop it. */
+const APP_READ_MS = 2 * 60_000;
+
 /** What `work` comes to, or nothing once it is stopped, however it ends after that. */
 const unlessStopped = <T>(work: Promise<T>, stop?: AbortSignal): Promise<T | undefined> => {
   if (!stop) return work;
@@ -209,6 +212,8 @@ export interface NativeContext {
 }
 
 export interface ConnectorServiceOptions {
+  /** How long a connected app's read of an MCP server may take (tests: shorter). */
+  appReadMs?: number;
   store: LedgerStore;
   vault: Vault;
   identity: NodeIdentity;
@@ -971,7 +976,7 @@ export class ConnectorService {
         // once, and the app is told that it was.
         let declined = false;
         const elicit: Parameters<typeof callMcpTool>[0]["elicit"] = by !== undefined && appOfCaller(by) !== null ? async () => ((declined = true), { action: "decline" }) : ask ? (params, signal) => ask({ id: manifest.id, label: manifest.label, origin: manifest.origin }, params, signal) : undefined;
-        const said = await callMcpTool({ ...ctx, ...(over ?? {}), ...(elicit ? { elicit } : {}), ...(here && stop ? { signal: stop, progress: here.progress } : {}) }, manifest, request);
+        const said = await callMcpTool({ ...ctx, ...(over ?? {}), ...(elicit ? { elicit } : {}), ...(here && stop ? { signal: stop, progress: here.progress } : {}), ...(request.class === "read" && by !== undefined && appOfCaller(by) !== null ? { maxWaitMs: this.o.appReadMs ?? APP_READ_MS } : {}) }, manifest, request);
         // (A package's text answer that is JSON nested past the bound, whole or over its parts, is withheld: whatever shows it would
         // indent it. What came of the call is what its server said, its words withheld or not.)
         const result = answered(manifest.package && deepJson(said.body) ? { ...said, body: `(its answer is JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels: withheld)` } : said, request.target);
