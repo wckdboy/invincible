@@ -105,6 +105,9 @@ export type TeamAsker = { kind: "admin" } | { kind: "client"; device: string } |
 /** The primary's answer to a room: one waits per room, for its newest words. */
 export interface TeamAnswer { id: string; room: string; chainId: string; trigger: string; asker: TeamAsker; status: TeamWorkStatus; error: string | null; createdAt: number; updatedAt: number }
 
+/** A conversation with an agent itself, yours or the one through a device (TeamStore.direct), and no room of several. */
+const ofOne = (room: TeamRoom): boolean => room.direct || room.through !== undefined;
+
 const messageOf = (r: MessageRow): TeamMessage => {
   const attachments = attachmentsOf(r.attachments);
   return { id: r.id, room: r.room, speaker: r.speaker, speakerName: r.speaker_name, text: r.text, createdAt: r.created_at, chainId: r.chain_id, ...(attachments.length ? { attachments } : {}) };
@@ -212,6 +215,7 @@ export class TeamStore {
     // A conversation from before apps: no app's words began it.
     const chainFields = new Set(this.db.query<{ name: string }, []>("PRAGMA table_info(team_chains)").all().map((c) => c.name));
     if (!chainFields.has("app")) this.db.exec("ALTER TABLE team_chains ADD COLUMN app TEXT");
+    if (!chainFields.has("through")) this.db.exec("ALTER TABLE team_chains ADD COLUMN through TEXT");
     // A trail from before lengths were kept: a command's line gains the length of all the run showed the model (TeamTrailEntry).
     const trailFields = new Set(this.db.query<{ name: string }, []>("PRAGMA table_info(team_trail)").all().map((c) => c.name));
     if (!trailFields.has("output_chars")) this.db.exec("ALTER TABLE team_trail ADD COLUMN output_chars INTEGER");
@@ -377,6 +381,10 @@ export class TeamStore {
   appOfChain(chain: string): Pick<TeamTaskApp, "id" | "name"> | null {
     const row = this.db.query<{ app: string | null }, [string]>("SELECT app FROM team_chains WHERE id = ?").get(chain);
     return row?.app ? (JSON.parse(row.app) as Pick<TeamTaskApp, "id" | "name">) : null;
+  }
+  /** The device others speak through, or the agent you connected, whose words a conversation began with (TeamRoom.through). */
+  throughOfChain(chain: string): string | null {
+    return this.db.query<{ through: string | null }, [string]>("SELECT through FROM team_chains WHERE id = ?").get(chain)?.through ?? null;
   }
   /** The tasks a connected app asked for that you haven't approved: those that wait, and those that ended since `since`. */
   appsUnapproved(since: number): TeamTask[] {
@@ -547,7 +555,7 @@ export class TeamStore {
       // One an agent in sensitive mode makes is in it too, on the same models: what it starts never runs elsewhere.
       const held = by === TEAM_PRIMARY ? null : heldModels(this.requireAgent(by));
       const made = this.putAgent({ id: input.id, name: input.name, instructions: input.instructions, role: input.role ?? "engineer", ...(held ? { models: [...held], sensitive: true } : {}), harness: "native", enabled: true, dailyTurns: DAILY_TURNS, repository: null, turnsToday: 0, workspaceNode: null, workspace: null, memory: "", createdBy: by, instructionsBy: by, createdAt: at, updatedAt: at });
-      if (joined && !joined.direct) this.putRoom({ ...joined, members: [...joined.members, made.id], updatedAt: at });
+      if (joined && !ofOne(joined)) this.putRoom({ ...joined, members: [...joined.members, made.id], updatedAt: at });
       return made;
     })();
   }
@@ -591,12 +599,12 @@ export class TeamStore {
       if (this.db.query("SELECT id FROM team_jobs WHERE agent=? AND status='running'").get(id)) throw new TeamError(409, "Stop this agent's work before removing it.");
       const at = this.now();
       // Its direct conversations are closed with it: what its peers had still to say there is stopped too.
-      const closing = new Set(this.rooms().filter((room) => room.direct && room.members.includes(id)).map((room) => room.id));
+      const closing = new Set(this.rooms().filter((room) => ofOne(room) && room.members.includes(id)).map((room) => room.id));
       for (const job of this.queued()) {
         if (job.agent === id) this.finish(job.id, "stopped", REMOVED);
         else if (closing.has(job.room)) this.finish(job.id, "stopped", CLOSED);
       }
-      for (const room of this.rooms()) if (!room.direct && room.members.includes(id)) this.putRoom({ ...room, members: room.members.filter((member) => member !== id), updatedAt: at });
+      for (const room of this.rooms()) if (!ofOne(room) && room.members.includes(id)) this.putRoom({ ...room, members: room.members.filter((member) => member !== id), updatedAt: at });
       this.db.query("UPDATE team_agents SET value=? WHERE id=?").run(JSON.stringify({ ...current, enabled: false, removedAt: at, updatedAt: at }), id);
       return this.record(id)!;
     })();
@@ -633,7 +641,7 @@ export class TeamStore {
     })();
   }
   /** A direct conversation with a worker that was removed: kept to read (by its id), and taking no new words or work. */
-  private closed(room: TeamRoom): boolean { return room.direct && room.members.some((member) => !this.agent(member)); }
+  private closed(room: TeamRoom): boolean { return ofOne(room) && room.members.some((member) => !this.agent(member)); }
   /** The rooms that are still in use. */
   private openRooms(): TeamRoom[] { return this.rooms().filter((room) => !this.closed(room)); }
   requireRoom(id: string): TeamRoom {
@@ -645,37 +653,43 @@ export class TeamStore {
     this.db.query("INSERT INTO team_rooms(id,value) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(room.id, JSON.stringify(room));
     return room;
   }
-  saveRoom(raw: TeamRoomInput): TeamRoom {
+  saveRoom(raw: TeamRoomInput, through?: string): TeamRoom {
     const input = teamInput(TeamRoomInput, raw);
     teamText(input.name);
     for (const member of input.members) this.requireAgent(member);
     const previous = input.id ? this.room(input.id) : null;
     const direct = input.direct ?? previous?.direct ?? false;
+    if (previous?.through !== undefined && (direct || [...previous.members].sort().join() !== [...input.members].sort().join())) throw new TeamError(409, "Words come into this conversation through a device others speak through: its agent cannot be changed.");
     if (direct && input.members.length > 2) throw new TeamError(400, "A direct conversation has one or two agents.");
     if (previous?.direct && (direct !== true || [...previous.members].sort().join() !== [...input.members].sort().join())) throw new TeamError(409, "The people in a direct conversation cannot be changed.");
     if (!previous && this.rooms().length >= TEAM_LIMITS.rooms) throw new TeamError(409, `At most ${TEAM_LIMITS.rooms} team rooms can live on this node.`);
     const at = this.now();
-    const saved = this.putRoom({ id: input.id ?? id("room"), name: input.name, members: input.members, direct, turnBudget: input.turnBudget ?? previous?.turnBudget ?? 8, paused: previous?.paused ?? false, createdAt: previous?.createdAt ?? at, updatedAt: at });
+    const saved = this.putRoom({ id: input.id ?? id("room"), name: input.name, members: input.members, direct, turnBudget: input.turnBudget ?? previous?.turnBudget ?? 8, paused: previous?.paused ?? false, createdAt: previous?.createdAt ?? at, updatedAt: at, ...(previous ? (previous.through === undefined ? {} : { through: previous.through }) : through === undefined ? {} : { through }) });
     // Membership is checked again when work starts; removed participants never see new history.
     return saved;
   }
-  direct(agent: string, from?: string): TeamRoom {
+  /**
+   * An agent's conversation with you, or with another agent (`from`); `through`: the one whose words come through that device,
+   * apart from yours. To the apps that is a room (its name says what it is), so none takes it for your own conversation.
+   */
+  direct(agent: string, from?: string, through?: { id: string; name: string }): TeamRoom {
     const target = this.requireAgent(agent);
     if (from) this.requireAgent(from);
     if (from === agent) throw new TeamError(400, "An agent cannot send a direct message to itself.");
     const members = from ? [from, agent].sort() : [agent];
-    const existing = this.rooms().find((r) => r.direct && [...r.members].sort().join() === members.join());
-    return existing ?? this.saveRoom({ name: from ? `${this.requireAgent(from).name} & ${target.name}`.slice(0, 100) : target.name, members, direct: true });
+    const existing = this.rooms().find((r) => (through ? r.through === through.id : r.direct) && [...r.members].sort().join() === members.join());
+    return existing ?? this.saveRoom({ name: from ? `${this.requireAgent(from).name} & ${target.name}`.slice(0, 100) : through ? `${target.name}, through ${through.name}`.slice(0, 100) : target.name, members, direct: through === undefined }, through?.id);
   }
-  /** A conversation's bounds, begun now. `app`: the connected app whose words begin it, if one's do. */
-  private chain(room: TeamRoom, app?: Pick<TeamTaskApp, "id" | "name"> | null): string {
+  /** A conversation's bounds, begun now. `app`: the connected app whose words begin it, if one's do. `through`: whose words the one before it began with. */
+  private chain(room: TeamRoom, app?: Pick<TeamTaskApp, "id" | "name"> | null, through: string | null = null): string {
     const chain = id("chain");
-    this.db.query("INSERT INTO team_chains(id,budget,app) VALUES(?,?,?)").run(chain, room.turnBudget, app ? JSON.stringify({ id: app.id, name: app.name }) : null);
+    this.db.query("INSERT INTO team_chains(id,budget,app,through) VALUES(?,?,?,?)").run(chain, room.turnBudget, app ? JSON.stringify({ id: app.id, name: app.name }) : null, through ?? room.through ?? null);
     return chain;
   }
   /** Work going on in a conversation of its own, begun now: its app's, or the one's whose words began the conversation it was in. */
   private anew(row: JobRow): string {
-    return this.chain(this.requireRoom(row.room), (JSON.parse(row.data) as { app?: TeamTaskApp }).app ?? this.appOfChain(row.chain_id));
+    const data = JSON.parse(row.data) as { app?: TeamTaskApp; through?: string };
+    return this.chain(this.requireRoom(row.room), data.app ?? this.appOfChain(row.chain_id), data.through ?? this.throughOfChain(row.chain_id));
   }
   /** Work in sight: running, waiting its turn, or proposed and waiting for you. All of it is bounded together. */
   private pending(): number { return this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM team_jobs WHERE status IN ('proposed','queued','running')").get()!.n; }
@@ -704,7 +718,7 @@ export class TeamStore {
       if (by.chainId && !this.db.query("SELECT id FROM team_chains WHERE id = ?").get(by.chainId)) throw new TeamError(404, "No such conversation chain.");
       const named = mentioned(input.text, room.members.map((member) => this.requireAgent(member)));
       // What you say to a room of agents without naming one is the primary's.
-      const unnamed = !by.primary && !by.agent && !by.reply && !room.direct && !named.length;
+      const unnamed = !by.primary && !by.agent && !by.reply && !ofOne(room) && !named.length;
       // The primary hears what names it, and what you say to a room of agents without naming one when it leads it: it answers
       // it, or names who should take it up. In an agent's own conversation with you, your words stay the agent's unless you name it.
       const forPrimary = !by.primary && (mentioned(input.text, PRIMARY_SEAT).length > 0 || (unnamed && !named.length));
@@ -875,11 +889,13 @@ export class TeamStore {
       }
       const app = this.appOf(words, input, propose);
       const before = "after" in words && words.after !== null ? this.task(words.after) : null;
-      const chain = words.of === "agent" ? words.chainId : this.chain(room, app);
+      // Whose words it is made of follows it as the app does: the conversation's, the work's it goes on from, the room's.
+      const through = [words.of === "agent" ? this.throughOfChain(words.chainId) : null, before?.through, input.from ? this.task(input.from.task)?.through : null, ...(input.dependsOn ?? []).map((one) => this.task(one)?.through), room.through].find((one) => one != null);
+      const chain = words.of === "agent" ? words.chainId : this.chain(room, app, through ?? null);
       // An agent's task is proposed to you: it is written down where it was asked for, and waits for your approval. So
       // is the work the primary offers an idle agent from your backlog (backlog.ts): a proposal isn't a give.
       const proposed = propose ? { proposedBy: agent ?? givenBy ?? TEAM_PRIMARY } : {};
-      const key = this.insertJob("task", room.id, input.assignee, chain, { title: input.title, goal: input.goal, dependsOn: input.dependsOn ?? [], gates: input.gates ?? [], ...(input.budgetUsd !== undefined ? { budgetUsd: input.budgetUsd } : {}), verified: false, progress: "", output: "", ...(givenBy ? { givenBy } : {}), ...(input.outcome ? { outcome: input.outcome } : {}), ...(models ? { models: [...models] } : {}), ...(from ? { from } : {}), ...(by.fix ? { fix: by.fix } : {}), ...(app ? { app } : {}), ...(before ? { since: before.since ?? before.createdAt } : {}), ...proposed }, propose ? "proposed" : "queued");
+      const key = this.insertJob("task", room.id, input.assignee, chain, { title: input.title, goal: input.goal, dependsOn: input.dependsOn ?? [], gates: input.gates ?? [], ...(input.budgetUsd !== undefined ? { budgetUsd: input.budgetUsd } : {}), verified: false, progress: "", output: "", ...(givenBy ? { givenBy } : {}), ...(input.outcome ? { outcome: input.outcome } : {}), ...(models ? { models: [...models] } : {}), ...(from ? { from } : {}), ...(by.fix ? { fix: by.fix } : {}), ...(app ? { app } : {}), ...(through ? { through } : {}), ...(before ? { since: before.since ?? before.createdAt } : {}), ...proposed }, propose ? "proposed" : "queued");
       if (by.own) this.db.query("INSERT INTO team_own(task,usd,at) VALUES(?,?,?)").run(key, input.budgetUsd ?? 0, this.now());
       return this.task(key)!;
     })();
@@ -964,7 +980,7 @@ export class TeamStore {
   private jobRow(id: string): JobRow | null { return this.db.query<JobRow, [string]>("SELECT * FROM team_jobs WHERE id = ?").get(id); }
   job(id: string): TeamJob | null { const row = this.jobRow(id); return row ? jobOf(row) : null; }
   private taskOf(row: JobRow): TeamTask {
-    const data = JSON.parse(row.data) as Pick<TeamTask, "title" | "goal" | "dependsOn" | "gates" | "budgetUsd" | "verified" | "progress" | "output" | "record" | "changes" | "givenBy" | "proposedBy" | "interventions" | "outcome" | "models" | "from" | "fix" | "app" | "since" | "shipped" | "steers">;
+    const data = JSON.parse(row.data) as Pick<TeamTask, "title" | "goal" | "dependsOn" | "gates" | "budgetUsd" | "verified" | "progress" | "output" | "record" | "changes" | "givenBy" | "proposedBy" | "interventions" | "outcome" | "models" | "from" | "fix" | "app" | "since" | "shipped" | "steers" | "through">;
     return { ...data, id: row.id, room: row.room, assignee: row.agent, chainId: row.chain_id, status: row.status, error: row.error, createdAt: row.created_at, updatedAt: row.updated_at };
   }
   task(id: string): TeamTask | null { const row = this.jobRow(id); return row?.kind === "task" ? this.taskOf(row) : null; }
@@ -1030,7 +1046,7 @@ export class TeamStore {
   }
   snapshot(): TeamSnapshot {
     // Its kept conversations, yours with it first: they are in no other list.
-    const direct = this.rooms().filter((room) => room.direct).sort((a, b) => a.members.length - b.members.length);
+    const direct = this.rooms().filter(ofOne).sort((a, b) => Number(b.direct) - Number(a.direct) || a.members.length - b.members.length);
     const removed = this.removed().map(({ id, name, removedAt }) => { const conversations = direct.filter((room) => room.members.includes(id)).map((room) => room.id); return { id, name, removedAt, ...(conversations.length ? { conversations } : {}) }; });
     const computer = this.computer();
     // Where its own merging stands: each repository you gave an agent, and each where you turned it off.

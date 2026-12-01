@@ -540,7 +540,7 @@ export class TeamService {
     this.changed(); this.kick();
     return saved;
   }
-  direct(agent: string): TeamRoom { this.accepting(); const room = this.store.direct(agent); this.changed(); return room; }
+  direct(agent: string, through?: { id: string; name: string }): TeamRoom { this.accepting(); const room = this.store.direct(agent, undefined, through); this.changed(); return room; }
   /** Your words to a room, from the device you wrote on (`asker`), whose own scopes the primary answers with. */
   post(input: TeamPostInput, asker?: Exclude<TeamAsker, { kind: "agent" }>): TeamMessage { this.accepting(); const message = this.store.post(input, asker ? { asker } : {}); this.changed(); this.kick(); return message; }
   /**
@@ -967,6 +967,7 @@ export class TeamService {
       signal,
       chainId: job.chainId,
       app: this.store.appOfChain(job.chainId),
+      through: this.store.throughOfChain(job.chainId),
       acting: () => this.store.acted(job.id),
       send: (raw, text) => {
         budget();

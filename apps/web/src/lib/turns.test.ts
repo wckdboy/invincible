@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ChatStreamEvent, StoredMessage } from "@invincible/core";
-import { applyEvent, progressLine, stoppable, ASIDE_ANSWERING, ASIDE_FAILED, ASIDE_NOTHING_YET, asideNote, asidePlaceholder, BRING_BACK_FAILED, asideOf, beginTurn, broughtBackWords, busyPlaceholder, composerAction, composerHint, connectorsAskedIn, endTurn, failTurn, FILES_WAIT, JUST_STARTING, keptDiffers, keysAskedIn, NOT_KEPT, queueHead, shownAgain, stateBadge, steeringLine, type Step, stopsIn, type Thread, type Turn, turnOf, undeliveredWords } from "./turns.ts";
+import { applyEvent, progressLine, stoppable, ASIDE_ANSWERING, ASIDE_FAILED, ASIDE_NOTHING_YET, asideNote, asidePlaceholder, BRING_BACK_FAILED, asideOf, beginTurn, broughtBackWords, busyPlaceholder, composerAction, composerHint, connectorsAskedIn, endTurn, failTurn, FILES_WAIT, JUST_STARTING, keptDiffers, keysAskedIn, NOT_KEPT, queueHead, shownAgain, stateBadge, steeringLine, type Step, stopsIn, type Thread, type Turn, turnOf, undeliveredWords, throughNote } from "./turns.ts";
 
 const fresh = (): Thread => ({ turns: [], nextId: 1, target: null, base: null });
 const shape = (thread: Thread) => thread.turns.map((t) => [t.role, t.content, t.status]);
@@ -31,6 +31,13 @@ describe("what sending does while it works", () => {
     expect(composerHint({ busy: true, enter: "queue", canQueue: false, coarse: false, mac: false })).toBe("Enter steers it now · Esc stops it");
     expect(composerHint({ busy: false, enter: "steer", canQueue: true, coarse: true, mac: false })).toBe("");
     expect(composerHint({ busy: true, enter: "steer", canQueue: true, coarse: true, mac: false })).toBe("");
+  });
+
+  test("a chat or a room whose words come through a device others speak through says why it asks", () => {
+    const devices = [{ id: "c_1", name: "the app's server" }];
+    expect(throughNote("c_1", devices)).toBe("Words come in here through the app's server, where others speak too: what your agent would approve alone waits for you.");
+    expect(throughNote("c_2", devices, "Ada")).toBe("Words come in here through a device of yours, where others speak too: what Ada would approve alone waits for you.");
+    expect(throughNote("arm:threads", devices, "Ada")).toBe("Words come in here through the agent threads, where others speak too: what Ada would approve alone waits for you.");
   });
 
   test("a side question typed into the composer", () => {

@@ -468,6 +468,8 @@ export interface TeamRoom {
   paused: boolean;
   createdAt: number;
   updatedAt: number;
+  /** Whose words come in here: a device of yours others speak through (TEAM_SCOPE), or an agent you connected, by its id. Absent: yours. */
+  through?: string;
 }
 
 export interface TeamMessage {
@@ -652,6 +654,8 @@ export interface TeamTask {
   proposedBy?: string;
   /** The connected app whose words it began with, its own ask or any that followed from one (TeamTaskApp); absent: none's. */
   app?: TeamTaskApp;
+  /** The device others speak through, or the agent you connected, whose words it is made of (TEAM_SCOPE), by its id. Absent: none's. */
+  through?: string;
   /** When the work it gives again or fixes was first made; absent: it is neither. */
   since?: number;
   /** Each time you stepped in on it, by how (absent: never). */

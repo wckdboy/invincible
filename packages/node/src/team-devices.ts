@@ -2,7 +2,8 @@ import type { Database } from "bun:sqlite";
 
 /*
  * The devices that may talk to your agents and give them work through this node without fleet:admin (core's TEAM_SCOPE):
- * your word about each, kept here and not in the log. A device that was revoked is nobody's, whatever this holds. And
+ * your word about each, kept here and not in the log. A device that was revoked is nobody's, whatever this holds. One that
+ * was given it stays one others speak through when it is taken back (spoken.ts): taking a right away widens nothing. And
  * which of them, or which agent you connected, gave each task: whose it is to read back.
  */
 export class TeamDevices {
@@ -11,16 +12,24 @@ export class TeamDevices {
     private readonly now: () => number = Date.now,
   ) {
     db.exec("CREATE TABLE IF NOT EXISTS team_devices (device TEXT PRIMARY KEY, at INTEGER NOT NULL)");
+    const columns = new Set(db.query<{ name: string }, []>("PRAGMA table_info(team_devices)").all().map((c) => c.name));
+    if (!columns.has("allowed")) db.exec("ALTER TABLE team_devices ADD COLUMN allowed INTEGER NOT NULL DEFAULT 1");
     db.exec("CREATE TABLE IF NOT EXISTS team_given (task TEXT PRIMARY KEY, by TEXT NOT NULL, at INTEGER NOT NULL)");
   }
 
+  /** Whether it may, now. */
   has(device: string): boolean {
+    return this.db.query<{ n: number }, [string]>("SELECT 1 AS n FROM team_devices WHERE device = ? AND allowed = 1").get(device) !== null;
+  }
+
+  /** Whether others speak through it: it may, or it once might. */
+  spoken(device: string): boolean {
     return this.db.query<{ n: number }, [string]>("SELECT 1 AS n FROM team_devices WHERE device = ?").get(device) !== null;
   }
 
   set(device: string, allow: boolean): void {
-    if (allow) this.db.query("INSERT OR IGNORE INTO team_devices (device, at) VALUES (?, ?)").run(device, this.now());
-    else this.db.query("DELETE FROM team_devices WHERE device = ?").run(device);
+    if (allow) this.db.query("INSERT INTO team_devices (device, at, allowed) VALUES (?, ?, 1) ON CONFLICT(device) DO UPDATE SET allowed = 1").run(device, this.now());
+    else this.db.query("UPDATE team_devices SET allowed = 0 WHERE device = ?").run(device);
   }
 
   gave(by: string, task: string): void {

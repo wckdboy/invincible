@@ -36,6 +36,8 @@ interface ConversationRow {
   worktree: string | null;
   /** Its pull requests, as their forges last said them, as JSON (null: none). */
   pulls: string | null;
+  /** The device others speak through that it was begun on (null: none). */
+  through: string | null;
 }
 
 interface MessageRow {
@@ -226,6 +228,7 @@ const summaryOf = (r: ConversationRow): KeptSummary => ({
   unread: r.answered_at !== null && r.answered_at > (r.seen_at ?? 0),
   worktree: worktreeOf(r.worktree),
   pulls: pullsOf(r.pulls),
+  ...(r.through === null ? {} : { through: r.through }),
   last: r.last,
   waits: waitsOf(r.waiting),
 });
@@ -324,6 +327,8 @@ export class ChatStore {
     if (!columns.has("worktree")) this.db.exec("ALTER TABLE conversations ADD COLUMN worktree TEXT");
     // A database from before a chat's pull requests: none for any chat.
     if (!columns.has("pulls")) this.db.exec("ALTER TABLE conversations ADD COLUMN pulls TEXT");
+    // A database from before a device others speak through (TEAM_SCOPE): no chat was begun on one.
+    if (!columns.has("through")) this.db.exec("ALTER TABLE conversations ADD COLUMN through TEXT");
     if (!columns.has("waiting")) this.db.exec("ALTER TABLE conversations ADD COLUMN waiting TEXT");
     // A database from before read and unread: when its latest answer in each chat ended, and when you last read it.
     // Everything it answered before then counts as read.
@@ -381,10 +386,10 @@ export class ChatStore {
   }
 
   /** A new conversation (`id`: one its caller made, which none here has). */
-  create(input: { title: string; project: string | null; role: string; id?: string }): KeptSummary {
+  create(input: { title: string; project: string | null; role: string; id?: string; through?: string }): KeptSummary {
     const id = input.id ?? `cv_${randomId(16)}`;
     const at = this.now();
-    this.db.query("INSERT INTO conversations (id, title, project, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(id, input.title, input.project, input.role, at, at);
+    this.db.query("INSERT INTO conversations (id, title, project, role, created_at, updated_at, through) VALUES (?, ?, ?, ?, ?, ?, ?)").run(id, input.title, input.project, input.role, at, at, input.through ?? null);
     this.changed();
     return this.summary(id)!;
   }

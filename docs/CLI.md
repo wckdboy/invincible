@@ -119,8 +119,8 @@ talks to agents so. It is this device, with the scopes it was paired with, as ev
 - A turn is the node's. Closing the app, or losing the way there, stops nothing, and what was missed is told once the way
   is back.
 - Who answers is chosen before a thread's first words (its `who` option): your agent, or an agent of yours, where this
-  device may talk to them (`invincible grant <device> team`, on the node). An agent's thread is the one conversation you
-  have with it, as in your apps; its answer is told as it writes it, a prompt while it answers is your next message, and
+  device may talk to them (`invincible grant <device> team`, on the node). An agent's thread is its conversation through this
+  device, apart from yours with it; its answer is told as it writes it, a prompt while it answers is your next message, and
   `session/cancel` stops what it answers to you and nothing else of its.
 - It answers no approval, and asks the app nothing: what waits is shown whole, and it waits in Needs you, whatever mode the
   app is in.

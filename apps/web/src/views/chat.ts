@@ -16,7 +16,7 @@ import { openOutsideTask, outsideFace } from "./outside.ts";
 import { runTimeline } from "../lib/run-timeline.ts";
 import { runTimelineView } from "./run-timeline.ts";
 import { hashOf } from "../lib/nav.ts";
-import { applyEvent, ASIDE_NOTHING_YET, asideOf, beginTurn, busyPlaceholder, composerAction, composerHint, connectorsAskedIn, endTurn, failTurn, FILES_WAIT, JUST_STARTING, keysAskedIn, NOT_KEPT, progressLine, saysHow, shownAgain, stateBadge, type Step, STOPPABLE_AFTER_MS, stoppable, type Thread, type ToolProgress, type Turn, turnOf, undeliveredWords } from "../lib/turns.ts";
+import { applyEvent, ASIDE_NOTHING_YET, asideOf, beginTurn, busyPlaceholder, composerAction, composerHint, connectorsAskedIn, endTurn, failTurn, FILES_WAIT, JUST_STARTING, keysAskedIn, NOT_KEPT, progressLine, saysHow, shownAgain, stateBadge, type Step, STOPPABLE_AFTER_MS, stoppable, type Thread, type ToolProgress, type Turn, turnOf, undeliveredWords, throughNote } from "../lib/turns.ts";
 import { awaySince, chatEnter, lastRole, markAwaySeen, openChatId, rememberOpenChat, rememberRole } from "../prefs.ts";
 import type { RoleSpec } from "../types.ts";
 import { badge, busy, button, callout, copyText, dot, empty, meter, skeletonRows, spinner } from "../ui/controls.ts";
@@ -193,6 +193,8 @@ interface Current {
   worktree?: ConversationSummary["worktree"];
   /** Its pull requests, as their forges last said them (absent: none known). */
   pulls?: ConversationSummary["pulls"];
+  /** The device it was begun on, by its id, where others speak through that device (absent: begun by you). */
+  through?: string;
 }
 let current: Current | null = null;
 /** Not kept anywhere: gone when you start another chat or close the tab. */
@@ -299,7 +301,7 @@ function handle(w: Watching, event: ChatStreamEvent): void {
       stopChat();
     }
   } else if (event.type === "conversation") {
-    current = { id: event.id, title: event.title, project: event.project, pinned: current?.pinned ?? false, worktree: current?.id === event.id ? current.worktree : null, pulls: current?.id === event.id ? current.pulls : [] };
+    current = { id: event.id, title: event.title, project: event.project, pinned: current?.pinned ?? false, worktree: current?.id === event.id ? current.worktree : null, pulls: current?.id === event.id ? current.pulls : [], ...(current?.id === event.id && current.through !== undefined ? { through: current.through } : {}) };
     startIn = null;
     rememberOpenChat(event.id);
     for (const fn of keptChanged) fn();
@@ -471,7 +473,7 @@ export async function openConversation(api: Api, id: string): Promise<void> {
   thread.target = null;
   thread.base = null;
   const said = conversation as { worktree?: ConversationSummary["worktree"]; pulls?: ConversationSummary["pulls"] };
-  current = { id: conversation.id, title: conversation.title, project: conversation.project, pinned: conversation.pinned, worktree: said.worktree ?? null, pulls: said.pulls ?? [] };
+  current = { id: conversation.id, title: conversation.title, project: conversation.project, pinned: conversation.pinned, worktree: said.worktree ?? null, pulls: said.pulls ?? [], ...(conversation.through === undefined ? {} : { through: conversation.through }) };
   temporary = false;
   startIn = null;
   rememberOpenChat(conversation.id);
@@ -1536,6 +1538,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   // ---- your history and projects ----
   const subHead = h("div", { class: "chat-sub" });
   // Its own worktree, said in full under the bar while its branch's chip is pressed (closed again as another chat opens).
+  const throughEl = h("p", { class: "chat-sub-details small muted", hidden: true });
   const worktreeEl = h("div", { class: "chat-sub-details", id: "chat-worktree", role: "region", "aria-label": "Its worktree", hidden: true });
   let worktreeOpen: string | null = null;
   const node = ctx.whoami.nodeName ?? "this node";
@@ -1715,6 +1718,10 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
 
   function renderSub(): void {
     options.refresh();
+    // Begun on a device others speak through: why what it would do alone waits here, said where it is.
+    const through = current?.through;
+    throughEl.hidden = through === undefined;
+    throughEl.textContent = through === undefined ? "" : throughNote(through, ctx.live.fleet.value?.devices ?? []);
     const tree = current?.worktree;
     composerBranch.hidden = !tree;
     composerBranch.textContent = tree?.branch ?? "";
@@ -1898,6 +1905,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
       announcer,
       h("div", { class: "chat-head" }, back, who, computer, inbox, options.el),
       subHead,
+      throughEl,
       worktreeEl,
       threadEl,
       flowTail,

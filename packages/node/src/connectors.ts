@@ -118,8 +118,12 @@ import { currentToolCall, type ToolCallScope } from "./tool-calls.ts";
  * none of monetary, legal or destructive; it is answered as its, and says so.
  */
 
-/** Who calls: you, or an agent; `yours` is an agent's call made on your word (you tapped Ship it), which you approve, never it. */
-export type Caller = { kind: "owner"; device: string } | { kind: "agent"; by: string; run?: string; yours?: true };
+/**
+ * Who calls: you, or an agent; `yours` is an agent's call made on your word (you tapped Ship it), which you approve, never it.
+ * `through`: the words it acts on came through a device others speak through (or an agent you connected), by its name:
+ * neither its own approval nor an order of yours answers it.
+ */
+export type Caller = { kind: "owner"; device: string } | { kind: "agent"; by: string; run?: string; yours?: true; through?: string };
 
 export type CallOutcome =
   | { status: "done"; class: string; target: string; result: ConnectorResult; order?: { id: string; label: string }; own?: string; commits?: string[]; action?: string; private?: true }
@@ -509,7 +513,7 @@ export class ConnectorService {
    */
   private async ownAnswer(manifest: ConnectorManifest, name: string, cls: ConnectorRequest["class"], args: Record<string, ArgValue>, caller: Extract<Caller, { kind: "agent" }>): Promise<{ why: string; call: OwnCall; facts: GitHubFacts } | null> {
     const tool = Object.hasOwn(manifest.tools, name) ? manifest.tools[name] : undefined;
-    if (!tool || isMcpTool(tool) || !isHis(caller.by) || caller.yours) return null;
+    if (!tool || isMcpTool(tool) || !isHis(caller.by) || caller.yours || caller.through !== undefined) return null;
     const pushes = tool.native === "github.ship" || tool.native === "github.ship.update";
     const shipment = pushes && typeof args.artifact === "string" ? (this.o.shipment?.(args.artifact) ?? null) : null;
     // A merge lands every push this node sent onto the pull request's branch: their files, from their kept shipments.
@@ -683,14 +687,14 @@ export class ConnectorService {
       // orders stand once that is known. From here to its answer nothing awaits.
       const judged = await this.ownAnswer(manifest, input.tool, request.class, args, caller);
       const app = appOfCaller(caller.by) !== null;
-      const covering = this.covering(manifest, { tool: input.tool, class: request.class, args, by: caller.by, digest });
+      const covering = caller.through === undefined ? this.covering(manifest, { tool: input.tool, class: request.class, args, by: caller.by, digest }) : undefined;
       // (Where one like it may have gone through, neither answers it, for a day: an order, or its own approval, answered the
       // first, and knows nothing of what became of it.)
       const before = this.lostBefore(manifest, input.tool, request, !!judged || !!covering);
       const own = before ? null : judged;
       const order = before ? undefined : covering;
       // (Kept in an agent's, where apps from before its view's `before` read it; an app's is its own words alone.)
-      const why = [app ? "" : (before?.said ?? ""), input.why ? redact(input.why) : ""].filter(Boolean).join(" ").slice(0, 500);
+      const why = [app ? "" : (before?.said ?? ""), caller.through === undefined ? "" : `The words came through ${caller.through}.`, input.why ? redact(input.why) : ""].filter(Boolean).join(" ").slice(0, 500);
       if (manifest.package) this.o.local.query("INSERT INTO action_packages (id, digest) VALUES (?, ?)").run(id, digest);
       this.o.store.emit(this.o.identity, "action.requested", {
         id,

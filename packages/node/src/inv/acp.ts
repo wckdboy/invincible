@@ -35,7 +35,7 @@ import { UNNAMED, type Whoami } from "./view.ts";
  *  - A turn is the node's. Closing the app, or losing the way there, stops nothing: what was missed is read again from
  *    the turn itself, and nothing is shown twice. Stop (session/cancel) stops it.
  *  - An agent of yours is picked as who answers, before a thread's first words (its `who`), by a device that may talk to
- *    your agents. Its thread is the one conversation you have with it, as in the apps: its answer is told as it writes it,
+ *    your agents. Its thread is its conversation through this device, apart from yours: its answer is told as it writes it,
  *    and a prompt while it answers is your next message to it.
  *  - A second prompt while one is answered steers: the first ends (end_turn) and the turn goes on under the second.
  *  - Nothing here answers an approval, and nothing is asked of the app: what waits is shown whole, and it waits in Needs

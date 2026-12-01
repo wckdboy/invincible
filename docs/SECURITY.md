@@ -1143,8 +1143,20 @@ It reaches you by Web Push, to your own paired devices only. No messaging gatewa
   node; no invite, scope change or sign-in carries it, and no device gives it to itself. It approves, pairs, configures and
   reveals nothing and sets no budget; what it gives is held to what your agent may commit on its own, and its trail says
   from where. What it tells of an answer is what the room's message would say: nothing of a credential, nor of what
-  follows one (`packages/node/test/team-scope.e2e.test.ts`, `team-replies.test.ts`). **Residual risk:** its words in an
-  agent's conversation are yours to that agent, so whatever can use that device can speak to your agents as you.
+  follows one (`packages/node/test/team-scope.e2e.test.ts`, `team-replies.test.ts`). **Residual risk:** whatever can
+  use that device can speak to your agents through it.
+- **What comes through such a device stays apart** (`packages/node/src/spoken.ts`, tested in
+  `packages/node/test/device-words.e2e.test.ts`). Others may have its key (whoever runs as an app's server's user), and a
+  paired device is you to the node: so a device that was given `team` and not `fleet:admin` may call the routes listed there
+  and nothing else, whatever scopes it was given beside, and one added later is refused to it until it is listed. It writes,
+  reads, stops and deletes only in chats and rooms begun on it, is in no project of yours, and is shown of your agents what
+  they are and nothing of their notes, rooms or work. Taking `team` back widens nothing: it stays such a device until it is
+  revoked. In what was begun on it, in a task given from it (or by an agent you connected, with `team`), and in what follows
+  from either (what it hands another agent, a task given again, a fix), no call is an agent's own to approve, and no standing
+  order answers it: each waits for you, saying whose words it came of. So it is for whoever goes on there, you on your phone
+  too, where your agent leads no other agent either; the chat and the room say so. Your own chats and rooms are as they were.
+  **Residual risk:** what an agent keeps of it (a note, a file in its VM) is the agent's, as what it reads on a page is, and
+  marks nothing. And a device is one others speak through from your word on, not before: give `team` as you pair it.
 - **An app's server in between** (`inv relay`, `inv acp`). An app whose server reaches the node for your devices is given a
   device of its own, which chats and reads and never answers for you: no `fleet:admin`. Whatever shares that server's
   account (the shells of the coding agents it runs) can speak to your agent as that device does, so it is given nothing

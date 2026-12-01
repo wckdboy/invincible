@@ -12,6 +12,7 @@ import {
   threadNamed,
   askShown,
   type TeamGivenView,
+  type TeamSnapshot,
   plainLine,
   holdsScope,
   type RouteScope,
@@ -197,6 +198,7 @@ import { z, ZodError } from "zod";
 import { ARM_FORBIDDEN_SCOPES, type ArmTokens, armRun, PRIMARY_ARM } from "./arms.ts";
 import { chatTools, type ToolApi, toolsFor } from "./tools.ts";
 import { inThread } from "./caller-thread.ts";
+import { SPOKEN_ROUTES } from "./spoken.ts";
 import type { TeamDevices } from "./team-devices.ts";
 import { type ChatStore, type ChatStory, foldAt, type KeptLook, type KeptSummary, type QueuedBy, type Waits } from "./chats.ts";
 import { lookAt, LookLaterError, lookMessage, type LookRunner, lookTime } from "./looks.ts";
@@ -426,12 +428,16 @@ interface Principal {
   scopes: Scope[];
   /** It may talk to your agents and give them work without fleet:admin (core's TEAM_SCOPE). Never the primary's own principal. */
   team?: boolean;
+  /** It is a device others speak through: it was given TEAM_SCOPE (spoken.ts). */
+  spoken?: true;
   label?: string;
   /**
    * On the primary's own principal (primaryFor): it is answering you, on a device that may command its team itself (it
    * holds fleet:admin, which it never does). Only then are the tools to the agents its to use: within what your device may do.
    */
   commandsTeam?: boolean;
+  /** An agent's own principal, where the words it acts on came through a device others speak through (TEAM_SCOPE), or an agent you connected: by its name. */
+  through?: string;
 }
 
 /** Every scope a principal holds, as it is told of itself and as a route asks for one. */
@@ -651,8 +657,10 @@ export function createApp(ctx: AppContext) {
     if (!nonces.claim(proof.device, proof.nonce, Date.now(), proof.ts)) return null;
     // Full nodes already hold the vault: they are owner-equivalent, including scopes added later.
     const fullNode = device.kind === "node" && device.role === "full";
-    return { device: device.id, kind: device.kind, scopes: fullNode ? OWNER_SCOPES : device.scopes, ...(device.kind === "client" && ctx.teamDevices.has(device.id) ? { team: true } : {}) };
+    return { device: device.id, kind: device.kind, scopes: fullNode ? OWNER_SCOPES : device.scopes, ...(device.kind === "client" ? ofTeam(device.id) : {}) };
   }
+  /** What this node keeps of a device of yours beside its scopes: whether it may talk to your agents, and whether others speak through it. */
+  const ofTeam = (device: string): Pick<Principal, "team" | "spoken"> => ({ ...(ctx.teamDevices.has(device) ? { team: true } : {}), ...(ctx.teamDevices.spoken(device) ? { spoken: true as const } : {}) });
 
   function resolveNode(ref: string): Device {
     const node = ctx.store
@@ -974,11 +982,20 @@ export function createApp(ctx: AppContext) {
    * anything outward or destructive waits for your approval. An agent calling chat
    * keeps its own powers.
    */
-  function primaryFor(p: Principal): Principal {
+  function primaryFor(p: Principal, through?: string): Principal {
     if (p.kind === "arm") return p;
     // (A fleet node holds every scope and is still not you: Team is yours, and it leads no workers through it.)
-    return { device: `arm:${PRIMARY_ARM}`, kind: "arm", label: PRIMARY_ARM, scopes: p.scopes.filter((s) => !ARM_FORBIDDEN_SCOPES.includes(s)), commandsTeam: (p.kind === "admin" || p.kind === "client") && p.scopes.includes("fleet:admin") };
+    return { device: `arm:${PRIMARY_ARM}`, kind: "arm", label: PRIMARY_ARM, scopes: p.scopes.filter((s) => !ARM_FORBIDDEN_SCOPES.includes(s)), commandsTeam: (p.kind === "admin" || p.kind === "client") && p.scopes.includes("fleet:admin") && through === undefined, ...(through === undefined ? {} : { through: throughName(through) }) };
   }
+
+  /**
+   * A device others speak through, which may not command your agents itself (spoken.ts). Its words come into chats and rooms
+   * of its own, and into none of yours: whoever goes on in those, what an agent would approve alone waits for you.
+   */
+  const spokenThrough = (p: Principal): boolean => p.kind === "client" && p.spoken === true && !p.scopes.includes("fleet:admin");
+  /** Whose words came, as it is said: a device of yours by its name, an agent you connected by its label. */
+  const throughName = (id: string): string => plainLine(id.startsWith("arm:") ? `the agent ${id.slice("arm:".length)}` : (ctx.store.device(id)?.name ?? "a device of yours")).slice(0, 80);
+  const throughOf = (id: string): { id: string; name: string } => ({ id, name: throughName(id) });
 
   /** The tools' way into the node from inside it: the same routes, scope checks and input validation as over HTTP. */
   /**
@@ -1348,7 +1365,8 @@ export function createApp(ctx: AppContext) {
     if (!isOwner(p)) return false;
     const c = turn.spec.conversation;
     if (!c) return sameAsker(turn.spec.by, p);
-    return !!ctx.chats.summary(c.id);
+    const kept = ctx.chats.summary(c.id);
+    return !!kept && itsChat(kept, p);
   }
   function watchedTurn(id: string, p: Principal): LiveTurn {
     ownerOnly(p);
@@ -1370,9 +1388,24 @@ export function createApp(ctx: AppContext) {
   function keptChat(id: string, p: Principal): KeptSummary {
     ownerOnly(p);
     const kept = ctx.chats.summary(id);
-    if (!kept) throw new HttpError(404, "no such conversation");
+    if (!kept || !itsChat(kept, p)) throw new HttpError(404, "no such conversation");
     return kept;
   }
+  /** Whether a chat, or a room, is there for this device: any of yours; only those begun on it, where others speak through it. */
+  const itsChat = (kept: { through?: string }, p: Principal): boolean => !spokenThrough(p) || kept.through === p.device;
+  /** Your agents by what they are, and its own rooms and work with them: what a device others speak through is shown of the team. */
+  function itsTeam(p: Principal): TeamSnapshot {
+    const all = teamOf().snapshot();
+    const rooms = new Set(all.rooms.filter((room) => itsChat(room, p)).map((room) => room.id));
+    const agents = all.agents.map((agent) => ({ ...agent, instructions: "", memory: "", keys: [], workspace: null }));
+    return { agents, rooms: all.rooms.filter((room) => rooms.has(room.id)), tasks: all.tasks.filter((task) => task.through === p.device), deliveries: all.deliveries.filter((one) => rooms.has(one.room)) };
+  }
+  function itsRoom(id: string, p: Principal): void {
+    const room = teamOf().store.room(id);
+    if (room && !itsChat(room, p)) throw new HttpError(404, "No such team room.");
+  }
+  /** The device others speak through whose words this answer acts on: the one that asks, or the one its chat was begun on. */
+  const wordsThrough = (p: Principal, kept: KeptSummary | ConversationSummary | null): string | undefined => kept?.through ?? (spokenThrough(p) ? p.device : undefined);
   /** What a turn left waiting on you, as it stands now: approvals still unanswered, keys still not given. */
   function needsResolver(): (waits: Waits | null) => ChatNeeds | null {
     let waiting: Set<string> | null = null;
@@ -2248,7 +2281,7 @@ export function createApp(ctx: AppContext) {
     p.kind === "admin" || p.kind === "client"
       ? { kind: "owner", device: p.device }
       : p.kind === "arm"
-        ? { kind: "agent", by: `arm:${p.label}`, run: armRun(p.label!) }
+        ? { kind: "agent", by: `arm:${p.label}`, run: armRun(p.label!), ...(p.through === undefined ? {} : { through: p.through }) }
         : { kind: "agent", by: `node:${ctx.store.device(p.device)?.name ?? p.device}` };
 
   type ChatInput = z.infer<NonNullable<(typeof routes)["chat"]["input"]>>;
@@ -2282,7 +2315,7 @@ export function createApp(ctx: AppContext) {
     let story: ChatStory | null = null;
     if (continued) {
       kept = ctx.chats.summary(continued);
-      if (!kept) throw new HttpError(404, "no such conversation");
+      if (!kept || !itsChat(kept, p)) throw new HttpError(404, "no such conversation");
       if (asked.role !== "user") throw new HttpError(400, "the last message must be yours");
       if (retry) ctx.chats.dropLastExchange(kept.id, asked.content);
       // The kept conversation leads: what's stored (once it is long, its story and what came after it whole), then
@@ -2294,10 +2327,12 @@ export function createApp(ctx: AppContext) {
     const projectOf = kept?.project ?? projectId ?? null;
     const project = projectOf ? projectsView().find((x) => x.id === projectOf) : undefined;
     if (projectId && !project) throw new HttpError(404, `no project ${projectId}`);
+    // (A project's checkout is yours, and your agent's computer's: a chat begun on a device others speak through has none.)
+    if (projectId && spokenThrough(p)) throw new HttpError(403, "others speak through this device: a chat begun on it is in no project of yours");
     if (begin && ctx.chats.summary(begin)) throw new HttpError(409, "there is such a conversation: go on in it");
     if (save && !kept) {
       const first = request.messages.find((m) => m.role === "user");
-      kept = ctx.chats.create({ title: titleFrom(first ? said(first) : ""), project: projectOf, role: request.role ?? "planner", ...(begin ? { id: begin } : {}) });
+      kept = ctx.chats.create({ title: titleFrom(first ? said(first) : ""), project: projectOf, role: request.role ?? "planner", ...(begin ? { id: begin } : {}), ...(spokenThrough(p) ? { through: p.device } : {}) });
       // A conversation started elsewhere (a temporary chat you now keep) brings what was said before.
       for (const m of request.messages.slice(0, -1)) {
         if (m.role === "user") ctx.chats.addUser(kept.id, m.content, m.attachments);
@@ -2417,10 +2452,10 @@ export function createApp(ctx: AppContext) {
    * the agent it is, the private-data rules in them, its slot, the archive), on the turn's own signal
    * instead of a request's, so nothing about it depends on a connection.
    */
-  function turnSpec(ready: ReturnType<typeof prepareAnswer>, p: Principal, opts: { held?: LookHeld | null } = {}): TurnSpec {
+  function turnSpec(ready: ReturnType<typeof prepareAnswer>, p: Principal, opts: { held?: LookHeld | null; through?: string } = {}): TurnSpec {
     const { request, messages, asked, project, fromArchive, kept, topic, zone, meter, how } = ready;
     let stable = ready.stable;
-    const agent = primaryFor(p);
+    const agent = primaryFor(p, opts.through ?? wordsThrough(p, kept));
     const role = request.role ?? "planner";
     // A message of yours in a chat is answered first by a quick model (the swift role's, until you hire models for the role
     // `chat`), which hands it over to the planner's when it needs more (chat's `front`); but as you say where you said: a
@@ -2564,7 +2599,7 @@ export function createApp(ctx: AppContext) {
     const device = ctx.store.activeDevice(by.device);
     if (!device || device.kind !== "client") throw new TurnError(403, "the device that queued it is no longer paired", "device");
     if (!device.scopes.includes("chat")) throw new TurnError(403, "the device that queued it may no longer chat", "device");
-    return { device: device.id, kind: "client", scopes: device.scopes };
+    return { device: device.id, kind: "client", scopes: device.scopes, ...ofTeam(device.id) };
   }
 
   // A queued message becomes a turn exactly as a message sent now would: checked as input, scanned for
@@ -2608,7 +2643,7 @@ export function createApp(ctx: AppContext) {
     const files = byAgent ? [] : newestFiles(history).filter((a) => ctx.uploads.has(a.id));
     const input = routes.chat.input.parse({ role: "planner", messages: [{ role: "user", content, ...(files.length ? { attachments: files } : {}) }], ...(byAgent ? { tools: false, archive: false } : {}) });
     let text = "";
-    for await (const event of turnSpec(prepareAnswer(input, p, ask.trigger?.text, undefined, "room"), p).run(new Steering(), signal)) {
+    for await (const event of turnSpec(prepareAnswer(input, p, ask.trigger?.text, undefined, "room"), p, room.through === undefined ? {} : { through: room.through }).run(new Steering(), signal)) {
       if (event.type === "text") text += event.text;
       else if (event.type === "error") throw new Error(event.error);
     }
@@ -3095,7 +3130,7 @@ export function createApp(ctx: AppContext) {
     if (!bound) throw new HttpError(424, id === TEAM_PRIMARY ? noVm(id) : `this agent has no VM yet: invincible agents provision ${id} --desktop makes one with a desktop`);
     return { bound, run: armRun(agentLabel(id)) };
   };
-  const agentPrincipal = (id: string): Principal => ({ kind: "arm", device: `arm:${agentLabel(id)}`, label: agentLabel(id), scopes: ["mind:read", "mind:write", "sandbox", "connect"] });
+  const agentPrincipal = (id: string, through: string | null = null): Principal => ({ kind: "arm", device: `arm:${agentLabel(id)}`, label: agentLabel(id), scopes: ["mind:read", "mind:write", "sandbox", "connect"], ...(through === null ? {} : { through: throughName(through) }) });
   const teamOf = () => {
     if (!ctx.team?.service) throw new HttpError(503, "the team controller is unavailable");
     return ctx.team.service;
@@ -3411,8 +3446,8 @@ export function createApp(ctx: AppContext) {
   /* A task given to the agents (by you, or by the primary from your conversation): the agent best suited to it
    * takes it, in that agent's own conversation with you (agents.ts says who and why). Each agent's VM is asked
    * of its host, once a host; one whose host can't say has no desktop known. */
-  /** `words`: whose it is (TaskWords). `opts`: the agents it may go to (your grant's, for a hand-off), and whether it is proposed rather than given. */
-  async function giveTask(input: TeamGiveInput, { words, said }: { words: TaskWords; said?: string }, signal: AbortSignal, opts: { agents?: readonly string[]; propose?: boolean } = {}) {
+  /** `words`: whose it is (TaskWords). `opts`: whose words it came through (TeamTask.through), the agents it may go to (your grant's, for a hand-off), and whether it is proposed rather than given. */
+  async function giveTask(input: TeamGiveInput, { words, said }: { words: TaskWords; said?: string }, signal: AbortSignal, opts: { agents?: readonly string[]; propose?: boolean; through?: string } = {}) {
     const all = teamOf().snapshot();
     const state = opts.agents ? { ...all, agents: all.agents.filter((m) => opts.agents!.includes(m.id)) } : all;
     const hosts = new Map<string, Promise<SandboxView[] | null>>();
@@ -3435,7 +3470,7 @@ export function createApp(ctx: AppContext) {
     const { node: on, ...needs } = input.needs ?? {};
     const { choice, considered } = chooseAgent(input.goal, { ...needs, ...(on ? { node: resolveNode(on).id } : {}) }, facts);
     if (!choice) throw new HttpError(409, `No agent can take this task now${considered.length ? `: ${considered.map((c) => `${c.name}: ${c.why.join("; ")}`).join(" · ")}` : ": there are no agents"}`);
-    const room = teamOf().direct(choice.id);
+    const room = teamOf().direct(choice.id, opts.through === undefined ? undefined : throughOf(opts.through));
     const fields = { room: room.id, assignee: choice.id, title: input.title ?? input.goal.slice(0, 200), goal: input.goal, gates: input.gates ?? [], ...(input.budgetUsd !== undefined ? { budgetUsd: input.budgetUsd } : {}) };
     // On its own word it is held to what it may commit on its own, judged again as it is written (TeamService.giveOwn).
     // Another node's beyond your grant waits for you as a proposal (fabric/handoff.ts).
@@ -3550,7 +3585,7 @@ export function createApp(ctx: AppContext) {
     const asked = await connectorErrors(() =>
       ctx.connectors.call(
         { connector, tool: "ship", args: { owner: where.owner, repo: where.repo, artifact, branch: taskBranch(title, task.id), title, body }, why: yours ? `Your word, in the app, on @${task.assignee}'s verified work (task ${task.id}).` : `Your agent's word, on @${task.assignee}'s work (task ${task.id}), which its gates and an independent reviewer passed.` },
-        { kind: "agent", by: agentLabel(task.assignee), ...(yours || task.app ? { yours: true as const } : {}) },
+        { kind: "agent", by: agentLabel(task.assignee), ...(yours || task.app ? { yours: true as const } : {}), ...(task.through === undefined || yours ? {} : { through: throughName(task.through) }) },
       ).catch(mayHave("shipped")),
     );
     let receipt: string;
@@ -3617,7 +3652,7 @@ export function createApp(ctx: AppContext) {
     const filed = await connectorErrors(() =>
       ctx.connectors.call(
         { connector: where.connector, tool: "merge", args: { owner: where.owner, repo: where.repo, number: task.shipped!.pr!, sha: where.head! }, why: `Your agent's word, on @${task.assignee}'s work (task ${task.id}), which its gates and an independent reviewer passed and which it shipped.` },
-        { kind: "agent", by: "primary" },
+        { kind: "agent", by: "primary", ...(task.through === undefined ? {} : { through: throughName(task.through) }) },
       ).catch(mayHave("merged", (said) => teamOf().noteTask(task.id, `I${said.slice(1)}`.slice(0, 500)))),
     );
     if (filed.status === "asked") {
@@ -3886,11 +3921,11 @@ export function createApp(ctx: AppContext) {
       rules: rulesInForce,
       tripped: (member, given, trip) => ledgerTrip(armRun(agentLabel(member.id)), trip, trip.command, trip.gate === true, `task ${given.id}`),
       told: (member, given, t) => tellYou(t.rule, `${armRun(agentLabel(member.id))}.${given.id}`, t.command, t.exitCode, `${member.name}'s task ${given.id}`),
-      tools: (member, signal, app) => {
+      tools: (member, signal, app, through) => {
         // In a conversation a connected app's words began, an agent reaches what that app does and no more: as the app's
         // own principal, so every rule of an app's holds (no private connector, every call that isn't a read waits).
         const reach = app ? (apps?.reach(app.id) ?? null) : null;
-        const p = app ? (reach as Principal | null) : agentPrincipal(member.id);
+        const p = app ? (reach as Principal | null) : agentPrincipal(member.id, through ?? null);
         if (!p) return chatTools([], inProcess(agentPrincipal(member.id), signal), explain);
         const allowed = new Set(["recall", "remember", "skills", "skill_read", "connectors", "connector_tool", "connector_call", "connector_request", "archive_search", "archive_read", "fleet", "compute", "ledger", "notices"]);
         // An agent in sensitive mode saves nothing to the memory every agent shares: their models would read it.
@@ -3940,7 +3975,7 @@ export function createApp(ctx: AppContext) {
       onTaskEnded: (task) => {
       if (task.outcome) outcomes.nudge();
       // A fix to a pull request that ended verified is offered to you as a push onto its branch, as its agent's (ci-back.ts).
-      if (task.fix) void offerFix({ call: (input) => ctx.connectors.call(input, { kind: "agent", by: agentLabel(task.assignee) }), note: (id, text) => team.service?.noteTask(id, text), log: ctx.log }, task);
+      if (task.fix) void offerFix({ call: (input) => ctx.connectors.call(input, { kind: "agent", by: agentLabel(task.assignee), ...(task.through === undefined ? {} : { through: throughName(task.through) }) }), note: (id, text) => team.service?.noteTask(id, text), log: ctx.log }, task);
     } });
     // (Seats' VMs an earlier process of this node left are removed first: the work they ran ended with it. So are other
     // nodes' tasks' VMs: their tasks are taken up again, if at all, each in a VM made for it then.)
@@ -4044,7 +4079,7 @@ export function createApp(ctx: AppContext) {
       const tasks = ctx.team.store.asked(appGiver(grant.id), 0).tasks.filter((t) => !input.task || t.id === input.task);
       return { tasks: tasks.map(askedView), agents: grant.agents };
     },
-    team: (_input, p) => { ownerOnly(p); return teamOf().snapshot(); },
+    team: (_input, p) => { ownerOnly(p); return spokenThrough(p) ? itsTeam(p) : teamOf().snapshot(); },
     saveAgent: (input, p) => {
       ownerOnly(p);
       // A key it may use (PLAN #17) is one it can be given: in the vault, pinned to an https address, nobody else's purpose.
@@ -4055,8 +4090,8 @@ export function createApp(ctx: AppContext) {
       return { agent: teamOf().saveAgent(input) };
     },
     saveTeamRoom: (input, p) => { ownerOnly(p); return { room: teamOf().saveRoom(input) }; },
-    directAgent: (input, p) => { ownerOnly(p); return { room: teamOf().direct(input.id) }; },
-    teamRoom: (input, p) => { ownerOnly(p); return teamOf().room(input.id); },
+    directAgent: (input, p) => { ownerOnly(p); return { room: teamOf().direct(input.id, spokenThrough(p) ? throughOf(p.device) : undefined) }; },
+    teamRoom: (input, p) => { ownerOnly(p); itsRoom(input.id, p); return teamOf().room(input.id); },
     teamTrail: (input, p) => { ownerOnly(p); return teamOf().trail(input.task, input.after ?? 0); },
     // The steps another task can start from (PLAN #15): yours to read, as its trail is.
     teamSteps: (input, p) => { ownerOnly(p); return { steps: teamOf().store.checkpoints(input.task) }; },
@@ -4232,6 +4267,7 @@ export function createApp(ctx: AppContext) {
       // Files go with your words only when this node keeps them (uploadAttachment), as in your chat.
       const gone = (input.attachments as AttachmentRef[] | undefined)?.find((a) => !ctx.uploads.has(a.id));
       if (gone) throw new HttpError(409, `${gone.name} isn't on this node: attach it again`);
+      itsRoom(input.room, p);
       const message = teamOf().post(input, p.kind === "admin" ? { kind: "admin" } : { kind: "client", device: p.device });
       // Your words in a room while an agent works there are stepping in on that work (#28).
       steppedIn({ room: input.room }, "message", "a message while it worked");
@@ -4267,7 +4303,7 @@ export function createApp(ctx: AppContext) {
       const { agent, ...asked } = input;
       const there = teamOf().snapshot().agents.map((one) => one.id);
       if (agent && !there.includes(agent)) throw new HttpError(404, `no agent ${agent} (there are: ${there.join(", ") || "none"})`);
-      const given = await giveTask({ ...asked, budgetUsd }, { words: { of: "primary", after: null }, said: `Given from ${plainLine(from)}, which may not spend for you` }, req.signal, agent ? { agents: [agent] } : {});
+      const given = await giveTask({ ...asked, budgetUsd }, { words: { of: "primary", after: null }, said: `Given from ${plainLine(from)}, which may not spend for you` }, req.signal, { ...(agent ? { agents: [agent] } : {}), through: p.device });
       ctx.teamDevices.gave(p.device, given.task.id);
       return given;
     },
@@ -4280,8 +4316,8 @@ export function createApp(ctx: AppContext) {
       });
       return { tasks };
     },
-    teamReplies: (input, p, req) => { ownerOnly(p); return repliesStream(input.room, input.message, req); },
-    stopTeamReplies: (input, p) => { ownerOnly(p); return { stopped: teamOf().stopReplies(input.room, input.message) }; },
+    teamReplies: (input, p, req) => { ownerOnly(p); itsRoom(input.room, p); return repliesStream(input.room, input.message, req); },
+    stopTeamReplies: (input, p) => { ownerOnly(p); itsRoom(input.room, p); return { stopped: teamOf().stopReplies(input.room, input.message) }; },
     allowTeam: (input, p) => {
       if (p.kind !== "admin" && p.kind !== "client") throw new HttpError(403, "only you say what a device may do");
       if (p.device === input.device) throw new HttpError(403, "a device can't widen its own access");
@@ -4849,7 +4885,7 @@ export function createApp(ctx: AppContext) {
       // One of several attempts at a run: a helper's call, shown as the helper's (it stays where it leads them from).
       const helper = attempt && ctx.compute.isHelper(attempt) ? attempt : null;
       // The same the primary on every surface: its tools, within what the caller may do.
-      const agent = primaryFor(p);
+      const agent = primaryFor(p, wordsThrough(p, kept));
       const tools = wantTools === false ? undefined : chatTools(toolsIn(agent, kept), inProcess(agent, req.signal), explain, project ? { tag: `project:${project.id}` } : {});
       const encoder = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
@@ -4937,7 +4973,7 @@ export function createApp(ctx: AppContext) {
     conversations: (_input, p) => {
       ownerOnly(p);
       const needsOf = needsResolver();
-      return { conversations: ctx.chats.list().map((c) => chatSummary(c, needsOf)) };
+      return { conversations: ctx.chats.list().filter((c) => itsChat(c, p)).map((c) => chatSummary(c, needsOf)) };
     },
     underway: (input, p) => {
       ownerOnly(p);
@@ -4998,7 +5034,7 @@ export function createApp(ctx: AppContext) {
     conversation: (input, p) => {
       ownerOnly(p);
       const conversation = ctx.chats.get(input.id);
-      if (!conversation) throw new HttpError(404, "no such conversation");
+      if (!conversation || !itsChat(conversation, p)) throw new HttpError(404, "no such conversation");
       const { messages, ...kept } = conversation;
       const running = ctx.turns.runningIn(kept.id);
       const view: ConversationView = { ...chatSummary(kept), messages, turn: running ? turnView(running, p) : null, queue: queueView(kept.id).queue, given: ctx.team?.store ? ctx.chats.handoffsGiven(kept.id) : [] };
@@ -5006,6 +5042,7 @@ export function createApp(ctx: AppContext) {
     },
     updateConversation: (input, p) => {
       keptChat(input.id, p);
+      if (input.project && spokenThrough(p)) throw new HttpError(403, "others speak through this device: a chat begun on it is in no project of yours");
       if (input.project && !projectsView().some((x) => x.id === input.project)) throw new HttpError(404, `no project ${input.project}`);
       if (input.title) guardAgainstSecrets(input.title);
       const updated = ctx.chats.update(input.id, input);
@@ -5058,7 +5095,7 @@ export function createApp(ctx: AppContext) {
         // Which writing of the chats this is: another device's chat, answer or rename shows as a new one.
         chats: ctx.chats.version(),
         // Its answers you haven't read yet, on any device: its ring is green while there are some.
-        unread: ctx.chats.unread().map(({ id, title, answeredAt }): UnreadChat => ({ id, title, answeredAt })),
+        unread: ctx.chats.unread().filter((c) => !spokenThrough(p) || ctx.chats.summary(c.id)?.through === p.device).map(({ id, title, answeredAt }): UnreadChat => ({ id, title, answeredAt })),
       };
     },
     attachTurn: (input, p, req) => watchTurn(watchedTurn(input.turn, p), req),
@@ -6898,6 +6935,7 @@ export function createApp(ctx: AppContext) {
       const principal = authenticate(req, body, pathAndQuery, listener, name);
       if (!principal) throw new HttpError(401, "sign the request with an enrolled device key");
       if (route.scope && !mayAsk(principal, route.scope)) throw new HttpError(403, `requires scope ${route.scope}`);
+      if (spokenThrough(principal) && !SPOKEN_ROUTES.has(name)) throw new HttpError(403, "others speak through this device: it talks to your agents and gives them work, and nothing else");
       // One of your devices asked: where you are (its zone, a hint outside what's signed, trusted for nothing else) and
       // that you used it last, for notifications (your day's hours, and news to that device). Never an agent's or a node's.
       if (principal.kind === "client" && principal.scopes.includes("mind:read")) ctx.notify.seen(principal.device, req.headers.get(ZONE_HEADER));

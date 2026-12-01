@@ -183,7 +183,7 @@ test("what it asks is shown whole and waits in Needs you: nothing is asked of th
   expect(posts).toHaveLength(0);
 }, 60_000);
 
-test("an agent of yours answers a thread of its own: the one conversation you have with it, taken up again after the app has", async () => {
+test("an agent of yours answers a thread of its own: its conversation through this device, apart from yours, taken up again after the app has", async () => {
   await api("saveAgent", { id: "ada", name: "Ada", instructions: "Keeps the importer.", role: "planner" });
   const cli = CliHome.resolve(env("desk"));
   const device = cli.pairing()!.device;
@@ -209,8 +209,9 @@ test("an agent of yours answers a thread of its own: the one conversation you ha
   expect((await again.ask("session/set_config_option", { sessionId, configId: "who", value: "ada" })).error).toBeUndefined();
   expect((await again.prompt(sessionId, "And the notes?")).result).toEqual({ stopReason: "end_turn" });
   expect(await again.end()).toBe(0);
-  const { room } = await api<{ room: { id: string } }>("directAgent", { id: "ada" });
-  const view = await api<{ messages: { speaker: string; text: string }[] }>("teamRoom", { id: room.id });
+  const rooms = (await api<{ rooms: { id: string; name: string; through?: string }[] }>("team")).rooms;
+  expect(rooms.map((room) => [room.name, room.through])).toEqual([["Ada, through desk", device]]);
+  const view = await api<{ messages: { speaker: string; text: string }[] }>("teamRoom", { id: rooms[0]!.id });
   expect(view.messages.map((m) => m.speaker)).toEqual(["owner", "ada", "owner", "ada"]);
   expect(view.messages[1]!.text).toBe(app.said());
 }, 30_000);

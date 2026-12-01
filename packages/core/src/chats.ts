@@ -517,6 +517,8 @@ export interface ConversationSummary {
   worktree?: ChatWorktree | null;
   /** Its pull requests, as their forges last said them: the one from its own branch first, then those you linked, newest first. Absent from an older node. */
   pulls?: ChatPull[];
+  /** The device it was begun on, by its id, where others speak through that device (TEAM_SCOPE): what your agent would approve alone waits for you here, whoever goes on in it. Absent: begun by you. */
+  through?: string;
 }
 
 /** A chat with an answer you haven't read yet, as `GET /api/turns` lists them (the newest answer first). */
