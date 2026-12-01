@@ -13,7 +13,10 @@ What a release has to say beyond its commits: what you must do, and by when. The
   - **What you do:** nothing. To choose who answers first: `invincible roster set chat <provider/model>`; with your
     planner's own first model there, it answers everything itself, as before. A model or an effort chosen with a message
     stands.
-  - **What you may see:** the model beside an answer may be the swift role's. Your words go to its provider too.
+  - **What you may see:** the model beside an answer may be the swift role's. Your words, this chat, what is recalled for
+    it and what its tools read go to that provider too; never what a private connector (your mail) holds, nor, where your
+    planner's model is on your own machine, anything at all, unless you hire a model elsewhere for `chat`. Of something
+    you ask to be done it says nothing itself: you read the tool's own line, then your planner's answer.
   - **Where it is said:** docs/ARCHITECTURE.md §7; docs/BENCHMARKS.md, "chat-feel"; docs/SECURITY.md, "A quick model
     answers first".
 - **Connected apps: your node as a remote MCP server for claude.ai, ChatGPT, Grok, Cursor and VS Code.**
