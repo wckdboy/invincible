@@ -573,7 +573,7 @@ The models layer, carried (§10):
     (`front` in `packages/models/src/chat.ts`). The planner's first model hired for `chat` answers everything itself;
     a model, a role or a level of thinking you choose with a message stands. A message that asks for something done is
     told apart beside the answer (`asksForDoing`): nothing the quick model says of it is shown, the node says what a tool
-    did in the tool's own line, and the planner's goes on. Words for a model on this machine stay on it;
+    did in a line of its own, and the planner's goes on. Words for a model on this machine stay on it, folded too;
   - an audit of an agent's running task, a chore of its own (`audit`): on the reviewer's models until you hire some,
     so the reviewer's strongest answer for the review that decides, and a cheaper one can look in every 20 commands.
   - A roster you set is never reordered. Work stuck on the engineer's models goes up to the planner's (§6, escalation);

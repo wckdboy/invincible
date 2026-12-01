@@ -14,9 +14,11 @@ What a release has to say beyond its commits: what you must do, and by when. The
     planner's own first model there, it answers everything itself, as before. A model or an effort chosen with a message
     stands.
   - **What you may see:** the model beside an answer may be the swift role's. Your words, this chat, what is recalled for
-    it and what its tools read go to that provider too; never what a private connector (your mail) holds, nor, where your
-    planner's model is on your own machine, anything at all, unless you hire a model elsewhere for `chat`. Of something
-    you ask to be done it says nothing itself: you read the tool's own line, then your planner's answer.
+    it and what its tools read go to that provider too. It isn't given what a private connector (your mail) answers; but
+    what earlier answers said of it, in this chat or in archived ones that bear on your question, goes with them. Where
+    your planner's model is on your own machine, no quick model elsewhere is given anything, to answer or to fold, unless
+    you hire one for `chat` or `fold`. Of something you ask to be done it says nothing itself: you read a line of the
+    node's own, then your planner's answer.
   - **Where it is said:** docs/ARCHITECTURE.md §7; docs/BENCHMARKS.md, "chat-feel"; docs/SECURITY.md, "A quick model
     answers first".
 - **Connected apps: your node as a remote MCP server for claude.ai, ChatGPT, Grok, Cursor and VS Code.**
