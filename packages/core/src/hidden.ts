@@ -68,8 +68,12 @@ export const withMarks = (text: string): Reading => without(text, RUNS, MARK);
 /** The same with nothing in its place. */
 export const withoutRuns = (text: string): string => without(text, RUNS).text;
 
+/** A half of a pair without its other, which is no character: drawn as one that can't be (U+FFFD). Left as it is, two of them would be one character once what is between them is out. */
+export const wholeCharacters = (text: string): string => text.replace(/\p{Cs}/gu, "\ufffd");
+
 /** A text without what `hides` matches (a `mark`, of one character, in place of each), each kind of line's end a newline. */
-function without(text: string, hides: RegExp, mark = ""): Reading {
+function without(written: string, hides: RegExp, mark = ""): Reading {
+  const text = wholeCharacters(written);
   const from = new Uint32Array(text.length);
   const kept: string[] = [];
   let length = 0;

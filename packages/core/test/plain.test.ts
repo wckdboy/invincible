@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { asShown, cleanSkillText, codePointLabel, drawnText, isDrawn, onlyDrawn, plainLine, plainStream, plainText, shownExactly, visibleText } from "../src/index.ts";
+import { asShown, cleanSkillText, codePointLabel, drawnText, holdsHidden, isDrawn, onlyDrawn, plainLine, plainStream, plainText, shownExactly, visibleText, withoutHidden } from "../src/index.ts";
 
 /* Words as written, with nothing in them that hides, reorders or steers (plain.ts). */
 
@@ -70,6 +70,27 @@ describe("plain text", () => {
     expect(visibleText("a\ufe0f").text).toBe("a⟨U+FE0F⟩");
     // (Taken out once, nothing more is.)
     for (const words of ["\u2764\u200b\ufe0f", "1\u200b\ufe0f\u20e3", "\u2764\ufe0f\u200d\u{1f525}"]) expect(plainText(plainText(words))).toBe(plainText(words));
+  });
+
+  test("the halves of a pair that only what hides is between are no character once it is out: each is drawn as no character is (C6)", () => {
+    for (const hidden of ["\u200b", "\u0000", "\u00ad", "\ufe0f", "\u{e0041}", "\u200b\u{e0100}", "\r\u200b"]) {
+      // (Halves of a tag, a filler's own, a variation selector and of an emoji.)
+      for (const pair of ["\u{e0041}", "\u{e0100}", "\u{1d159}", "\u{1f642}"]) {
+        const words = `a${pair[0]}${hidden}${pair[1]}b`;
+        const plain = plainText(words);
+        expect([words, /[\p{Cs}]/u.test(plain), [...plain].some((char) => plainText(char) !== char), plainText(plain) === plain, plain.replace(/\n/g, "")]).toEqual([words, false, false, true, "a\ufffd\ufffdb"]);
+        expect([words, holdsHidden(withoutHidden(words).text), withoutHidden(words).text.replace(/\n/g, "")]).toEqual([words, false, "a\ufffd\ufffdb"]);
+        expect([words, plainLine(words).replace(/ /g, "")]).toEqual([words, "a\ufffd\ufffdb"]);
+      }
+    }
+    expect([plainText("a\ud83db"), plainText("\ude42"), plainText("a \u{1f642}\ud83d")]).toEqual(["a\ufffdb", "\ufffd", "a \u{1f642}\ufffd"]);
+  });
+
+  test("words that arrive in pieces come out as they would whole: a pair cut between its halves", () => {
+    for (const pieces of [["a\ud83d", "\ude42 b"], ["a", "\ud83d", "", "\ude42", " b"], ["a\udb40", "\udc41b"], ["a\udb40\u200b", "\udc41b"], ["\ud83d", "\udc4d", "\ufe0f"], ["a\ud83d", "b"], ["a\ud83d", "\ud83d\ude42"], ["\r\ud83d", "\ude42"], ["\ud83d", "\ude42\r", "\nb"]]) {
+      const plain = plainStream();
+      expect([pieces, pieces.map(plain).join("")]).toEqual([pieces, plainText(pieces.join(""))]);
+    }
   });
 
   test("words that arrive in pieces come out as they would whole: an emoji and its selector apart", () => {
