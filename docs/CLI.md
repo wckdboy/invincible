@@ -140,8 +140,9 @@ the answer back, a line of JSON each way on stdin and stdout: in, `{"id", "to", 
   and `fleet:admin` unless you name what it may. Pair it as a device others speak through: `invincible invite --client
   --scopes team`, then `inv pair` there. It holds no scope of its own, so to another node of yours, to an older one, or were
   your word lost, it is a device that may do nothing; on this node it reaches chats and rooms of its own and nothing else of
-  yours, and what your agents would approve alone waits for you there (docs/SECURITY.md). `invincible grant <device> answers`:
-  they use their memory, connections and computers in it, and in the work it gives them.
+  yours, and what your agents would approve alone waits for you there (docs/SECURITY.md). It gives work to agents that hold no
+  repository. `invincible grant <device> answers`: your agents use their memory and connections in what they answer there, and
+  the work it gives may be done in the repositories they hold, and is read back there.
 - By itself it says what waits for you, by its ids alone (`{"waiting": [ids]}`, as that changes, as this machine's own
   device may read it), and `{"reached": false}` while the node isn't there. That device hears it with `mind:read`; without
   it the relay says `{"waiting": null}`, and passes on all the same.

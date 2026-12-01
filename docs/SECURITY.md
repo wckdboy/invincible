@@ -1157,8 +1157,16 @@ It reaches you by Web Push, to your own paired devices only. No messaging gatewa
   and one that has it is given no scope; a route added later is refused to it until it is listed. It writes, reads, stops and
   deletes only in chats and rooms begun on it, steers only the answers it asked for, begins a chat with a message and nothing
   said before it, is in no project of yours, and is shown of your agents what they are and nothing of their notes, rooms or
-  work. What it says there is said as its own (a speaker of its own, by its name), to your agents and in what yours reads of
-  them: never as yours.
+  work, nor of the repositories they hold. Of its own rooms it reads the messages, and of the work there its title, how it
+  stands and, as it reads what it gave, what its agent said: no goal, no record, no reason this node gives, unless your word
+  about it says so. What it says there is said as its own (a speaker of its own, by its name), to your agents: never as yours.
+- **Where such words are shown** (core's `shownIn`; `packages/node/test/shown-words.e2e.test.ts`, and `outside-shown.test.ts`,
+  which lists every place that reads what a task, a room or a chat holds, with where it goes). A conversation, yours or
+  theirs, is shown what is of its own words and no more: an agent's own work in its prompt, its search of what was said, what
+  your agent reads of the agents, the looks of your backlog and your outcomes. So your agent tells you nothing of what an app
+  or such a device asked: you read that yourself, and there it is whole and says whose words it is made of, on its card, its
+  trail, in `inv` and the CLI, in what happened while you were away, and in a notification, which offers no yes to it. A
+  task that is both an app's and a device's is shown in neither's conversation, and held to the stricter of the two.
 - **What is asked in such words waits for you.** In what was begun on it, in a task given from it, and in what follows from
   either, no call is an agent's own to approve and no standing order answers it, all but a read waits (a ship, a push and a
   merge of that work by whatever call), and it reaches no private connector and no server you run from a package. No task is
@@ -1168,18 +1176,32 @@ It reaches you by Web Push, to your own paired devices only. No messaging gatewa
   outlives it in an agent: no command in its VM, no note of its own, no agent made; what is remembered, noted or archived of it
   is untrusted, and a loop, a key, a connector or a skill asked for there says whose words they were. The computers it makes are
   those words' own, with no network and no models: none of yours is run in, kept from or removed there, and none of theirs is
-  found in an answer of yours.
+  found in an answer of yours. Your agent is told, in a chat begun there, that the words aren't known to be yours. A service
+  that asks something in the middle of such a call is declined, approved by you or not, and whose work a ship or a merge is of
+  is known by what was kept of it, however long ago and on whatever branch.
 - **What an answer there uses is your word about that device** (`invincible grant <device> answers`), and off until you give
   it, whoever asks or goes on there, you on your phone too. Until then nothing of yours goes with it: no memory, note, other
-  conversation, task or room of yours, and no tool to reach any. Given, your agents use their memory, connections and computers
-  as they do in an answer of yours, bounded as above, and of your archive not your chats.
-- **The work it gives runs apart,** as a connected app's does: in a VM of its own beside its agent's, with none of your keys, on
-  no network but its models', told nothing of yours, what it says read back there and nothing this node says of it; unless
-  your word about that device gives it what is your agents'. (From an agent you connected, always apart.)
-- **Taken back, it ends at once:** your word on answers, what goes on in its words stops; `team`, or the device itself, on this
-  node or on another, and what waits its turn and the streams it listens on end too.
+  conversation, task or room of yours, and no tool to reach any; it sets no look. Given, your agents use their memory,
+  connections and computers as they do in an answer of yours, bounded as above: of your archive not your chats, and never your
+  ledger, your notices or your loops. It is told your agents' instructions by their answers either way, if it asks for them:
+  what they are told to be is in how they answer, so keep nothing in them that whoever speaks there may not read.
+- **The work it gives runs apart,** as a connected app's does, whatever your word: in a VM of its own beside its agent's, with
+  none of your keys, on no network but its models', told nothing of yours, what it says read back there and nothing this node
+  says of it. Your word about that device tells it what its agent knows, and gives it neither a key nor the agent's own VM.
+- **A repository an agent holds is read by whoever gives it work:** the task starts from a clone of it, and what its agent says
+  goes back. So a device others speak through gives work only to agents that hold none, and a task that came so is begun by
+  none that does, unless your word about that device says its answers may use what your agents have (`answers`, which says so
+  as you give it); an agent you connected, unless it has `connect` itself, by which it reads them anyway.
+- **Taken back, it ends at once:** your word on answers, what goes on in its words stops, however it was asked for (one of
+  several attempts at a run isn't begun there at all); `team`, or the device itself, on this node or on another, and what
+  waits its turn and the streams it listens on end too, and your word about it with them. An agent you connected, the same:
+  revoked, minted anew or left with fewer scopes. One whose `team` you took stays one others speak through until it is minted
+  anew, so taking it gives it nothing. A restored backup of the node's own database brings no such word back, and a sign-in's
+  ask for more gives such a device no scope.
 - **Residual risk:** with your word on answers, what an agent may read, whoever speaks through the device can ask it for, and
   what it keeps there is recalled later in your own conversations as any untrusted memory is: beside what you say, never as it.
+  A chat begun there, and what its work kept, are in your archive as untrusted, and found there by what you ask as any stranger's
+  words are: fenced as data and marked so.
   Words that are copied by hand, or said again in other words, are whoever's says them.
 - **An app's server in between** (`inv relay`, `inv acp`). An app whose server reaches the node for your devices is given a
   device of its own, which chats and reads and never answers for you: no `fleet:admin`. Whatever shares that server's
