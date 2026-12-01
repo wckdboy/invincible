@@ -1139,29 +1139,46 @@ It reaches you by Web Push, to your own paired devices only. No messaging gatewa
 - **To talk to your agents and give them work, and no more** (`team`, core's `TEAM_SCOPE`). Seven routes: an agent's
   conversation, your words in it, its answer as it writes it, stopping that answer, that something waits for you (by its ids),
   giving work, and what came of what it gave. An agent you connect has the last two alone (`team_ask`, `team_asked` over MCP). fleet:admin holds it.
-  It is your word about one device (`invincible grant <device> team`) or one agent you connect (its scopes), kept on this
-  node; no invite, scope change or sign-in carries it, and no device gives it to itself. It approves, pairs, configures and
+  It is your word about one device (paired as one others speak through: `invincible invite --client --scopes team`) or one
+  agent you connect (its scopes), kept on this node; no scope change or sign-in carries it, and no device gives it to itself. It approves, pairs, configures and
   reveals nothing and sets no budget; what it gives is held to what your agent may commit on its own, and its trail says
   from where. What it tells of an answer is what the room's message would say: nothing of a credential, nor of what
   follows one (`packages/node/test/team-scope.e2e.test.ts`, `team-replies.test.ts`). **Residual risk:** whatever can
   use that device can speak to your agents through it.
-- **What comes through such a device stays apart** (`packages/node/src/spoken.ts`, tested in
-  `packages/node/test/device-words.e2e.test.ts`). Others may have its key (whoever runs as an app's server's user), and a
-  paired device is you to the node: so a device that was given `team` and not `fleet:admin` may call the routes listed there
-  and nothing else, whatever scopes it was given beside, and one added later is refused to it until it is listed. It writes,
-  reads, stops and deletes only in chats and rooms begun on it, is in no project of yours, and is shown of your agents what
-  they are and nothing of their notes, rooms or work. Taking `team` back widens nothing: it stays such a device until it is
-  revoked. In what was begun on it, in a task given from it (or by an agent you connected, with `team`), and in what follows
-  from either (what it hands another agent, a task given again, a fix), no call is an agent's own to approve, and no standing
-  order answers it: each waits for you, saying whose words it came of. So it is for whoever goes on there, you on your phone
-  too, where your agent leads no other agent either; the chat and the room say so. Your own chats and rooms are as they were.
-  What your agents use in an answer there is your word about that device (`invincible grant <device> team answers`), and off
-  until you give it: until then nothing of yours goes with it (no memory, no fact about you, nothing archived) and no tool
-  there reaches any. Given, they use their memory, connections and computers as the agents they are (`ANSWER_SCOPES`): what
-  they keep is an agent's, what would leave or delete waits, a private connector's rules hold. The device's own key opens none
-  of it, and it is taken back by itself or with `team`. **Residual risk:** what an agent may read, whoever speaks through the
-  device can ask it for. And what an agent keeps of it (a note, a file in its VM) is the agent's, as what it reads on a page is, and
-  marks nothing. And a device is one others speak through from your word on, not before: give `team` as you pair it.
+- **Words are yours, or they are not** (core's `outsideWords`, tested in `packages/node/test/outside-words.e2e.test.ts`,
+  `device-words.e2e.test.ts`, `apps-task.e2e.test.ts`, and by `outside-notion.test.ts`, which lists each place that looks at one
+  kind alone). What a connected app asked, and what came through a device others speak through or an agent you connected with
+  `team`, is one thing to whatever is held back: it is carried by a chat, a room, a conversation, a task and a call, whoever
+  goes on there, and each place that holds something back asks that one notion.
+- **A device others speak through** (`packages/node/src/spoken.ts`). Others may have its key (whoever runs as an app's server's
+  user), and a paired device is you to the node. So it is paired with no scope (`invincible invite --client --scopes team`),
+  and this node's word about it, kept here alone, opens the routes listed there and nothing else: to another node of yours, to
+  an older release, or with that word lost, it is a device that may do nothing. One that holds a scope is given no such word,
+  and one that has it is given no scope; a route added later is refused to it until it is listed. It writes, reads, stops and
+  deletes only in chats and rooms begun on it, steers only the answers it asked for, begins a chat with a message and nothing
+  said before it, is in no project of yours, and is shown of your agents what they are and nothing of their notes, rooms or
+  work. What it says there is said as its own (a speaker of its own, by its name), to your agents and in what yours reads of
+  them: never as yours.
+- **What is asked in such words waits for you.** In what was begun on it, in a task given from it, and in what follows from
+  either, no call is an agent's own to approve and no standing order answers it, all but a read waits (a ship, a push and a
+  merge of that work by whatever call), and it reaches no private connector and no server you run from a package. No task is
+  an agent's own to propose and have approved, nor your agent's to approve, take up, give again, decline or steer; a goal that
+  came so in the last day is not its to give in its own words. An agent says it into no conversation of yours (it writes to
+  another in a room of those words' own), and it never becomes what your agent answers in your name. Nothing it does there
+  outlives it in an agent: no command in its VM, no note of its own, no agent made; what is remembered, noted or archived of it
+  is untrusted, and a loop, a key or a connector asked for there says whose words they were. A computer is not removed on it.
+- **What an answer there uses is your word about that device** (`invincible grant <device> answers`), and off until you give
+  it, whoever asks or goes on there, you on your phone too. Until then nothing of yours goes with it: no memory, note, other
+  conversation, task or room of yours, and no tool to reach any. Given, your agents use their memory, connections and computers
+  as they do in an answer of yours, bounded as above, and of your archive not your chats.
+- **The work it gives runs apart,** as a connected app's does: in a VM of its own beside its agent's, with none of your keys, on
+  no network but its models', told nothing of yours, what it says read back there and nothing this node says of it; unless
+  your word about that device gives it what is your agents'. (From an agent you connected, always apart.)
+- **Taken back, it ends at once:** your word on answers, what goes on in its words stops; `team`, or the device itself, on this
+  node or on another, and what waits its turn and the streams it listens on end too.
+- **Residual risk:** with your word on answers, what an agent may read, whoever speaks through the device can ask it for, and
+  what it keeps there is recalled later in your own conversations as any untrusted memory is: beside what you say, never as it.
+  Words that are copied by hand, or said again in other words, are whoever's says them.
 - **An app's server in between** (`inv relay`, `inv acp`). An app whose server reaches the node for your devices is given a
   device of its own, which chats and reads and never answers for you: no `fleet:admin`. Whatever shares that server's
   account (the shells of the coding agents it runs) can speak to your agent as that device does, so it is given nothing

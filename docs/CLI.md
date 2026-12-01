@@ -119,7 +119,7 @@ talks to agents so. It is this device, with the scopes it was paired with, as ev
 - A turn is the node's. Closing the app, or losing the way there, stops nothing, and what was missed is told once the way
   is back.
 - Who answers is chosen before a thread's first words (its `who` option): your agent, or an agent of yours, where this
-  device may talk to them (`invincible grant <device> team`, on the node). An agent's thread is its conversation through this
+  device may talk to them (`invincible invite --client --scopes team`, on the node). An agent's thread is its conversation through this
   device, apart from yours with it; its answer is told as it writes it, a prompt while it answers is your next message, and
   `session/cancel` stops what it answers to you and nothing else of its.
 - It answers no approval, and asks the app nothing: what waits is shown whole, and it waits in Needs you, whatever mode the
@@ -137,10 +137,11 @@ the answer back, a line of JSON each way on stdin and stdout: in, `{"id", "to", 
   (`decideAction`'s `shown`: a digest of the whole ask), and the node refuses an answer to anything else.
 - Others may run as that server's user, and a paired device is you to your node: with `connect` it sends and deletes
   through your connections without asking, with `mind:write` what it keeps is kept as yours, and an invite carries those
-  and `fleet:admin` unless you name what it may. Pair it with little: `invincible invite --client --scopes chat`, then
-  `inv pair` there, then `invincible grant <device> team` on the node if its users may talk to your agents: it then reaches
-  chats and rooms of its own and nothing else of yours, and what your agents would approve alone waits for you there
-  (docs/SECURITY.md). `invincible grant <device> team answers`: they use their memory, connections and computers in it.
+  and `fleet:admin` unless you name what it may. Pair it as a device others speak through: `invincible invite --client
+  --scopes team`, then `inv pair` there. It holds no scope of its own, so to another node of yours, to an older one, or were
+  your word lost, it is a device that may do nothing; on this node it reaches chats and rooms of its own and nothing else of
+  yours, and what your agents would approve alone waits for you there (docs/SECURITY.md). `invincible grant <device> answers`:
+  they use their memory, connections and computers in it, and in the work it gives them.
 - By itself it says what waits for you, by its ids alone (`{"waiting": [ids]}`, as that changes, as this machine's own
   device may read it), and `{"reached": false}` while the node isn't there. That device hears it with `mind:read`; without
   it the relay says `{"waiting": null}`, and passes on all the same.
