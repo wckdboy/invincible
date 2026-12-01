@@ -98,6 +98,7 @@ import { startDaemon } from "../../../packages/node/src/daemon.ts";
 import { Home } from "../../../packages/node/src/home.ts";
 import { CHANGES_SCRIPT, LIST_SCRIPT, READ_SCRIPT } from "../../../packages/node/src/workspace-look.ts";
 import { fakeDocker } from "../../../packages/node/test/fake-docker.ts";
+import { offeredIn, ownWords } from "../../../packages/node/test/offered.ts";
 import { freePort } from "../../../packages/node/test/ports.ts";
 import { spawnFrames, spawnSession } from "../../../bench/desktop/glass-stand-in.ts";
 import { keptAlive } from "./kept-alive.ts";
@@ -353,11 +354,14 @@ const model = Bun.serve({
       return stream(last === "owner" ? (AGENT_SAYS[agent] ?? "Understood. I will take the part that is mine and say when it is done.") : "[SILENT]", 0);
     }
     // The primary itself answers with its tools at hand.
-    const asked = JSON.stringify(turns.filter((message) => message.role === "user").at(-1) ?? "");
+    // (Your words alone: what the node puts with a message is told apart, as a model is to.)
+    const newest = turns.filter((message) => message.role === "user").at(-1)?.content;
+    const asked = JSON.stringify(typeof newest === "string" ? ownWords(newest) : (newest ?? ""));
     // Asked to hand work over, it gives it to an agent, who stays at its first command: a task under way above the
     // message box, with its Stop. Asked to look again, it sets itself a look a minute ahead: there too, with its Cancel.
     // Each done, it says what its tools said; and a look of its that comes is answered with what it found.
-    const offered = new Set((body.tools ?? []).map((t) => (t as { function?: { name?: string } }).function?.name));
+    // (Offered whole, or among those it finds: a chat's call carries few of its tools.)
+    const offered = new Set(offeredIn(body as Parameters<typeof offeredIn>[0]));
     // A long chat of --heavy's, written at once.
     if (asked.includes("SEED")) return stream(SEEDED, 0);
     // --heavy's chat where it gives two tasks at once (team_give twice), then says who has them: the card of what it gave.

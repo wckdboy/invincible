@@ -84,6 +84,7 @@ import { loadavg, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { offeredIn } from "../../../packages/node/test/offered.ts";
 import { freePort } from "../../../packages/node/test/ports.ts";
 import { keepGaveUp, type PageSaid } from "./gave-up.ts";
 import { NoScreenshot, SCREENSHOT_MS, screenshot } from "./screenshot.ts";
@@ -844,7 +845,8 @@ try {
       if (JSON.stringify(turns).includes("Take your time")) await hold;
       // Your agent, asked in a chat with its tools to give two tasks to the agents: it gives them (team_give), one that
       // ends verified and one that stays at work, then says who has them (the chat's card of what it gave, lib/given.ts).
-      const offered = (name: string) => (body.tools ?? []).some((tool) => (tool as { function?: { name?: string } }).function?.name === name);
+      // (Offered whole, or among those it finds: a chat's call carries few of its tools.)
+      const offered = (name: string) => offeredIn(body as Parameters<typeof offeredIn>[0]).includes(name);
       // (Only as it answers that ask: when a task it gave ends, it writes first in the same chat, and gives nothing more.)
       const last = turns.at(-1);
       const asked = [...turns].reverse().find((message) => message.role === "user");
