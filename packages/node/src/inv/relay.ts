@@ -16,7 +16,8 @@ import { waiting } from "./view.ts";
  * device may read it: an app knows to look, and to tell you. What waits is read by your own device, signed, as you.
  *
  * A line of JSON each way. In: {"id", "to", "search"?, "headers"?, "body"?}. Out: {"id", "status", "body"} or
- * {"id", "error"}, and, by itself, {"waiting": [ids]} as what waits changes and {"reached": false} while the node isn't.
+ * {"id", "error"}, and, by itself, {"waiting": [ids]} as what waits changes ({"waiting": null} where the node doesn't tell
+ * this device) and {"reached": false} while the node isn't.
  */
 
 interface Passes {
@@ -96,12 +97,12 @@ export function relay(o: RelayOptions) {
   }
 
   let told: string | null = null;
-  async function look(): Promise<void> {
-    const ids = waiting((await client.call<{ actions: ActionView[] }>("actions", undefined, signal)).actions).map((action) => action.id).sort();
+  function tell(ids: string[] | null): void {
     const now = JSON.stringify(ids);
     if (now !== told) send({ waiting: ids });
     told = now;
   }
+  const look = async (): Promise<void> => tell(waiting((await client.call<{ actions: ActionView[] }>("actions", undefined, signal)).actions).map((action) => action.id).sort());
 
   /** What waits, as it changes, until the app goes away. */
   async function watch(): Promise<void> {
@@ -121,9 +122,21 @@ export function relay(o: RelayOptions) {
           tries = 0;
         }
         if (renew.aborted) continue;
-      } catch {
+      } catch (error) {
         if (signal.aborted) return;
         if (renew.aborted) continue;
+        // The node is there, and this device isn't one it tells (until it is given mind:read).
+        if (error instanceof CliError && error.exit === EXIT.refused) {
+          if (reached === false) {
+            send({ reached: true });
+            told = null;
+          }
+          reached = true;
+          tries = 0;
+          tell(null);
+          await pause(againMs.at(-1)!);
+          continue;
+        }
       }
       if (reached !== false && tries > 0) send({ reached: (reached = false) });
       await pause(againMs[Math.min(tries++, againMs.length - 1)]!);

@@ -7,7 +7,10 @@ import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../../src/daemon.ts";
 import { Home } from "../../src/home.ts";
+import type { NodeClient } from "../../src/inv/client.ts";
 import { CliHome } from "../../src/inv/config.ts";
+import { CliError, EXIT } from "../../src/inv/exit.ts";
+import { relay as relayed } from "../../src/inv/relay.ts";
 import { freePort } from "../ports.ts";
 
 /*
@@ -43,9 +46,18 @@ async function until<T>(what: () => T | Promise<T>): Promise<NonNullable<T>> {
 }
 const env = (name: string) => ({ INVINCIBLE_CLI_HOME: join(root, name), INVINCIBLE_HOME: join(root, "no-node-here"), INVINCIBLE_KEYSTORE: "file", HOME: root, NO_COLOR: "1", PATH: process.env.PATH ?? "" });
 
+/** A machine paired with the node as a device of its own, with these scopes. */
+async function paired(name: string, scopes: string[]): Promise<void> {
+  const { invite } = await api<{ invite: string }>("createInvite", { kind: "client", scopes });
+  const proc = Bun.spawn([process.execPath, MAIN, "pair", invite, "--name", name, "--json"], { env: env(name), stdout: "pipe", stderr: "pipe" });
+  const pending = await until(async () => (await api<{ pairings: { invite: string; device: string; name: string }[] }>("pairings")).pairings.find((one) => one.name === name));
+  await api("approvePairing", { invite: pending.invite, device: pending.device });
+  expect(await proc.exited).toBe(0);
+}
+
 /** The command as an app's server runs it. */
-function relay() {
-  const proc = Bun.spawn([process.execPath, MAIN, "relay"], { env: env("server"), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+function relay(name = "server") {
+  const proc = Bun.spawn([process.execPath, MAIN, "relay"], { env: env(name), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   const out: any[] = [];
   const reading = (async () => {
     let buffer = "";
@@ -101,11 +113,7 @@ beforeAll(async () => {
   await api("setSecret", { name: "forge", value: "fake-forge-token-for-relay-tests", connector: "forge" });
   armToken.value = (await api<{ token: string }>("mintArm", { label: "threads", scopes: ["connect"] })).token;
   // The app's server: a device that may chat and read, and never answers for its owner.
-  const { invite } = await api<{ invite: string }>("createInvite", { kind: "client", scopes: ["chat", "mind:read", "mind:write", "connect"] });
-  const proc = Bun.spawn([process.execPath, MAIN, "pair", invite, "--name", "server", "--json"], { env: env("server"), stdout: "pipe", stderr: "pipe" });
-  const pending = await until(async () => (await api<{ pairings: { invite: string; device: string; name: string }[] }>("pairings")).pairings.find((one) => one.name === "server"));
-  await api("approvePairing", { invite: pending.invite, device: pending.device });
-  expect(await proc.exited).toBe(0);
+  await paired("server", ["chat", "mind:read", "mind:write", "connect"]);
   server = relay();
 }, 30_000);
 afterAll(async () => {
@@ -151,6 +159,37 @@ test("what waits is said by its ids alone, and read and answered by the phone", 
   expect((await server.pass(await mine.signed("decideAction", JSON.stringify({ id: other.id, approve: false, shown: askShown(other) })))).body.action.state).toBe("denied");
   expect(posts).toHaveLength(1);
 }, 30_000);
+
+test("a server whose device may only chat passes on as much, and says that what waits isn't told to it, not that the node is gone", async () => {
+  await paired("chats", ["chat"]);
+  const chats = relay("chats");
+  const ask = await read(await file("Unheard"));
+  await until(() => chats.out.some((one) => one.waiting === null));
+  const list = await chats.pass(await mine.signed("actions"));
+  expect(list.body.actions.find((one: ActionView) => one.id === ask.id)).toMatchObject({ state: "waiting", args: { text: "Unheard" } });
+  expect((await chats.pass(await mine.signed("decideAction", yes(ask, { approve: false })))).body.action.state).toBe("denied");
+  expect(chats.out.filter((one) => one.id === undefined)).toEqual([{ waiting: null }]);
+  expect(await chats.end()).toBe(0);
+}, 30_000);
+
+test("what isn't told, the node gone, there again, and told once the device may hear it", async () => {
+  const gone = new AbortController();
+  const lines: unknown[] = [];
+  const refused = (): never => { throw new CliError("keep refused: requires scope mind:read", EXIT.refused); };
+  const away = (): never => { throw new CliError("keep isn't answering", EXIT.unreachable); };
+  const steps: (() => void)[] = [refused, refused, away, away, refused, () => {}];
+  const client = {
+    call: async () => ({ actions: [{ id: "act_1", state: "waiting" }] }),
+    async *events() {
+      const step = steps.shift();
+      if (!step) gone.abort();
+      (step ?? away)();
+      yield JSON.stringify({ type: "hello" });
+    },
+  } as unknown as NodeClient;
+  await relayed({ client, write: (line) => lines.push(JSON.parse(line)), signal: gone.signal, againMs: [1] }).watch();
+  expect(lines).toEqual([{ waiting: null }, { reached: false }, { reached: true }, { waiting: null }, { waiting: ["act_1"] }]);
+});
 
 describe("a yes the server could make is refused by the node", () => {
   /** Nothing was decided, and nothing left. */

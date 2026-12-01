@@ -136,7 +136,8 @@ the answer back, a line of JSON each way on stdin and stdout: in, `{"id", "to", 
 - It can make no yes of yours: an answer is the device's that signed it. A device says what it was shown with its answer
   (`decideAction`'s `shown`: a digest of the whole ask), and the node refuses an answer to anything else.
 - By itself it says what waits for you, by its ids alone (`{"waiting": [ids]}`, as that changes, as this machine's own
-  device may read it), and `{"reached": false}` while the node isn't there.
+  device may read it), and `{"reached": false}` while the node isn't there. That device hears it with `mind:read`; without
+  it the relay says `{"waiting": null}`, and passes on all the same.
 
 `invincible acp` is another program: the same protocol for a client that others may read, which may only chat, keeps
 nothing and is told nothing of yours.
