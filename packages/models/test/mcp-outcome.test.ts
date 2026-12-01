@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { type BuiltMcpCall, ConnectorError, type ConnectorManifest } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 import { callMcpTool, type McpContext } from "../src/mcp-connectors.ts";
@@ -276,6 +276,16 @@ describe("an answer that is here", () => {
       expect([said.ok, said.unknown, said.body, said.said?.structured]).toEqual([true, null, "posted", { shape: "unchecked", problem: "it couldn't be checked here", value: { id: 7 } }]);
     } finally {
       process.execPath = at;
+    }
+    const spawn = spyOn(Bun, "spawn").mockImplementation((() => {
+      throw new Error("EMFILE: too many open files");
+    }) as never);
+    try {
+      const said = await ended(slowly(() => {}));
+      expect([said.ok, said.unknown, said.body, said.said?.structured?.problem]).toEqual([true, null, "posted", "it couldn't be checked here"]);
+      expect(spawn).toHaveBeenCalled();
+    } finally {
+      spawn.mockRestore();
     }
   }, 60_000);
 });

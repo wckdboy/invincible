@@ -57,6 +57,8 @@ function world() {
     local: new Database(":memory:"),
     ledger: () => {},
     log: () => {},
+    // (Nothing of a package's goes anywhere but its sandbox.)
+    fetch: (async (url: unknown) => (called.push(`fetch ${String(url)}`), new Response(null, { status: 500 }))) as unknown as typeof fetch,
     packages: {
       transport: async () => (await started, await channel.open(), { transport: () => channel.transport(), redact: (text) => channel.redact(text), secrets: channel.secrets }),
       describe: async () => ({ description: "", inputSchema: {} }),
