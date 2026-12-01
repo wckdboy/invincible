@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type RouteName, routes } from "@invincible/core";
+import { type LedgerEntry, type RouteName, routes } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
@@ -12,7 +12,7 @@ import { freePort } from "./ports.ts";
 /*
  * `invincible mcp install stdio`: the memory and tools of a node for an app that starts MCP servers itself, with the scopes
  * you name and no others (--tools only hides tools: the app's own shells could use the rest of a wider token), in a folder
- * of its own that holds nothing else of the node (--into).
+ * of its own that holds nothing else of the node (--into), and each line the node writes of it saying which thread.
  */
 
 const caps: Capabilities = { os: "linux", arch: "x64", hostname: "mcp-install", cores: 4, cpu: "test", memoryGb: 8, hasBattery: false, gpu: [], docker: false, vm: { kvm: false, tools: [] }, tools: [], localModels: [], tailscale: null };
@@ -31,7 +31,7 @@ async function api<T = any>(name: RouteName, input?: unknown, token = home.admin
   const response = await fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: route.method === "POST" ? JSON.stringify(input ?? {}) : undefined });
   return { status: response.status, body: (await response.json()) as T };
 }
-const env = () => ({ INVINCIBLE_KEYSTORE: "file", HOME: root, NO_COLOR: "1", PATH: process.env.PATH ?? "" });
+const env = (more: Record<string, string> = {}) => ({ INVINCIBLE_KEYSTORE: "file", HOME: root, NO_COLOR: "1", PATH: process.env.PATH ?? "", ...more });
 
 async function cli(...args: string[]) {
   const proc = Bun.spawn([process.execPath, CLI, ...args], { env: env(), stdout: "pipe", stderr: "pipe" });
@@ -40,8 +40,8 @@ async function cli(...args: string[]) {
 }
 
 /** The MCP server as an app starts it: one call of each kind, then gone. */
-async function serve<T>(command: string[], work: (ask: (method: string, params?: object) => Promise<any>) => Promise<T>): Promise<T> {
-  const proc = Bun.spawn(command, { env: env(), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+async function serve<T>(command: string[], more: Record<string, string>, work: (ask: (method: string, params?: object) => Promise<any>) => Promise<T>): Promise<T> {
+  const proc = Bun.spawn(command, { env: env(more), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   const waiting = new Map<number, (message: any) => void>();
   const reading = (async () => {
     let buffer = "";
@@ -76,6 +76,7 @@ async function serve<T>(command: string[], work: (ask: (method: string, params?:
     await Promise.all([reading, proc.exited]);
   }
 }
+const ledger = async () => (await api<{ entries: LedgerEntry[] }>("ledger")).body.entries;
 
 beforeAll(async () => {
   const { identity, keystore } = await home.createIdentity("file");
@@ -118,10 +119,24 @@ test("an app that starts MCP servers is given the scopes you name and no others,
   expect(command).toEqual([process.execPath, CLI, "mcp", "--arm", "threads", "--home", into, "--tools", TOOLS.join(",")]);
 }, 30_000);
 
-test("its tools are those named", async () => {
-  await serve(command, async (ask) => {
+test("its tools are those named, and the node's ledger says which thread a call came from", async () => {
+  const before = (await ledger()).length;
+  const thread = "mcp:launch:8e80%3Afake-thread";
+  const filed = await serve(command, { INVINCIBLE_THREAD: thread }, async (ask) => {
     expect((await ask("tools/list")).result.tools.map((tool: { name: string }) => tool.name).toSorted()).toEqual(TOOLS.toSorted());
+    return (await ask("tools/call", { name: "connector_call", arguments: { connector: "forge", tool: "post", args: { text: "0.4 is out" }, why: "You asked." } })).result.content[0].text as string;
   });
+  const id = /a_[A-Za-z0-9_-]{22}/.exec(filed)![0];
+  const lines = (await ledger()).slice(0, -before || undefined);
+  expect(lines.find((line) => line.resource === "connector.forge" && line.verdict === "ask")!.detail).toBe(`action ${id}, asked by arm:threads · in thread ${thread}`);
+}, 30_000);
+
+test("a thread that names none, or a name that isn't one, changes nothing of what is written", async () => {
+  for (const more of [{}, { INVINCIBLE_THREAD: "two words\nand a line" }, { INVINCIBLE_THREAD: "x".repeat(300) }] as Record<string, string>[]) {
+    const filed = await serve(command, more, async (ask) => (await ask("tools/call", { name: "connector_call", arguments: { connector: "forge", tool: "post", args: { text: `again ${Object.keys(more).length} ${more.INVINCIBLE_THREAD?.length}` }, why: "You asked." } })).result.content[0].text as string);
+    const id = /a_[A-Za-z0-9_-]{22}/.exec(filed)![0];
+    expect((await ledger()).find((line) => line.detail?.startsWith(`action ${id}`))!.detail).toBe(`action ${id}, asked by arm:threads`);
+  }
 }, 30_000);
 
 test("a scope no agent may hold is refused, and a folder that is a node's home is never written to", async () => {

@@ -2158,7 +2158,8 @@ Evidence: invincible artifact ${i!.artifact}`));
         // --tools a,b: those alone, of what the arm's scopes allow (a Q-AMP grant's bridge runs it so). Named, and none: none.
         const tools = str("tools");
         const only = tools === undefined ? undefined : tools.split(",").map((t) => t.trim()).filter(Boolean);
-        await runMcpServer({ base, token: home.readArmToken(label), version: VERSION, ...(only ? { only } : {}) });
+        const thread = loadEnv().INVINCIBLE_THREAD;
+        await runMcpServer({ base, token: home.readArmToken(label), version: VERSION, ...(only ? { only } : {}), ...(thread ? { thread } : {}) });
         return;
       }
       const target = rest[0];
@@ -2193,7 +2194,7 @@ Evidence: invincible artifact ${i!.artifact}`));
           `Add to opencode.json (project) or ~/.config/opencode/opencode.json:\n\n${JSON.stringify({ mcp: { invincible: { type: "local", command: [bunPath, ...args], enabled: true } } }, null, 2)}\n`,
         );
       } else if (target === "stdio") {
-        console.log(`The app starts it on this machine with this command:\n\n${JSON.stringify({ invincible: { command: [bunPath, ...args] } }, null, 2)}\n`);
+        console.log(`The app starts it on this machine with this command (INVINCIBLE_THREAD in its environment: the thread the ledger names):\n\n${JSON.stringify({ invincible: { command: [bunPath, ...args] } }, null, 2)}\n`);
       } else if (target === "codex") {
         console.log(`Add to ~/.codex/config.toml:\n\n[mcp_servers.invincible]\ncommand = ${JSON.stringify(bunPath)}\nargs = ${JSON.stringify(args)}\n`);
       } else {

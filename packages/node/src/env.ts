@@ -26,6 +26,8 @@ const Env = z.object({
     .string()
     .refine((p) => p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p), "an absolute path")
     .optional(),
+  /** For `invincible mcp` alone: the thread of the app that started it, which the node's ledger names (core's THREAD_HEADER). */
+  INVINCIBLE_THREAD: z.string().optional(),
   /** "off": the node keeps no daily backups of its databases (backups.ts). */
   INVINCIBLE_BACKUPS: z.enum(["on", "off"]).optional(),
   /** "keep": started on a restored backup, the node keeps the connected apps' grants it holds; otherwise they end (auth-server.ts fromBackup). */

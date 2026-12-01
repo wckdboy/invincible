@@ -8,6 +8,8 @@ import {
   handoffHarness,
   handoffOnPlans,
   type TeamWorkspace,
+  THREAD_HEADER,
+  threadNamed,
   ZONE_HEADER,
   CHANGE_KEYS_READ,
   isKeyed,
@@ -188,6 +190,7 @@ import type { ComputeService } from "./compute/service.ts";
 import { z, ZodError } from "zod";
 import { ARM_FORBIDDEN_SCOPES, type ArmTokens, armRun, PRIMARY_ARM } from "./arms.ts";
 import { chatTools, type ToolApi, toolsFor } from "./tools.ts";
+import { inThread } from "./caller-thread.ts";
 import { type ChatStore, type ChatStory, foldAt, type KeptLook, type KeptSummary, type QueuedBy, type Waits } from "./chats.ts";
 import { lookAt, LookLaterError, lookMessage, type LookRunner, lookTime } from "./looks.ts";
 import { writeFirst } from "./write-first.ts";
@@ -6799,7 +6802,8 @@ export function createApp(ctx: AppContext) {
       let work: unknown = ctx.routeWork?.(name);
       if (!work) {
         const input = route.input ? route.input.parse(body.length ? JSON.parse(new TextDecoder().decode(body)) : {}) : undefined;
-        work = perform(name, input, principal, req);
+        // (An agent an app started says which of the app's threads it is in: named in what the ledger says of this request.)
+        work = inThread(principal.kind === "arm" ? threadNamed(req.headers.get(THREAD_HEADER)) : null, () => perform(name, input, principal, req));
       }
       // What the PWA reads goes compressed. Answers that carry a credential (an invite, a token) never do.
       const compressed = route.method === "GET" || COMPRESSED_READS.has(name);

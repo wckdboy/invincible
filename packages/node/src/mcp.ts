@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { type RouteName, routes } from "@invincible/core";
+import { type RouteName, routes, THREAD_HEADER, threadNamed } from "@invincible/core";
 import { ARM_DEFAULT_SCOPES } from "./arms.ts";
 import { INSTRUCTIONS, type ToolApi, toolsFor } from "./tools.ts";
 
@@ -24,7 +24,13 @@ class ArmClient implements ToolApi {
     private readonly token: string,
     /** The call's own: a caller's cancel (MCP's notifications/cancelled) aborts its requests to the node. */
     private readonly signal?: AbortSignal,
+    /** The app's thread it runs in (INVINCIBLE_THREAD), for the node's ledger. */
+    private readonly thread: string | null = null,
   ) {}
+
+  private get headers(): Record<string, string> {
+    return { authorization: `Bearer ${this.token}`, "content-type": "application/json", ...(this.thread ? { [THREAD_HEADER]: this.thread } : {}) };
+  }
 
   async call<T>(name: RouteName, input?: unknown): Promise<T> {
     const route = routes[name];
@@ -32,7 +38,7 @@ class ArmClient implements ToolApi {
     try {
       response = await fetch(`${this.base}${route.path}`, {
         method: route.method,
-        headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
+        headers: this.headers,
         body: route.method === "POST" ? JSON.stringify(input ?? {}) : undefined,
         signal: this.signal,
       });
@@ -52,7 +58,7 @@ class ArmClient implements ToolApi {
     const route = routes[name];
     const response = await fetch(`${this.base}${route.path}`, {
       method: route.method,
-      headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
+      headers: this.headers,
       body: JSON.stringify(input ?? {}),
       signal: this.signal,
     });
@@ -75,17 +81,20 @@ export interface McpOptions {
    * (qamp-grants.ts), whose arm's mind:read would otherwise offer your memories too. Absent: every tool they allow.
    */
   only?: readonly string[];
+  /** The thread of the app that started it, as the app said (INVINCIBLE_THREAD). */
+  thread?: string;
 }
 
 export function createMcpServer(opts: McpOptions): McpServer {
-  const api = new ArmClient(opts.base, opts.token);
+  const thread = threadNamed(opts.thread);
+  const api = new ArmClient(opts.base, opts.token, undefined, thread);
   const server = new McpServer({ name: "invincible", title: "Invincible", version: opts.version }, { instructions: INSTRUCTIONS });
 
   for (const t of toolsFor(opts.scopes ?? ARM_DEFAULT_SCOPES).filter((t) => !opts.only || opts.only.includes(t.name))) {
     server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: t.input, ...(t.annotations ? { annotations: t.annotations } : {}) }, async (args: unknown, extra: { signal?: AbortSignal }) => {
       try {
         // Its requests to the node go with the call's signal, so a caller's cancel stops them there.
-        const result = await t.run(extra?.signal ? new ArmClient(opts.base, opts.token, extra.signal) : api, args ?? {});
+        const result = await t.run(extra?.signal ? new ArmClient(opts.base, opts.token, extra.signal, thread) : api, args ?? {});
         if (typeof result === "string") return { content: [{ type: "text" as const, text: result }] };
         // A picture goes as MCP image content, after its words.
         return { content: [{ type: "text" as const, text: result.text }, ...(result.images ?? []).map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mediaType }))] };

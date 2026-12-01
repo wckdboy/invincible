@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node
 import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonical, decodeHlc, type FabricSettingView, fitLedger, moneyPrices, type SandboxLayoutView, type NodeIdentity, plainLine, pricesOf, PublicOrigin, QAMP_SIDECAR_PORT, type QampEndpoint, REQUESTS_READ, SEATS_READ, screenSessionView, type RouteName, readsLate } from "@invincible/core";
+import { canonical, decodeHlc, type FabricSettingView, fitLedger, moneyPrices, type SandboxLayoutView, type NodeIdentity, plainLine, pricesOf, PublicOrigin, QAMP_SIDECAR_PORT, type QampEndpoint, REQUESTS_READ, SEATS_READ, screenSessionView, type RouteName, readsLate, inThreadDetail } from "@invincible/core";
 import { type ModelsContext, CATALOG, GatewayTokens, installedConnectors, type OAuthEndpoints, PLAN_PROVIDERS, pinLegacyKeys, refusedKeysOf, signInWindowsOf, windowsOf } from "@invincible/models";
 // The apps' own words for a task's verdict, cost and what can be done with it (the CLI reads them too).
 import { activityOf } from "../../../apps/web/src/lib/live-activity.ts";
@@ -45,6 +45,7 @@ import { Uploads } from "./uploads.ts";
 import { RunBoard } from "./runs.ts";
 import { skillAsker, SkillsService } from "./skills.ts";
 import { buildAssets } from "./assets.ts";
+import { callerThread } from "./caller-thread.ts";
 import { type Capabilities, isAlwaysOn, presence, probeCapabilities, servedOrigin } from "./capabilities.ts";
 import { keepAwake } from "./keep-awake.ts";
 import { ConnectorService } from "./connectors.ts";
@@ -642,7 +643,10 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     const plain = Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== undefined)) as LedgerEntryInput;
     const withheld = loopRun(plain.run) ? withheldRunLine(plain) : null;
     // (Within the log's limits, so no line is refused for its length and left unrecorded: the re-review's A4.)
-    const body = fitLedger(withheld && runOfLoops(plain.run, privateLoops(store)) ? withheld : plain);
+    const line = withheld && runOfLoops(plain.run, privateLoops(store)) ? withheld : plain;
+    // (Which thread of an app asked for it, kept whole at the end of what may be cut.)
+    const thread = callerThread();
+    const body = fitLedger(thread === null ? line : { ...line, detail: inThreadDetail(line.detail, thread) });
     try {
       store.emit(identity, "ledger.recorded", body);
     } catch (error) {

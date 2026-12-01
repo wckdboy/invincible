@@ -43,6 +43,14 @@ export const readsNamedRequests = (caps: unknown): boolean =>
 export const ZONE_HEADER = "x-invincible-tz";
 
 /**
+ * Which of an app's threads an agent's request is from, as the MCP server an app starts says it (INVINCIBLE_THREAD, in the
+ * environment the app gave it): the ledger's lines of that request name it, so you can tell which thread did what. An
+ * agent's own word, trusted for nothing: a name of printable characters without a space, or it is ignored.
+ */
+export const THREAD_HEADER = "x-invincible-thread";
+export const threadNamed = (said: string | null | undefined): string | null => (said && /^[\x21-\x7e]{1,200}$/.test(said) ? said : null);
+
+/**
  * How a GET says its asker reads a failure that comes after its answer has begun (`{ error, status }` at 200, as every
  * client reads a POST's): the node then begins its answer within a second, however long its work takes, so that "no
  * answer begun" means nobody is there. One that doesn't say it (an app from before, which reads a GET's status alone) is

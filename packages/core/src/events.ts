@@ -104,6 +104,12 @@ export function fitLedger<T extends { target: string; reason?: string; detail?: 
   };
 }
 
+/** What a ledger line's detail says when an app's thread asked for it: what it said, cut to leave the thread's name whole. */
+export function inThreadDetail(detail: string | undefined, thread: string): string {
+  const by = `in thread ${thread}`;
+  return detail ? `${detail.slice(0, LEDGER_LIMITS.detail - by.length - 3)} · ${by}` : by;
+}
+
 export const Bodies = {
   "fleet.genesis": z.strictObject({ name: z.string().min(1).max(64), created: z.number().int() }),
   "device.enrolled": z.strictObject({
