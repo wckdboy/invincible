@@ -105,6 +105,7 @@ describe("of something to be done", () => {
       expect(told[1]).toEqual({ role: "assistant", content: `${REMEMBERED}\n(I made the calls below.)` });
       expect(told[2].content).toContain('{"tool":"remember","input":{"text":"Send Anna the notes"},"answered":"Remembered as agent. Every node will have it within seconds."}');
       expect(JSON.stringify(told)).not.toContain("Sent to Anna");
+      expect(told[2].content).toEndWith("if it is all the owner asked for, answer with the one word ENOUGH, which isn't shown to them; else go on with the rest.");
     }
   });
 
@@ -126,6 +127,13 @@ describe("of something to be done", () => {
       [`\n\n${REMEMBERED} ${REMEMBERED}`, ""],
       [`${REMEMBERED}\n\nWhich notes?`, "Which notes?"],
       [`${REMEMBERED} Which notes?`, "Which notes?"],
+      // (The word it is asked for where that was all.)
+      ["ENOUGH", ""],
+      ["ENOUGH.\n", ""],
+      [`${REMEMBERED}\n\nENOUGH`, ""],
+      ["ENOUGH\n\nWhich notes?", "Which notes?"],
+      ["Enough for today.", "Enough for today."],
+      ["ENOUGHNESS", "ENOUGHNESS"],
       // What only begins as it does is its own.
       ["Kept in mind: Jonas has it.", "Kept in mind: Jonas has it."],
       ["Kept in memory", "Kept in memory"],
@@ -146,8 +154,14 @@ describe("of something to be done", () => {
     const lines = `${REMEMBERED}\nKept as an idea in your archive.`;
     expect((await go("Remember it, and note it.", [...two], [bits(`Kept as an idea in your archive. ${REMEMBERED}`, 3)])).shown).toBe(lines);
     expect((await go("Remember it, and note it.", [...two], [bits(`${REMEMBERED}\nKept as an idea`, 3)])).shown).toBe(`${lines}\n\nKept as an idea`);
-    // Where the node said nothing, its words are its own, the same ones too.
-    expect((await go("How is it kept?", [toCall(["hand_over", {}])], [bits(REMEMBERED, 5)], { sort: "ASK" })).shown).toBe(REMEMBERED);
+    // Where the node said nothing, its words are its own, the same ones too, and it isn't asked for the word.
+    for (const words of [REMEMBERED, "ENOUGH"]) {
+      for (const looked of [[], [toCall(["web_search", { query: "x" }])]]) {
+        const { shown, sent } = await go("How is it kept?", [...looked, toCall(["hand_over", {}])], [bits(words, 5)], { sort: "ASK" });
+        expect([looked.length, shown]).toEqual([looked.length, words]);
+        expect(JSON.stringify(sent.at(-1).messages)).not.toContain("ENOUGH");
+      }
+    }
     // Before it calls a tool: what it began is shown before the answer goes on, and the line again isn't, then or after.
     const looks = (content: string) => () =>
       sse({ choices: [{ delta: { content } }] }, { choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "web_search", arguments: '{"query":"x"}' } }] } }] }, { choices: [{ delta: {}, finish_reason: "tool_calls" }] });

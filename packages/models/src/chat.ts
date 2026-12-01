@@ -395,9 +395,12 @@ function goingOn(messages: readonly ModelMessage[], begun: Begun): ModelMessage[
   return [
     ...messages,
     { role: "assistant", content: [begun.said.trim(), ...did].filter(Boolean).join("\n") },
-    { role: "user", ...(images.length ? { images } : {}), content: `(From your node, not the owner.) ${came}Go on with the owner's message from there, thinking it through.${begun.said.trim() ? " What you said is shown to them already: don't say it again." : ""}${begun.lines.length ? " What was done is what those calls say, no more: if it is all the owner asked for, end without another word; else go on with the rest." : ""}` },
+    { role: "user", ...(images.length ? { images } : {}), content: `(From your node, not the owner.) ${came}Go on with the owner's message from there, thinking it through.${begun.said.trim() ? " What you said is shown to them already: don't say it again." : ""}${begun.lines.length ? ` What was done is what those calls say, no more: if it is all the owner asked for, answer with the one word ${ENOUGH}, which isn't shown to them; else go on with the rest.` : ""}` },
   ];
 }
+
+/** What a planner answers where what the node did was all: asked to say nothing, it says something. */
+const ENOUGH = "ENOUGH";
 
 /**
  * An answer's words as they are shown, where the node's own lines stand above them: what it begins with that is one of them
@@ -682,7 +685,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
       yield { type: "model", ref };
       let spoke = false;
       let resumed = false;
-      const once = saidOnce(first ? [] : begun.lines);
+      const once = saidOnce(first || !begun.lines.length ? [] : [...begun.lines, `${ENOUGH}.`, ENOUGH]);
       let continued = 0;
       let refused = 0;
       // Each call (its tool and input) and what it said last, with how many times it said that, in this answer.
