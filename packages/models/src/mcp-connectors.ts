@@ -721,8 +721,11 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
   const held = new AbortController();
   let clock: ReturnType<typeof setTimeout> | undefined;
   const run = () => void (clock = setTimeout(() => held.abort(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out")), own));
-  const pause = () => clearTimeout(clock);
-  const resume = () => void (held.signal.aborted || (clearTimeout(clock), run()));
+  // (However often it is stopped, and whatever the server says meanwhile, it goes on only once nothing holds it.)
+  let paused = 0;
+  const again = () => void (held.signal.aborted || paused || (clearTimeout(clock), run()));
+  const pause = () => void (paused++, clearTimeout(clock));
+  const resume = () => void (paused--, again());
   // (A package's server is offered none of it, and raises none of it for itself.)
   const asks = ctx.transport ? undefined : ctx.elicit;
   const elicit: McpContext["elicit"] = asks
@@ -737,7 +740,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     : undefined;
   let secrets: string[] = [];
   const going = (p: McpProgress) => {
-    resume();
+    again();
     ctx.progress?.({ ...p, message: said(p.message, secrets) });
   };
   const stop = ctx.signal ? AbortSignal.any([held.signal, ctx.signal]) : held.signal;

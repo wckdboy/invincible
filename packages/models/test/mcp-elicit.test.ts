@@ -25,6 +25,26 @@ function server(): McpServer {
     const answer = await mcp.server.elicitInput({ message: "Where?", requestedSchema: { type: "object", properties: { where: { type: "string" } }, required: ["where"] } });
     return { content: [{ type: "text", text: answer.action === "accept" ? `there: ${answer.content?.where}` : answer.action }] };
   });
+  // (Says so once, and then nothing until it is answered.)
+  mcp.registerTool("waits-once", { description: "Asks, says once how it's going, and waits." }, async (extra) => {
+    setTimeout(() => void extra.sendNotification({ method: "notifications/progress", params: { progressToken: extra._meta!.progressToken!, progress: 1, message: "Waiting for you" } }).catch(() => {}), 200);
+    const answer = await mcp.server.elicitInput({ message: "Where?", requestedSchema: { type: "object", properties: { where: { type: "string" } } } });
+    return { content: [{ type: "text", text: `there: ${answer.content?.where}` }] };
+  });
+  mcp.registerTool("waits", { description: "Asks, and says how it's going as it waits." }, async (extra) => {
+    const going = setInterval(() => void extra.sendNotification({ method: "notifications/progress", params: { progressToken: extra._meta!.progressToken!, progress: 1, message: "Waiting for you" } }).catch(() => {}), 100);
+    try {
+      const answer = await mcp.server.elicitInput({ message: "Where?", requestedSchema: { type: "object", properties: { where: { type: "string" } } } });
+      return { content: [{ type: "text", text: `there: ${answer.content?.where}` }] };
+    } finally {
+      clearInterval(going);
+    }
+  });
+  mcp.registerTool("hangs-after", { description: "Asks, and then never answers." }, async () => {
+    await mcp.server.elicitInput({ message: "Where?", requestedSchema: { type: "object", properties: { where: { type: "string" } } } });
+    await Bun.sleep(6_000);
+    return { content: [{ type: "text", text: "too late" }] };
+  });
   mcp.registerTool("two", { description: "Asks two things at once." }, async () => {
     const ask = (message: string) => mcp.server.elicitInput({ message, requestedSchema: { type: "object", properties: { it: { type: "string" } } } });
     const said = await Promise.all([ask("First?"), ask("Second?")]);
@@ -102,6 +122,26 @@ describe("a call that may ask you", () => {
     );
     expect(result).toMatchObject({ ok: true, body: "there: the forge" });
   });
+});
+
+describe("a server that says how it's going as its question waits on you", () => {
+  test("and one that hangs once you have answered is cut off at the call's own time", async () => {
+    const started = performance.now();
+    const result = await callMcpTool({ vault, timeoutMs: 400, elicit: async () => (await Bun.sleep(600), { action: "accept", content: { where: "here" } }) }, manifest(), call("hangs-after"));
+    expect(result).toMatchObject({ ok: false, body: expect.stringContaining("Request timed out") });
+    expect(performance.now() - started).toBeLessThan(4_000);
+  }, 10_000);
+
+  test("starts no clock again: its time is stopped until you answer", async () => {
+    // (It is quiet for a while before your answer, for longer than the call's own time.)
+    const result = await callMcpTool(
+      { vault, timeoutMs: 400, elicit: async () => (await Bun.sleep(1_500), { action: "accept", content: { where: "the forge" } }) },
+      manifest(),
+      call("waits-once"),
+    );
+    expect(result).toMatchObject({ ok: true, body: "there: the forge" });
+    expect(await callMcpTool({ vault, timeoutMs: 400, elicit: async () => (await Bun.sleep(1_200), { action: "accept", content: { where: "here" } }) }, manifest(), call("waits"))).toMatchObject({ ok: true, body: "there: here" });
+  }, 15_000);
 });
 
 describe("asked mid-call: a page to open (URL mode), and a 2026 server's input_required", () => {
