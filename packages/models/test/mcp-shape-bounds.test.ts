@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { checkShape, shapeCheck } from "../src/mcp-shape.ts";
@@ -21,15 +21,28 @@ const spinning = doubling("allOf");
 const spun = "a";
 
 const started: number[] = [];
-/** (Whatever a test leaves, it doesn't outlive it here.) */
-afterEach(() => {
-  for (const pid of started.splice(0))
+const endAll = (left: number[]) => {
+  for (const pid of left.splice(0))
     try {
       process.kill(pid, "SIGKILL");
     } catch {
       // (Ended already.)
     }
-});
+};
+/** (Whatever a test leaves, it doesn't outlive it here.) */
+afterEach(() => endAll(started));
+const lefts: number[][] = [];
+afterAll(() => lefts.forEach(endAll));
+/** A test whose processes run beside others': what it leaves, and nothing of theirs, is ended with it (one whose time was up, with the file). */
+const beside = (test: (left: number[]) => Promise<void>) => async () => {
+  const left: number[] = [];
+  lefts.push(left);
+  try {
+    await test(left);
+  } finally {
+    endAll(left);
+  }
+};
 
 /** Every process there is: whose child it is, and whether it has ended (a zombie nobody has reaped has). */
 async function processes(): Promise<Map<number, { parent: number; command: string }>> {
@@ -51,10 +64,10 @@ const until = async (what: string, of: () => Promise<boolean>, ms: number) => {
 };
 
 /** One check begun as checkShape begins it, with nothing here to end it. */
-function alone(schema: unknown, value: unknown, given = true) {
+function alone(schema: unknown, value: unknown, given = true, left = started) {
   const { command, env } = shapeCheck();
   const child = Bun.spawn(command, { cwd: "/", env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
-  started.push(child.pid);
+  left.push(child.pid);
   if (given) {
     child.stdin.write(`${JSON.stringify({ schema, value })}\n`);
     child.stdin.flush();
@@ -126,37 +139,37 @@ describe("the process a shape is checked in", () => {
   }, 60_000);
 
   /** What it is begun with, around another script than its own: what holds that is the kernel alone. */
-  const bounded = (script: string) => {
+  const bounded = (script: string, left: number[]) => {
     const { command, env } = shapeCheck();
     const child = Bun.spawn([...command.slice(0, -1), "-e", script], { cwd: "/", env, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-    started.push(child.pid);
+    left.push(child.pid);
     return child;
   };
-  test("is held by the kernel to its processor time, whatever runs", async () => {
-    const child = bounded("for(;;);");
+  test.concurrent("is held by the kernel to its processor time, whatever runs", beside(async (left) => {
+    const child = bounded("for(;;);", left);
     await child.exited;
     expect([child.exitCode, Number(child.resourceUsage()!.cpuTime.total) / 1e6 < 8]).toEqual([null, true]);
-  }, 60_000);
-  test.if(process.platform === "darwin")("is held by the kernel to its memory, whatever runs (macOS: Linux's is its own, set as it begins)", async () => {
-    const child = bounded("const kept = []; for (let i = 0; i < 1000; i++) kept.push(new Uint8Array(1 << 20).fill(1));");
+  }), 60_000);
+  test.concurrent.if(process.platform === "darwin")("is held by the kernel to its memory, whatever runs (macOS: Linux's is its own, set as it begins)", beside(async (left) => {
+    const child = bounded("const kept = []; for (let i = 0; i < 1000; i++) kept.push(new Uint8Array(1 << 20).fill(1));", left);
     const peak = await peakMb(child);
     expect([child.exitCode, peak < 300]).toEqual([null, true]);
-  }, 60_000);
+  }), 60_000);
 
-  test("is ended where it takes more memory than one check may, whatever else isn't there to end it", async () => {
-    const child = alone(growing, 5);
+  test.concurrent("is ended where it takes more memory than one check may, whatever else isn't there to end it", beside(async (left) => {
+    const child = alone(growing, 5, true, left);
     const peak = await peakMb(child);
     // (Killed, or told by its own runtime that there is no more: either way it says nothing of the shape.)
     expect([/"(in)?valid"/.test(await new Response(child.stdout).text()), peak > 50 && peak < 300 ? "bounded" : `${peak} MB`]).toEqual([false, "bounded"]);
-  }, 60_000);
+  }), 60_000);
 
-  test("is ended where it takes more of the processor than one check may, whatever else isn't there to end it", async () => {
-    const child = alone(spinning, spun);
+  test.concurrent("is ended where it takes more of the processor than one check may, whatever else isn't there to end it", beside(async (left) => {
+    const child = alone(spinning, spun, true, left);
     const began = performance.now();
     await child.exited;
     expect(Number(child.resourceUsage()!.cpuTime.total) / 1e6).toBeLessThan(8);
     expect(performance.now() - began).toBeLessThan(45_000);
-  }, 60_000);
+  }), 60_000);
 
   test("is ended by your Stop, and by its own time; one that is checked says so", async () => {
     const stop = new AbortController();
