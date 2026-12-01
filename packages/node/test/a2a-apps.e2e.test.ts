@@ -249,6 +249,9 @@ describe("an app you connect over A2A", () => {
     expect((await rpc(app.token, "ListTasks", {}, local)).status).toBe(404);
     const listed = (await as<AppsView>("apps")).body.grants.map((g) => [g.resource.label, g.agents, g.client.name]);
     expect(listed).toContainEqual(["A2A", ["ada"], "Trip “Planner"]);
+    // (What it reads is said of one that may read: an A2A endpoint's app never does. L5.)
+    const lines = (await as<{ entries: { resource: string; target: string; detail?: string }[] }>("ledger")).body.entries.filter((line) => line.resource === "app" && line.detail?.includes(" connected by="));
+    expect([app, mcp].map((one) => /reads=(\S+)/.exec(lines.find((line) => line.target === one.grant)!.detail!)![1])).toEqual(["-", "memory"]);
     expect((await as("revokeApp", { id: mcp.grant })).status).toBe(200);
   });
 

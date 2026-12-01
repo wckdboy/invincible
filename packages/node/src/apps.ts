@@ -236,7 +236,7 @@ export class Apps {
     const { redirect, grant } = this.opts.auth.consent(input.request, { allow: true, scopes: now, waiting, agents, dailyUsd, terms: { ...terms }, expiresAt: this.now() + days * 86_400_000, by: p.device }, origin);
     if (!grant) return { redirect, grant: null };
     const name = appName(grant.client.name);
-    this.opts.ledger({ class: "create", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: name, detail: `app=${grant.id} client=${clientPlace(grant)} resource=${grant.resource} connected by=${p.device} scopes=${now.join(",") || "-"} waiting=${waiting.join(",") || "-"} reads=${terms.reads} agents=${agents.join(",") || "-"} usd/day=${dailyUsd} days=${days}` });
+    this.opts.ledger({ class: "create", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: name, detail: `app=${grant.id} client=${clientPlace(grant)} resource=${grant.resource} connected by=${p.device} scopes=${now.join(",") || "-"} waiting=${waiting.join(",") || "-"} reads=${resource.scopes.includes("mind:read") ? terms.reads : "-"} agents=${agents.join(",") || "-"} usd/day=${dailyUsd} days=${days}` });
     this.opts.notice(appConnectedNotice(grant.id), "alert", `${name} connected to your node`, `An app calling itself ${name} (${clientPlace(grant)}) was allowed to reach this node through its ${resourceLabel(resource)} endpoint, for ${days} days, with ${now.join(", ") || "nothing"} now${waiting.length ? ` and ${waiting.join(", ")} waiting for your approval` : ""}. If that wasn't you, revoke it in Settings → Permissions → Connected apps.`);
     if (waiting.length) this.waitingNotice(grant);
     return { redirect, grant: this.view(grant) };
