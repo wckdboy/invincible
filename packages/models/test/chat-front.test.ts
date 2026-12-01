@@ -19,7 +19,7 @@ const down = () => new Response("over capacity", { status: 500 });
 
 type Reply = () => Response;
 /** One answer: the quick model's replies, then the strong one's; what each was sent, what ran, what you saw. */
-async function answered(replies: { quick?: Reply[]; strong?: Reply[] }, opts: { request?: Partial<ChatRequest>; swift?: string[]; quietMs?: number; sort?: (signal?: AbortSignal) => Response | Promise<Response>; quickSpecs?: ChatTools["specs"]; planner?: string[]; came?: (call: ToolCall) => Awaited<ReturnType<ChatTools["run"]>> } = {}) {
+async function answered(replies: { quick?: Reply[]; strong?: Reply[] }, opts: { request?: Partial<ChatRequest>; swift?: string[]; quietMs?: number; quietSaidMs?: number; sort?: (signal?: AbortSignal) => Response | Promise<Response>; quickSpecs?: ChatTools["specs"]; planner?: string[]; came?: (call: ToolCall) => Awaited<ReturnType<ChatTools["run"]>> } = {}) {
   const identity = newNodeIdentity();
   const store = new LedgerStore(":memory:");
   foundFleet(store, identity, { fleetName: "homelab", nodeName: "n" });
@@ -57,7 +57,7 @@ async function answered(replies: { quick?: Reply[]; strong?: Reply[] }, opts: { 
   const events: ChatStreamEvent[] = [];
   const request: ChatRequest = { role: "planner", messages: [{ role: "user", content: "Is it open?" }], tools, front: { role: "swift", words: opts.request?.messages?.at(-1)?.content ?? "Is it open?" }, ...opts.request };
   const waits: number[] = [];
-  const ctx = { store, vault: new Vault(store, identity), fetch, spent: (call: (typeof spent)[number]) => void spent.push(call), sleep: async (ms: number) => void waits.push(ms), ...(opts.quietMs ? { quietMs: opts.quietMs } : {}) };
+  const ctx = { store, vault: new Vault(store, identity), fetch, spent: (call: (typeof spent)[number]) => void spent.push(call), sleep: async (ms: number) => void waits.push(ms), ...(opts.quietMs ? { quietMs: opts.quietMs } : {}), ...(opts.quietSaidMs ? { quietSaidMs: opts.quietSaidMs } : {}) };
   for await (const event of chat(ctx, request)) if (event.type !== "usage") events.push(event);
   return { sent, sorted, ran, events, spent, waits, kinds: events.map((e) => (e.type === "model" || e.type === "done" ? `${e.type} ${e.ref}` : e.type === "tool" || e.type === "tool_result" ? `${e.type} ${e.name}` : e.type === "text" ? `text ${e.text}` : e.type)) };
 }
@@ -65,6 +65,31 @@ const words = (body: any): string => body.messages.map((m: any) => `${m.role}: $
 const toolNames = (body: any): string[] => body.tools.map((t: any) => t.function.name);
 
 describe("a quick model answers first", () => {
+  test("watched, an answer that has shown nothing for a second says so, however many calls that second was made of", async () => {
+    const enc = new TextEncoder();
+    const late = (ms: number, ...chunks: object[]) => () => new Response(new ReadableStream<Uint8Array>({
+      async start(c) {
+        await Bun.sleep(ms);
+        for (const x of chunks) c.enqueue(enc.encode(`data: ${JSON.stringify(x)}\n\n`));
+        c.enqueue(enc.encode("data: [DONE]\n\n"));
+        c.close();
+      },
+    }), { headers: { "content-type": "text/event-stream" } });
+    const words = (content: string, ms = 600) => late(ms, { choices: [{ delta: { content }, finish_reason: "stop" }] });
+    const asks = (name: string, args: object) => late(600, { choices: [{ delta: { tool_calls: [{ index: 0, id: "h", function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: "tool_calls" }] });
+    // Its words withheld, asked once more, handed over: no call of it is a second long, and the first sign is the second one's.
+    const unseen = answered({ quick: [words("Planned."), asks("hand_over", {})], strong: [words("Here it is.")] }, { sort: say("ACT"), request: { live: true } });
+    // What it says as it hands over, and the node's line, are shown: it is counted from there.
+    const shown = ([["hand_over", { say: "I'll work it out." }], ["remember", { text: "x" }]] as const).map(async ([name, args]) => {
+      const after = await answered({ quick: [asks(name, args)], strong: [words("Here it is.", 1_200)] }, { request: { live: true }, quietSaidMs: 1_500 });
+      expect([name, after.kinds.filter((k) => k === "thinking")]).toEqual([name, []]);
+    });
+    const { kinds } = await unseen;
+    expect(kinds).toContain("thinking");
+    expect(kinds.indexOf("thinking")).toBeLessThan(kinds.indexOf("model deepseek/strong"));
+    await Promise.all(shown);
+  });
+
   test("watched, the looks it asks for wait for its round to end, for that may hand over; the one it hands to begins its own at once", async () => {
     let ended = false;
     const asks = (second: string) => () => {

@@ -538,6 +538,9 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
   /** What a quick model's calls have done (its tool and input): none is made again in this answer, until you say more. */
   const doneAlready = new Set<string>();
   let quickAsked = false;
+  /** Since when nothing of this answer has been shown, whichever call it is at; what was sent unseen in that time, and when and of how much that was said last. */
+  let quiet = { from: performance.now(), chars: 0, saidAt: -Infinity, said: 0 };
+  const seen = (): void => void (quiet = { from: performance.now(), chars: 0, saidAt: -Infinity, said: 0 });
   for (const { ref, first } of [...quick.map((ref) => ({ ref, first: true })), ...candidates.map((ref) => ({ ref, first: false }))]) {
     if (first && quickAsked) continue;
     const role = first ? front!.role : (req.role ?? "planner");
@@ -732,9 +735,6 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
         const heard: ChatStreamEvent[] = [];
         let ring: () => void = () => {};
         let leading = true;
-        /** Since when nothing of it has been shown, what it has sent unseen in that time, and when and of how much that was said last. */
-        let quiet = { from: performance.now(), chars: 0, saidAt: -Infinity, said: 0 };
-        const seen = (): void => void (quiet = { from: performance.now(), chars: 0, saidAt: -Infinity, said: 0 });
         const beat = req.live ? setInterval(() => {
           const now = performance.now();
           if (!live || now - quiet.from < (ctx.quietSaidMs ?? QUIET_SAID_MS) || now - quiet.saidAt < (quiet.chars > quiet.said ? WORKING_EVERY_MS : SILENT_EVERY_MS)) return;
@@ -764,6 +764,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
                 void begun.ended.then((outcome) => {
                   if (live !== now || begun.reported) return;
                   begun.reported = true;
+                  seen();
                   heard.push(resultOf(one.call, outcome));
                   ring();
                 }, () => {});
@@ -932,6 +933,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
               metered?.said();
               emitted = wrote = true;
               begun.said += say;
+              seen();
               yield { type: "text", text: say };
             }
             throw new HandOver();
@@ -971,6 +973,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
           while (running.size) {
             const { at, call, outcome, reported } = await Promise.race(running.values());
             running.delete(at);
+            seen();
             if (!reported) yield resultOf(call, outcome);
             if (first) {
               begun.did.push({ name: call.name, input: call.input, content: outcome.content, isError: outcome.isError === true, ...(outcome.images?.length ? { images: outcome.images } : {}) });

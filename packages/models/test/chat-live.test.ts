@@ -102,6 +102,34 @@ describe("that a model is at work", () => {
     expect(said(events)[0]!.ms).toBeLessThan(1_500);
   });
 
+  test("is counted over calls, and from a tool's step and its result as from its words", async () => {
+    const asks = (name: string, i: number) => streamed(async (put) => {
+      await Bun.sleep(900);
+      put(part(0, name, `{"i":${i}}`));
+      put(END);
+    });
+    // (Nine tenths of a second each, and a step between: never a second and a half with nothing shown.)
+    const stepped = answered([asks("write", 1), asks("write", 2), say("Done.")], { ctx: { quietSaidMs: 1_500 } });
+    // A tool that runs long shows its step, and its result begins the count again.
+    const long = answered([asks("write", 1), asks("write", 2), say("Done.")], { ctx: { quietSaidMs: 1_500 }, run: async (call) => ((call.input as { i: number }).i === 1 && await Bun.sleep(800), "x") });
+    // So does a look's that began while its model still asks.
+    const beside = answered([streamed(async (put) => {
+      put(part(0, "look", "{}"));
+      put(part(1, "find", "{}"));
+      await Bun.sleep(1_700);
+      put(END);
+    }), say("Done.")], { ctx: { quietSaidMs: 1_300 }, run: async (call) => (await Bun.sleep(call.name === "look" ? 900 : 0), "x") });
+    // And its step, which is shown as it is asked for.
+    const begun = answered([streamed(async (put) => {
+      await Bun.sleep(900);
+      put(part(0, "look", "{}"));
+      put(part(1, "find", "{}"));
+      await Bun.sleep(900);
+      put(END);
+    }), say("Done.")], { ctx: { quietSaidMs: 1_300 }, run: async () => (await Bun.sleep(1_100), "x") });
+    for (const answer of [stepped, long, beside, begun]) expect((await answer).kinds).not.toContain("thinking");
+  });
+
   test("is said of a silent one less often: every two seconds", async () => {
     const silent = streamed(async (put) => {
       await Bun.sleep(1_500);
