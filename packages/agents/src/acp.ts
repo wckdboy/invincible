@@ -1,4 +1,4 @@
-import { marked, redact, signedTokens, TeamAcpCommand, VM_WORK } from "@invincible/core";
+import { findSecrets, marked, redact, signedTokens, TeamAcpCommand, VM_WORK } from "@invincible/core";
 import type { AgentDriver, AgentEvent } from "./harnesses.ts";
 import { engramArgv, engramEnv } from "./engram.ts";
 
@@ -382,12 +382,25 @@ const scrubSigned = (text: string) => marked(text, signedTokens(text, 10)).text;
 const ENCODED_RUN = /[A-Za-z0-9+/=_-]{40,}/g;
 const ENCODED_LINE = /^[A-Za-z0-9+/=_.-]+$/;
 const HIDDEN = "[redacted encoded token]";
-const shows = (text: string): boolean => redact(text) !== text || scrubSigned(text) !== text;
-const decodedAs = (run: string): string[] => [
-  ...(/^(?:[0-9a-fA-F]{2})+$/.test(run) ? [Buffer.from(run, "hex").toString("latin1")] : []),
-  ...(/^[A-Za-z0-9+/]+={0,2}$/.test(run) ? [Buffer.from(run, "base64").toString("latin1")] : []),
-  ...(/^[A-Za-z0-9_-]+={0,2}$/.test(run) ? [Buffer.from(run, "base64url").toString("latin1")] : []),
+const shows = (text: string, asWritten = false): boolean => findSecrets(text, { asWritten }).length > 0 || signedTokens(text, 10, { asWritten }).length > 0;
+/** The bytes a run may be, each once (base64 and base64url are read as one). */
+const decodedAs = (run: string): Buffer[] => [
+  ...(/^(?:[0-9a-fA-F]{2})+$/.test(run) ? [Buffer.from(run, "hex")] : []),
+  ...(/^(?:[A-Za-z0-9+/]+|[A-Za-z0-9_-]+)={0,2}$/.test(run) ? [Buffer.from(run, "base64")] : []),
 ];
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+function asText(bytes: Buffer): string | null {
+  try {
+    return UTF8.decode(bytes);
+  } catch {
+    return null;
+  }
+}
+/** Whether bytes show one: as the text they are, or where they are none, as they are written. */
+function bytesShow(bytes: Buffer): boolean {
+  const text = asText(bytes);
+  return text === null ? shows(bytes.toString("latin1"), true) : shows(text);
+}
 const percentDecoded = (text: string): string =>
   text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
     try {
@@ -424,7 +437,7 @@ function unhidden(text: string): string {
     }
     if (end - i > 1) {
       const joined = bare.slice(i, end).join("");
-      if (shows(joined) || decodedAs(joined).some(shows)) {
+      if (shows(joined) || decodedAs(joined).some(bytesShow)) {
         out.push(HIDDEN);
         i = end;
         continue;
@@ -434,7 +447,7 @@ function unhidden(text: string): string {
     } else out.push(lines[i]!);
     i = end;
   }
-  return out.join("\n").replace(ENCODED_RUN, (run) => (decodedAs(run).some(shows) ? HIDDEN : run));
+  return out.join("\n").replace(ENCODED_RUN, (run) => (decodedAs(run).some(bytesShow) ? HIDDEN : run));
 }
 /** A bridge's line with what it says looked at as it was before it was encoded or wrapped (unhidden). */
 function unhiddenLine(line: string): string {

@@ -371,6 +371,8 @@ function isIntegrityHash(token: string): boolean {
 export interface ScanOptions {
   /** Tokens the caller knows to be public, such as the ids of events in its mind. */
   isPublic?: (token: string) => boolean;
+  /** Read as it is written alone: bytes that are no text, which nothing is drawn of. */
+  asWritten?: boolean;
 }
 
 /** Shannon entropy in bits per character. */
@@ -444,8 +446,8 @@ function both(written: readonly SecretFinding[], shown: readonly SecretFinding[]
  * each, every part of at least so many characters past what it begins with. They have no prefix of a vendor's for the scan
  * to know them by, and are found where a sign-in may be (acp.ts, seats.ts).
  */
-export function signedTokens(text: string, least: number): SecretFinding[] {
-  if (!holdsRuns(text)) return signed(text, least, false);
+export function signedTokens(text: string, least: number, opts: Pick<ScanOptions, "asWritten"> = {}): SecretFinding[] {
+  if (opts.asWritten || !holdsRuns(text)) return signed(text, least, false);
   // (Where a word may begin, go on and end at what hid, each that is found as it is written or as it is shown is.)
   const marked = withMarks(text);
   return [...placed(signed(marked.text, least, true), marked.from)];
@@ -497,7 +499,7 @@ export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFindin
   const written = { text, from: null };
   let findings = read(written, written, opts, looks);
   let rest = cut;
-  if (holdsHidden(text)) {
+  if (!opts.asWritten && holdsHidden(text)) {
     const shown = withoutHidden(text);
     // (Where the text was cut, so is this: an assignment that goes past the cut as it is shown isn't left half read.)
     const end = cut < whole.length ? lineCut(shown.text, shown.text.length) : shown.text.length;
@@ -505,7 +507,7 @@ export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFindin
     const tokensOf: Reading = withControls(text);
     findings = both(findings, read({ text: shown.text.slice(0, end), from: shown.from }, tokensOf, opts, looks));
   }
-  if (holdsRuns(text)) {
+  if (!opts.asWritten && holdsRuns(text)) {
     const marked = withMarks(text);
     findings = both(findings, placed(keysThroughMarks(marked.text), marked.from));
   }

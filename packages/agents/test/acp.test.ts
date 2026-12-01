@@ -178,6 +178,43 @@ describe("any ACP agent as an agent's harness", () => {
   });
 });
 
+test("a key encoded with what is never drawn between its characters is the key it decodes to, as text; bytes that are no text are read as they are written alone", () => {
+  const key = ["sk", "ant", "api03", "FAKE".repeat(8)].join("-");
+  const signed = ["eyJGQUtFIjoibm90In0", "eyJGQUtFIjoibm90In0", "RkFLRS1ub3QtYQ"].join(".");
+  const text = (words: string) => (readSignedIn(JSON.stringify({ type: "text", text: words }))[0] as { text: string }).text;
+  for (const secret of [key, signed]) {
+    for (const hidden of ["", "\u200b", "\u{e0100}", "\u00ad", "\u0000", "\r"]) {
+      const bytes = Buffer.from([...`it is ${secret} and more`].join(hidden));
+      for (const encoding of ["base64", "base64url", "hex"] as const) {
+        const run = bytes.toString(encoding).replace(/=+$/, "");
+        expect([hidden, encoding, text(`so ${run} said`)]).toEqual([hidden, encoding, "so [redacted encoded token] said"]);
+        // Wrapped at a width, too.
+        expect([hidden, encoding, text(`${run.replace(/.{48}/g, "$&\n")}`)]).toEqual([hidden, encoding, "[redacted encoded token]"]);
+      }
+      // Among bytes that are no text, one that stands whole is found.
+      const among = Buffer.concat([Buffer.from([0xff, 0xfe, 0x00, 0x9d, 0x20]), Buffer.from(secret), Buffer.from([0x20, 0x80, 0xc3])]);
+      expect([hidden, text(`so ${among.toString("base64")} said`)]).toEqual([hidden, "so [redacted encoded token] said"]);
+    }
+  }
+});
+
+test("what decodes to bytes that are no text is decoded once, and read once", () => {
+  const bytes = Buffer.from(Array.from({ length: 900 }, (_, i) => (i * 167 + 13) % 256));
+  const [matchAll, exec] = [String.prototype.matchAll, RegExp.prototype.exec];
+  const read: number[] = [];
+  const marked: number[] = [];
+  try {
+    RegExp.prototype.exec = function (this: RegExp, text: string) { if (this.source.includes("\u200b")) marked.push(text.length); return exec.call(this, text); };
+    String.prototype.matchAll = function (this: string, pattern: RegExp) { if (pattern.source.startsWith("sk-ant-")) read.push(this.length); return matchAll.call(this, pattern); } as typeof matchAll;
+    readSignedIn(JSON.stringify({ type: "text", text: `so ${bytes.toString("base64").replace(/[+/=]/g, "A")} said` }));
+  } finally {
+    String.prototype.matchAll = matchAll;
+    RegExp.prototype.exec = exec;
+  }
+  // (Its bytes, 900 of them and fewer as they would be shown: once, as they are. Its line, of 1,200, apart.)
+  expect([read.filter((n) => n <= 900), marked]).toEqual([[900], []]);
+});
+
 test("a signed token a vendor's tool prints with what is never drawn between its characters is taken out whole, and one only that parts from the word before it", () => {
   const signed = ["eyJGQUtFIjoibm90In0", "eyJGQUtFIjoibm90In0", "RkFLRS1ub3QtYQ"].join(".");
   for (const hidden of ["\u200b", "\u{e0100}", "\u{e0041}", "\ufe0f", "\u00ad", "\u0000"]) {
