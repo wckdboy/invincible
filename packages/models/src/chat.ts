@@ -94,8 +94,11 @@ export interface ChatRequest {
    * it, so nothing is done twice. You see one answer.
    *
    * `words`: the owner's own, as they wrote them (never what they attached, nor what goes with them): what is sorted.
+   * `chosen`: the role is one hired for this, so its models may be elsewhere though this request's own first is on this
+   * machine; unchosen, words for a model here stay here. A request held to a model, or to a list of them (sensitive mode, an
+   * agent's own), has no quick model before it.
    */
-  front?: { role: string; words: string };
+  front?: { role: string; words: string; chosen?: boolean };
   /** Told how the turn goes, in times and counts (turn-meter.ts): each model call's, and each tool's. */
   meter?: TurnMeter;
 }
@@ -188,7 +191,7 @@ export interface ChatTools {
   /** The tool's title and a short, safe summary of the arguments, for the user's view. */
   describe(call: ToolCall): { title: string; input: string };
   /** A result may carry pictures: models that see get them, the rest their descriptions. */
-  run(call: ToolCall, signal?: AbortSignal): Promise<{ content: string; isError?: boolean; summary: string; images?: ToolImage[] }>;
+  run(call: ToolCall, signal?: AbortSignal): Promise<{ content: string; isError?: boolean; summary: string; images?: ToolImage[]; private?: boolean }>;
   /**
    * Whether running this call only looks (it changes nothing, so a model that takes an answer over may run
    * it again). Absent, or false: it may change something, and is never run twice for one answer.
@@ -460,8 +463,15 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
   const context = besides ? req.context : [req.context, req.beside].filter(Boolean).join("\n\n") || undefined;
   // The quick models that may answer first, then this request's own. (One you named: never whatever a runtime happens to
   // serve first, which is for chores; nor a coding plan's.)
-  const front = req.front;
-  const named = front ? roleModels(ctx.store, front.role).filter((ref) => !ref.endsWith("/*") && !onPlan(ref)) : [];
+  const front = req.model || req.models?.length || req.coding ? undefined : req.front;
+  const here = (ref: string): boolean | null => {
+    const slash = ref.indexOf("/");
+    const provider = slash > 0 ? resolveProvider(ctx.store, ctx.vault, ref.slice(0, slash)) : null;
+    return provider && (provider.local || provider.apiKey) ? provider.local === true : null;
+  };
+  // Words for a model on this machine stay on it: unless one elsewhere was hired to answer first, only one here does.
+  const stays = front && !front.chosen ? candidates.map(here).find((x) => x !== null) === true : false;
+  const named = front ? roleModels(ctx.store, front.role).filter((ref) => !ref.endsWith("/*") && !onPlan(ref) && (!stays || here(ref) === true)) : [];
   // (The request's own first model hired to answer first: it answers everything itself.)
   const quick = named[0] && candidates[0] && sameModel(named[0], candidates[0]) ? [] : named;
   /** What a quick model began, for the one that goes on with it; and that one was asked (no other quick model is). */
@@ -737,8 +747,9 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
         }
         if (round > MAX_TOOL_ROUNDS) throw new Error(`stopped after ${MAX_TOOL_ROUNDS} rounds of tools without an answer`);
         emitted = true;
-        /** What a quick model's calls of this round did, each in its tool's own line. */
+        /** What a quick model's calls of this round did, each in its tool's own line; and something private came of one. */
         const done: string[] = [];
+        let secret = false;
         const outcomes: ToolOutcome[] = [];
         for (let next = 0; next < calls.length; ) {
           // Calls that only look run together; one that may change something, alone and in its place. (The same call asked
@@ -792,6 +803,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             if (first) {
               begun.did.push({ name: call.name, input: call.input, content: outcome.content, isError: outcome.isError === true });
               if (!outcome.isError && tools!.keeps?.(call)) done.push(outcome.summary);
+              secret ||= "private" in outcome && outcome.private === true;
             }
             outcomes[at] = { id: call.id, content: outcome.content, ...(outcome.isError ? { isError: true } : {}), ...(outcome.images?.length ? { images: outcome.images } : {}) };
           }
@@ -806,6 +818,8 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             yield { type: "text", text: line };
             throw new HandOver();
           }
+          // What a private connector holds is the owner's own models' to be given, never a quick one's.
+          if (secret) throw new HandOver();
         }
         conversation.answer(outcomes);
         resumed = spoke;

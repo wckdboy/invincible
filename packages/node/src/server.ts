@@ -2416,7 +2416,11 @@ export function createApp(ctx: AppContext) {
         // runs in its own scope (tool-calls.ts): how it's going comes into this turn, and it may be stopped alone.
         const tools = chatTools(toolsIn(agent, kept), noting(inProcess(agent, signal), waits, { conversation: kept?.id ?? null, by: byOf(p), zone }), explain, {
           few: true,
-          reads: (connector, tool) => installedConnector(ctx.store, connector)?.tools[tool]?.class === "read",
+          // (A quick model reads what isn't private: what a private connector holds goes to your own choice of model alone.)
+          reads: (connector, tool) => {
+            const manifest = installedConnector(ctx.store, connector);
+            return manifest !== null && manifest.private !== true && manifest.tools[tool]?.class === "read";
+          },
           ...(project ? { tag: `project:${project.id}` } : {}),
           ...(opts.held ? { held: opts.held } : {}),
           calls,
@@ -2483,7 +2487,7 @@ export function createApp(ctx: AppContext) {
             }
           }
           // What your messages carry is read now, as the model is given them (uploads.ts).
-          for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(messages, ctx.uploads), tools, context, beside, signal, steering, meter, ...(quickFirst ? { front: { role: choreRole(ctx.store, "chat"), words: asked.content } } : {}) }))) {
+          for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(messages, ctx.uploads), tools, context, beside, signal, steering, meter, ...(quickFirst ? { front: { role: choreRole(ctx.store, "chat"), words: asked.content, chosen: choreRole(ctx.store, "chat") === "chat" } } : {}) }))) {
             keepStep(shown, event);
             if (event.type === "done") state = "done";
             else if (event.type === "error" && !signal.aborted) state = "error";

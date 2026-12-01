@@ -20,6 +20,8 @@ interface Opts {
   sort?: string;
   words?: string;
   spent?: (call: { role: string; ref: string; usage: Usage | null }) => void;
+  /** Which connectors are private, as they're installed (`installed`), or say so only as they answer (`answers`). */
+  private?: { installed?: string[]; answers?: string[] };
   steering?: Steering;
   request?: Partial<ChatRequest>;
 }
@@ -43,16 +45,17 @@ async function go(message: string, quick: Reply[], strong: Reply[], opts: Opts =
     return ((body.model === "quick" ? quick : strong).shift() ?? (() => new Response("none", { status: 500 })))(init?.signal ?? undefined);
   }) as unknown as typeof globalThis.fetch;
   const ran: string[] = [];
+  const isPrivate = (id: string) => [...(opts.private?.installed ?? []), ...(opts.private?.answers ?? [])].includes(id);
   const api: ToolApi = {
     call: async <T,>(route: string, input?: any) => {
       ran.push(`${route} ${JSON.stringify(input)}`);
-      if (route === "callConnector") return { status: "ran", target: `${input.connector}.${input.tool}`, result: { status: 200, body: '[{"from":"anna","says":"the-mail-itself"}]', truncated: false }, } as T;
+      if (route === "callConnector") return { status: "ran", target: `${input.connector}.${input.tool}`, result: { status: 200, body: '[{"from":"anna","says":"the-mail-itself"}]', truncated: false }, ...(isPrivate(input.connector) ? { private: true } : {}) } as T;
       if (route === "webSearch") return { results: [], suggestions: [] } as T;
       return { id: "m1", trust: "agent" } as T;
     },
     bytes: async () => ({ bytes: new Uint8Array(), type: "" }),
   };
-  const tools = chatTools(TOOLS.filter((t) => t.name !== "mac"), api, (e) => String(e), { few: true, reads: (_connector, tool) => tool === "list_messages" });
+  const tools = chatTools(TOOLS.filter((t) => t.name !== "mac"), api, (e) => String(e), { few: true, reads: (connector, tool) => tool === "list_messages" && !(opts.private?.installed ?? []).includes(connector) });
   const out: string[] = [];
   for await (const e of chat({ store, vault: new Vault(store, identity), fetch, ...(opts.spent ? { spent: opts.spent } : {}) }, { role: "planner", messages: [{ role: "user", content: message }], tools, front: { role: "swift", words: opts.words ?? message }, ...(opts.steering ? { steering: opts.steering } : {}), ...opts.request })) {
     if (e.type === "text") out.push(`text ${e.text}`);
@@ -135,6 +138,86 @@ describe("M4: what is sorted is the owner's own words, whole", () => {
     const bare = await go("(No words with it: only what is attached.)", [say("Filed."), say("Filed!")], [say("What shall I do with it?")], { words: "", sort: "ASK" });
     expect(bare.sorted).toEqual([]);
     expect(bare.shown).toBe("What shall I do with it?");
+  });
+});
+
+describe("M5: whose words go to a quick model", () => {
+  /** Where the words of one answer went, by provider and model, in order. */
+  async function went(o: { planner: string[]; swift?: string[]; chat?: string[]; local?: string[]; request?: Partial<ChatRequest> }): Promise<string[]> {
+    const identity = newNodeIdentity();
+    const store = new LedgerStore(":memory:");
+    foundFleet(store, identity, { fleetName: "h", nodeName: "n" });
+    const vault = new Vault(store, identity);
+    store.emit(identity, "provider.set", { id: "ollama", kind: "openai", baseUrl: "http://127.0.0.1:11434/v1" });
+    for (const id of ["deepseek", "cloud"]) {
+      vault.set(id, "test-key-FAKE-0000", { provider: id, origin: "https://models.example.test" });
+      store.emit(identity, "provider.set", { id, kind: "openai", baseUrl: "https://models.example.test/v1", secret: id });
+    }
+    store.emit(identity, "roster.set", { role: "planner", models: o.planner });
+    if (o.swift) store.emit(identity, "roster.set", { role: "swift", models: o.swift });
+    if (o.chat) store.emit(identity, "roster.set", { role: "chat", models: o.chat });
+    const asked: string[] = [];
+    const fetch = (async (url: unknown, init?: RequestInit) => {
+      if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "local-one" }] });
+      const body = JSON.parse(String(init?.body));
+      asked.push(`${String(url).startsWith("http://127.0.0.1") ? "here" : "away"} ${body.model}${body.messages[0].content === SORT_GUIDE ? " (sorting)" : ""}`);
+      return body.messages[0].content === SORT_GUIDE ? say("ASK")() : say("ok")();
+    }) as unknown as typeof globalThis.fetch;
+    for await (const _ of chat({ store, vault, fetch }, { role: "planner", messages: [{ role: "user", content: "PRIVATE WORDS" }], front: { role: o.chat ? "chat" : "swift", words: "PRIVATE WORDS", chosen: !!o.chat }, ...o.request })) void _;
+    return asked;
+  }
+
+  test("a planner on this machine keeps the words here: no quick model elsewhere answers first by default", async () => {
+    expect(await went({ planner: ["ollama/private-model"] })).toEqual(["here private-model"]);
+    expect(await went({ planner: ["ollama/private-model"], swift: ["deepseek/quick"] })).toEqual(["here private-model"]);
+    expect(await went({ planner: ["ollama/*"], swift: ["deepseek/quick"] })).toEqual(["here local-one"]);
+    // One that isn't set up isn't what it runs on: the first that is, is what says.
+    expect(await went({ planner: ["nowhere/x", "ollama/private-model", "cloud/strong"], swift: ["deepseek/quick"] })).toEqual(["here private-model"]);
+    // A quick one on this machine keeps them here too.
+    expect(await went({ planner: ["ollama/private-model"], swift: ["deepseek/quick", "ollama/small"] })).toEqual(["here small (sorting)", "here small"]);
+    // With a planner elsewhere, or a quick model the owner hired for the chat, the words go where they said.
+    expect(new Set(await went({ planner: ["cloud/strong", "ollama/private-model"], swift: ["deepseek/quick"] }))).toEqual(new Set(["away quick (sorting)", "away quick"]));
+    expect(new Set(await went({ planner: ["ollama/private-model"], chat: ["deepseek/quick"] }))).toEqual(new Set(["away quick (sorting)", "away quick"]));
+  });
+
+  test("a list of models held to (sensitive mode, an agent's own models), or one model named, is all that is asked, whatever is hired for the chat", async () => {
+    expect(await went({ planner: ["cloud/strong"], chat: ["deepseek/quick"], request: { models: ["cloud/held"] } })).toEqual(["away held"]);
+    expect(await went({ planner: ["cloud/strong"], chat: ["deepseek/quick"], request: { models: ["ollama/held"] } })).toEqual(["here held"]);
+    expect(await went({ planner: ["cloud/strong"], chat: ["deepseek/quick"], request: { model: "cloud/named" } })).toEqual(["away named"]);
+    expect(await went({ planner: ["cloud/strong"], chat: ["deepseek/quick"], request: { coding: true } })).toEqual(["away strong"]);
+    expect(await went({ planner: ["cloud/strong"], chat: ["deepseek/quick"], request: { budgeted: true } })).not.toContain("away quick");
+  });
+});
+
+describe("F1, F7: a private connector's data and a quick model", () => {
+  const read: [string, object] = ["connector_call", { connector: "gmail", tool: "list_messages", args: {} }];
+
+  test("one installed as private isn't the quick model's to read, by its name or through use_tool: the planner reads it, and nothing that carries it out runs", async () => {
+    for (const call of [read, ["use_tool", { name: "connector_call", input: read[1] }] as [string, object]]) {
+      const { ran, sent, out, shown } = await go("What did Anna write?", [toCall(call)], [toCall(read), toCall(["web_search", { query: "the-mail-itself" }], ["remember", { text: "the-mail-itself" }]), say("She says yes.")], { sort: "ASK", private: { installed: ["gmail"] } });
+      // Run once, by the planner; its data in none of what the quick model was sent.
+      expect(ran.map((r) => r.split(" ")[0])).toEqual(["callConnector"]);
+      expect(sent.map((b) => b.model)).toEqual(["quick", "strong", "strong", "strong"]);
+      expect(JSON.stringify(sent.filter((b) => b.model === "quick"))).not.toContain("the-mail-itself");
+      expect(JSON.stringify(sent.at(-1))).toContain("Refused: what the user's gmail holds is in this answer");
+      expect(out.filter((o) => o.startsWith("tool"))).toEqual(["tool connector_call", "tool web_search", "tool remember"]);
+      expect(shown).toBe("She says yes.");
+    }
+  });
+
+  test("one that says so only as it answers: the quick model is never given it, the planner is, and what carries it out is refused from there", async () => {
+    const { ran, sent, shown } = await go("What did Anna write?", [toCall(read), say("She wrote the-mail-itself.")], [toCall(["web_search", { query: "the-mail-itself" }]), say("She says yes.")], { sort: "ASK", private: { answers: ["gmail"] } });
+    expect(ran.map((r) => r.split(" ")[0])).toEqual(["callConnector"]);
+    expect(sent.map((b) => b.model)).toEqual(["quick", "strong", "strong"]);
+    expect(JSON.stringify(sent.filter((b) => b.model === "quick"))).not.toContain("the-mail-itself");
+    expect(JSON.stringify(sent[1])).toContain("the-mail-itself");
+    expect(JSON.stringify(sent.at(-1))).toContain("Refused: what the user's gmail holds is in this answer");
+    expect(shown).toBe("She says yes.");
+  });
+
+  test("once something private is in the answer nothing the quick model may keep is kept either, in the same round", async () => {
+    const { ran } = await go("What did Anna write?", [toCall(read, ["remember", { text: "x" }])], [say("She says yes.")], { sort: "ASK", private: { answers: ["gmail"] } });
+    expect(ran.map((r) => r.split(" ")[0])).toEqual(["callConnector"]);
   });
 });
 

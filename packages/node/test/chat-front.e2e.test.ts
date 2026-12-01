@@ -164,6 +164,14 @@ describe("your message is answered first by a quick model", () => {
     expect(sorted).toEqual([]);
   });
 
+  test("a private connector's read is the planner's, as it is installed", async () => {
+    daemon.store.emit(daemon.identity, "connector.set", { id: "letters", manifest: { id: "letters", label: "Letters", origin: "https://letters.example.test", private: true, mcp: { path: "/mcp" }, tools: { find: { remote: "find", description: "Find.", params: {}, class: "read", schema: "x".repeat(43) } } } });
+    script = { quick: [toCall("connector_call", { connector: "letters", tool: "find" })], strong: [say("Let me look.")] };
+    const events = await ask("What did Anna write?");
+    expect(asked()).toEqual(["quick", "strong"]);
+    expect(events.some((e) => e.type === "tool")).toBe(false);
+  });
+
   test("it looks for itself, and keeps what you tell it", async () => {
     script = { quick: [toCall("recall", { query: "harbour" }), toCall("remember", { text: "The harbour opens at nine." }), say("Kept.")] };
     const events = await ask("The harbour opens at nine: remember it.");
@@ -224,6 +232,21 @@ describe("your message is answered first by a quick model", () => {
     for (let i = 0; i < 200 && (daemon.turns.running().length || bodies.length === 0); i++) await Bun.sleep(10);
     expect(asked()).toEqual(["strong"]);
   });
+
+  test("with a planner on this machine, no quick model elsewhere is asked; one hired for the chat is, as it was hired", async () => {
+    expect((await call("setSecret", { name: "away", value: "test-away-key-FAKE-0000", provider: "away", baseUrl: "https://192.0.2.1/v1" })).status).toBe(200);
+    await call("setProvider", { id: "away", kind: "openai", baseUrl: "https://192.0.2.1/v1", secret: "away" });
+    const models = async (): Promise<string[]> => ((await (await call("chatFeel", { limit: 1 })).json()) as ChatFeelView).turns[0]!.calls.map((c) => c.model);
+    await call("setRoster", { role: "swift", models: ["away/quick"] });
+    await ask("Good morning.");
+    expect(await models()).toEqual(["deepseek/strong"]);
+    // (Hired, it is asked first; there is nobody at that address, so the planner's answers.)
+    await call("setRoster", { role: "chat", models: ["away/quick"] });
+    await ask("Good morning.");
+    expect(await models()).toEqual(["away/quick", "deepseek/strong"]);
+    await call("setRoster", { role: "chat", models: [] });
+    await call("setRoster", { role: "swift", models: ["deepseek/quick"] });
+  }, 20_000);
 
   test("a swift role whose model can't answer leaves the answer the planner's, and says nothing of it", async () => {
     await call("setRoster", { role: "swift", models: ["ollama/*", "nowhere/quick"] });
