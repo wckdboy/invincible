@@ -143,7 +143,7 @@ describe("your message is answered first by a quick model", () => {
     // Kept by it, the node says so, in the tool's own line; the planner's has nothing to add, and the answer is that line.
     script = { quick: [toCall("remember", { text: "The ferry leaves at ten." }), say("Kept: the ferry, and sent.")], strong: [() => new Response(`${frame({ choices: [{ delta: {}, finish_reason: "stop" }] })}data: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } })] };
     const ferry = await ask("Remember the ferry leaves at ten.", { save: true });
-    expect(textOf(ferry)).toBe("Remembered as agent. Every node will have it within seconds.");
+    expect(textOf(ferry)).toBe("Kept in memory.");
     expect(ferry.at(-1)).toEqual({ type: "done", ref: "deepseek/strong" });
     const { turns } = (await (await call("chatFeel", { limit: 1 })).json()) as ChatFeelView;
     expect(turns[0]).toMatchObject({ state: "done" });
@@ -173,9 +173,10 @@ describe("your message is answered first by a quick model", () => {
   });
 
   test("it looks for itself, and keeps what you tell it", async () => {
-    script = { quick: [toCall("recall", { query: "harbour" }), toCall("remember", { text: "The harbour opens at nine." }), say("Kept.")] };
+    script = { quick: [toCall("recall", { query: "harbour" }), toCall("remember", { text: "The harbour opens at nine." })], strong: [say("It does.")] };
     const events = await ask("The harbour opens at nine: remember it.");
-    expect(asked()).toEqual(["quick", "quick", "quick"]);
+    expect(asked()).toEqual(["quick", "quick", "strong"]);
+    expect(textOf(events)).toBe("Kept in memory.\n\nIt does.");
     expect(events.filter((e) => e.type === "tool_result").map((e) => (e.type === "tool_result" ? [e.name, e.ok] : []))).toEqual([["recall", true], ["remember", true]]);
     expect(daemon.store.recall("harbour nine", 5).map((m) => [m.text, m.trust])).toContainEqual(["The harbour opens at nine.", "agent"]);
   });

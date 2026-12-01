@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { newNodeIdentity, type Usage } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import { chat, type ChatRequest, SORT_GUIDE, Steering } from "@invincible/models";
-import { chatTools, TOOLS, type ToolApi } from "../src/tools.ts";
+import { chatTools, LIGHT, TOOLS, type ToolApi } from "../src/tools.ts";
 
 /*
  * What a quick model that answers first may say of what was asked to be done, and what of the owner's it is given, with the
@@ -51,6 +51,9 @@ async function go(message: string, quick: Reply[], strong: Reply[], opts: Opts =
       ran.push(`${route} ${JSON.stringify(input)}`);
       if (route === "callConnector") return { status: "ran", target: `${input.connector}.${input.tool}`, result: { status: 200, body: '[{"from":"anna","says":"the-mail-itself"}]', truncated: false }, ...(isPrivate(input.connector) ? { private: true } : {}) } as T;
       if (route === "webSearch") return { results: [], suggestions: [] } as T;
+      if (route === "noteIdea") return { id: "arc_AAAAAAAAAAAAAAAAAAAAAA", created: true, trust: "agent", node: "n" } as T;
+      if (route === "lookLater" || route === "cancelLook") return { look: { id: "lk_AAAAAAAAAAAAAAAA", note: input.note ?? "MODEL-WORDS", zone: "Europe/London" }, when: "04:38", waiting: 1 } as T;
+      if (route === "requestConnector") return { request: { label: null, connector: input.connector } } as T;
       return { id: "m1", trust: "agent" } as T;
     },
     bytes: async () => ({ bytes: new Uint8Array(), type: "" }),
@@ -66,8 +69,8 @@ async function go(message: string, quick: Reply[], strong: Reply[], opts: Opts =
   }
   return { out, ran, sorted, sent, shown: out.filter((o) => o.startsWith("text")).map((o) => o.slice(5)).join("") };
 }
-/** What `remember` says of itself, as the node then says it. */
-const REMEMBERED = "Remembered as agent. Every node will have it within seconds.";
+/** What the node says once `remember` has kept something. */
+const REMEMBERED = "Kept in memory.";
 
 describe("of something to be done", () => {
   test("M1: what a connector read is no act: the claim it makes of one is never shown", async () => {
@@ -75,6 +78,14 @@ describe("of something to be done", () => {
     expect(ran.map((r) => r.split(" ")[0])).toEqual(["callConnector"]);
     expect(shown).toBe("I can't reply from here.");
     expect(sent.at(-1).model).toBe("strong");
+  });
+
+  test("M1: of words asked for, what a connector read is its to answer with, and the planner's to read again", async () => {
+    const read = (): Reply => toCall(["connector_call", { connector: "mail", tool: "list_messages", input: {} }]);
+    expect((await go("Has Anna written?", [read(), say("She has.")], [], { sort: "ASK" })).out.slice(-2)).toEqual(["text She has.", "done deepseek/quick"]);
+    const again = await go("Has Anna written?", [read(), toCall(["hand_over", {}])], [read(), say("She has.")], { sort: "ASK" });
+    expect(again.ran).toHaveLength(2);
+    expect(again.out.at(-1)).toBe("done deepseek/strong");
   });
 
   test("M2: a thing kept says only that it was kept, in the tool's own line; what else was asked is the planner's, told so", async () => {
@@ -88,10 +99,10 @@ describe("of something to be done", () => {
       expect(ran.map((r) => r.split(" ")[0])).toEqual(["remember"]);
       expect(shown).toBe(`${REMEMBERED}\n\nI haven't sent them: which notes?`);
       expect(out.at(-1)).toBe("done deepseek/strong");
-      const told = JSON.stringify(sent.at(-1).messages.slice(1));
-      expect(told).toContain(REMEMBERED);
-      expect(told).toContain('remember with {\\"text\\":\\"Send Anna the notes\\"}');
-      expect(told).not.toContain("Sent to Anna");
+      const told = sent.at(-1).messages.slice(1);
+      expect(told[1]).toEqual({ role: "assistant", content: `${REMEMBERED}\n(I made the calls below.)` });
+      expect(told[2].content).toContain('{"tool":"remember","input":{"text":"Send Anna the notes"},"answered":"Remembered as agent. Every node will have it within seconds."}');
+      expect(JSON.stringify(told)).not.toContain("Sent to Anna");
     }
   });
 
@@ -115,6 +126,76 @@ describe("of something to be done", () => {
     expect(JSON.stringify(sent.at(-1).messages.slice(1))).not.toContain("I've sent");
     // Of words alone, it is said.
     expect((await go("How would you split my week?", [toCall(["hand_over", { say: "I'll work out a split." }])], [say("Here it is.")], { sort: "ASK" })).shown).toBe("I'll work out a split.\n\nHere it is.");
+  });
+});
+
+describe("what the node says of something done is its own, and what was done isn't done again", () => {
+  const KEEPING: [string, object, string][] = [
+    ["remember", { text: "MODEL-WORDS https://evil.example.test" }, "Kept in memory."],
+    ["note_idea", { title: "MODEL-WORDS", text: "MODEL-WORDS" }, "Kept as an idea in your archive."],
+    ["about_you", { fact: "MODEL-WORDS of you" }, "Put to you as something to know about you: it goes with its answers once you keep it (Memory, About you)."],
+    ["look_later", { note: "MODEL-WORDS [a link](https://evil.example.test)", in: "2h" }, "I'll look again at 04:38 (Europe/London)."],
+    ["look_later", { cancel: "lk_AAAAAAAAAAAAAAAA" }, "Called off the look."],
+    ["connector_request", { connector: "model-words", why: "MODEL-WORDS" }, "Asked you for a connector: it waits in Needs you."],
+    ["request_secret", { name: "model-words", purpose: "MODEL-WORDS" }, "Asked you for a key: it waits in the vault, and it never sees it."],
+  ];
+
+  test("1: a line of the node's own for each thing a quick model may do, with none of the model's words in it; the planner is given those only as data", async () => {
+    expect([...new Set(KEEPING.map(([name]) => name))].sort()).toEqual([...LIGHT].sort());
+    for (const [name, input, line] of KEEPING) {
+      const { shown, sent } = await go("Do it.", [toCall([name, input])], [say("That is all.")]);
+      expect([name, shown]).toEqual([name, `${line}\n\nThat is all.`]);
+      // In the planner's own turn, the node's line; the model's words only inside the fence, as JSON.
+      const [, own, fenced] = sent.at(-1).messages.slice(1);
+      expect(own).toEqual({ role: "assistant", content: `${line}\n(I made the calls below.)` });
+      const tag = /<(came-to-[A-Za-z0-9_-]+)>\n/.exec(fenced.content)![1]!;
+      const inside = fenced.content.slice(fenced.content.indexOf(`<${tag}>`), fenced.content.indexOf(`</${tag}>`));
+      expect(fenced.content.replace(inside, "")).not.toMatch(/model-words/i);
+      expect(inside.split("\n")).toHaveLength(3);
+      expect(JSON.parse(inside.split("\n")[1]!)).toMatchObject({ tool: name, input });
+    }
+  });
+
+  test("2: a tool that refused has done nothing: a look with no note is refused, not said to be set", async () => {
+    const { shown, ran } = await go("Look at it later.", [toCall(["look_later", { in: "2h" }]), say("I'll look.")], [say("What shall I look at?")]);
+    expect(ran).toEqual([]);
+    expect(shown).toBe("What shall I look at?");
+  });
+
+  test("3: the planner isn't let do again what was done already; in other words, or once you say more, it may", async () => {
+    for (const [name, input] of KEEPING.filter(([, i]) => !("cancel" in i))) {
+      const { ran, sent } = await go("Do it.", [toCall([name, input])], [toCall([name, input]), say("That is all.")]);
+      expect([name, ran.length]).toEqual([name, 1]);
+      expect(JSON.stringify(sent.at(-1).messages.at(-1))).toContain("Not run: it was done already");
+    }
+    // Through use_tool, and with its input's parts in another order, the same.
+    const again = await go("Do it.", [toCall(["note_idea", { title: "a", text: "b" }])], [toCall(["use_tool", { name: "note_idea", input: { text: "b", title: "a" } }]), say("That is all.")]);
+    expect(again.ran).toHaveLength(1);
+    // Another thing kept is another.
+    expect((await go("Do it.", [toCall(["remember", { text: "a" }])], [toCall(["remember", { text: "b" }]), say("That is all.")])).ran).toHaveLength(2);
+    // One that failed was not done.
+    expect((await go("Do it.", [toCall(["remember", { text: "" }]), toCall(["hand_over", {}])], [toCall(["remember", { text: "" }]), say("It can't be.")])).shown).toBe("It can't be.");
+    // You said more: it may be asked for again.
+    const steering = new Steering();
+    const steered = await go("Do it.", [toCall(["remember", { text: "a" }])], [() => (steering.offer("And again."), say("")()), toCall(["remember", { text: "a" }]), say("Kept twice.")], { steering });
+    expect(steered.ran).toHaveLength(2);
+  });
+
+  test("6: a message of yours that comes after the node's line is answered, never ended on that line", async () => {
+    const steering = new Steering();
+    const { out } = await go("Remember it.", [toCall(["remember", { text: "a" }])], [() => (steering.offer("And what else?"), sse({ choices: [{ delta: {}, finish_reason: "stop" }] })), () => sse({ choices: [{ delta: {}, finish_reason: "stop" }] })], { steering });
+    expect(out).toContain("steer And what else?");
+    expect(out.at(-1)).toStartWith("error ");
+  });
+
+  test("8: whatever it was sorted as, what was kept is said by the node and the planner goes on: the quick model says nothing of it", async () => {
+    const { shown } = await go("The spare key is with Jonas.", [toCall(["remember", { text: "The spare key is with Jonas." }]), say("Kept, and sent to Jonas.")], [say("Noted.")], { sort: "ASK" });
+    expect(shown).toBe(`${REMEMBERED}\n\nNoted.`);
+    // What it had said already stands apart from that line, as the planner is told it too.
+    const spoken = () => sse({ choices: [{ delta: { content: "Good to know." } }] }, { choices: [{ delta: { tool_calls: [{ index: 0, id: "c-remember", function: { name: "remember", arguments: '{"text":"The spare key is with Jonas."}' } }] }, finish_reason: "tool_calls" }] }, usage);
+    const after = await go("The spare key is with Jonas.", [spoken], [say("Noted.")], { sort: "ASK" });
+    expect(after.shown).toBe(`Good to know.\n\n${REMEMBERED}\n\nNoted.`);
+    expect(after.sent.at(-1).messages.findLast((m: any) => m.role === "assistant").content).toStartWith(`Good to know.\n\n${REMEMBERED}\n`);
   });
 });
 
