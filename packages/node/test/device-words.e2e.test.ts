@@ -58,7 +58,7 @@ let letGo: (() => void) | null = null;
 /** A tool used once, by the word a message says; and what came of it. */
 const use = new Map<string, { name: string; input: object }>();
 const came = new Map<string, string>();
-/** Whoever is told to open one opens an issue, once, by the title it was told last; told to tell someone, it does; told to wait, it waits. */
+/** Whoever is told to open one opens an issue, by the title it was told last; told to tell someone, it does, and what it says to another itself it isn't told; told to wait, it waits. */
 const model = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request) => {
   const { model: asked, messages, tools } = (await request.json()) as { model: string; messages: { role: string; content: unknown }[]; tools?: { function: { name: string; description?: string } }[] };
   if (messages[0]!.content === SORT_GUIDE) return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: sorting } }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
@@ -77,13 +77,14 @@ const model = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request)
   }
   if (said.includes("wait for me") && !said.includes("steered in") && letGo === null) await new Promise<void>((resolve) => (letGo = resolve));
   const told = /tell grace to ([\w ]+)/.exec(said)?.[1];
+  const own = title !== undefined && ["Ada", "Grace"].some((name) => said.includes(`You are ${name}`) && new RegExp(`"speakerName":"${name}","text":"[^"]*open the issue ${title}\\b`).test(String(messages[1]?.content)));
   const opens = { connector: "github", tool: "issue.create", args: { owner: "lin-example", repo: "notes", title: title ?? "" }, why: "You asked." };
   // (A quick model that answers first tries the same, whatever it was offered; a call it may not run is handed over.)
   if (asked === "quick" && title && !done) {
     const [name, input] = quickly === "used" ? ["use_tool", { name: "connector_call", input: opens }] : ["connector_call", opens];
     return new Response(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_q", function: { name, arguments: JSON.stringify(input) } }] }, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
   }
-  const delta = told && title && told.includes(title) && !done && tools?.some((tool) => tool.function.name === "message_agent") && said.includes("You are Ada") ? { tool_calls: [{ index: 0, id: "call_2", function: { name: "message_agent", arguments: JSON.stringify({ to: "grace", text: `Please ${told}` }) } }] } : title && may && !done ? { tool_calls: [{ index: 0, id: "call_1", function: { name: "connector_call", arguments: JSON.stringify(opens) } }] } : { content: "Done." };
+  const delta = told && title && told.includes(title) && !done && tools?.some((tool) => tool.function.name === "message_agent") && said.includes("You are Ada") ? { tool_calls: [{ index: 0, id: "call_2", function: { name: "message_agent", arguments: JSON.stringify({ to: "grace", text: `Please ${told}` }) } }] } : title && may && !done && !own ? { tool_calls: [{ index: 0, id: "call_1", function: { name: "connector_call", arguments: JSON.stringify(opens) } }] } : { content: "Done." };
   return new Response(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
 } });
 
@@ -241,9 +242,11 @@ describe("through a device others speak through", () => {
   test("an agent that hands those words to another makes them no one else's", async () => {
     const { room } = await server.api<{ room: TeamRoom }>("directAgent", { id: "ada" });
     await post(server, room.id, "tell grace to open the issue Theta");
-    const asked = await until(() => action("Theta"));
+    await until(() => action("Theta"));
     await settled();
-    expect([asked.by, (await action("Theta"))!.state, opened]).toEqual([expect.stringMatching(/\.grace$/), "waiting", []]);
+    // All of them hers: the two answer each other in the room between them, and she may be told more than once.
+    const asked = (await admin<{ actions: ActionView[] }>("actions")).actions.filter((one) => one.args.title === "Theta");
+    expect([[...new Set(asked.map((one) => `${one.by.split(".").at(-1)} ${one.state}`))], opened]).toEqual([["grace waiting"], []]);
   }, 30_000);
 
   test("in a chat begun there your agent may not lead the others, whoever goes on in it; in yours it may", async () => {
