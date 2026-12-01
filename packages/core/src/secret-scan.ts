@@ -323,7 +323,8 @@ function lineCut(text: string, from: number): number {
     return at;
   };
   for (let cut = from; ; ) {
-    if (text[cut - 2] === "\\") {
+    // (Its end is CRLF as well as a newline: as it is shown, a literal goes on past either.)
+    if (text[cut - 2] === "\\" || (text[cut - 2] === "\r" && text[cut - 3] === "\\")) {
       cut = text.lastIndexOf("\n", cut - 2) + 1;
       continue;
     }
@@ -435,10 +436,13 @@ function outside(some: readonly SecretFinding[], others: readonly SecretFinding[
   });
 }
 
-/** What was found in two readings of a text: each, but one within another of its kind. */
+/** What begins together in one reading's order: the keys known by name (as they are listed), an assignment, a token. */
+const ORDER = new Map([...PATTERNS.map(([kind]) => kind), "password assignment", "high-entropy token"].map((kind, at) => [kind, at]));
+
+/** What was found in two readings of a text: each, but one within another of its kind, in the order one reading says them. */
 function both(written: readonly SecretFinding[], shown: readonly SecretFinding[]): SecretFinding[] {
   const others = outside(shown, written);
-  return [...outside(written, others), ...others].sort((a, b) => a.index - b.index || b.length - a.length);
+  return [...outside(written, others), ...others].sort((a, b) => a.index - b.index || ORDER.get(a.kind)! - ORDER.get(b.kind)! || b.length - a.length);
 }
 
 /**

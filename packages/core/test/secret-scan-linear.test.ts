@@ -110,13 +110,17 @@ function foundShown(text: string, opts: ScanOptions = {}): SecretFinding[] {
   const tokens = placed(tokensIn(parted.text, opts), parted.from).filter((f) => !said.some((o) => o.index < f.index + f.length && f.index < o.index + o.length));
   return [...said, ...tokens].sort((a, b) => a.index - b.index);
 }
+/** In order of where they are; of those that begin together, as the scan of before says them: a key known by name (as its own list has them), an assignment, a token. */
+const LISTED = ["Anthropic API key", "OrcaRouter API key", "OpenRouter API key", "API key (sk-…)", "Zhipu / Z.ai API key", "Xiaomi MiMo Token Plan key", "GitHub token", "AWS access key", "Google API key", "Google OAuth access token", "Google OAuth refresh token", "Slack token", "Hugging Face token", "private key", "Invincible gateway token", "Invincible admin token", "Invincible invite"];
+const listed = (kind: string): number => (kind === TOKEN ? 1_000 : kind === "password assignment" ? 999 : LISTED.indexOf(kind));
+const inOrder = (a: SecretFinding, b: SecretFinding): number => a.index - b.index || listed(a.kind) - listed(b.kind) || b.length - a.length;
 /** What the scan of before finds in a text as it is written and as it is shown: each, but one within another of its kind. */
 function bothWays(text: string, opts: ScanOptions = {}): SecretFinding[] {
   const written = before.findSecrets(text, opts);
   if (!hides(text)) return written;
   const inside = (f: SecretFinding, others: SecretFinding[]) => others.some((o) => o.kind === f.kind && o.index <= f.index && f.index + f.length <= o.index + o.length);
   const more = foundShown(text, opts).filter((f) => !inside(f, written));
-  return [...written.filter((f) => !inside(f, more)), ...more].sort((a, b) => a.index - b.index || b.length - a.length);
+  return [...written.filter((f) => !inside(f, more)), ...more].sort(inOrder);
 }
 /** Whether two characters of a text may be drawn as one after the other where something is between them: what is never drawn, or a carriage return alone. */
 const runs = (text: string): boolean => hides(text.replace(/\u0085/g, "")) || /\r(?!\n)/.test(text);
@@ -411,7 +415,7 @@ describe("a literal may go on past its line's end (a backslash before the newlin
 
   test("across the limit's cut, as it is shown: what is never drawn before a line's end leaves nothing half read", () => {
     const key = `sk-ant-${"FAKE".repeat(8)}`;
-    for (const end of ['token=process.env.X || "FAKEfirstline\\\u200b\nhunter2hunter2"\n', "to\u200bken:\u200b\n\u200b\nhunter2hunter2\n", "\"x-access\u200b-key\"\u200b\n:\n 'hunter2 and more'\n", `${[...key].join("\u200b")}\n`, `words of it ${key} token=process.env.X || "FAKEfirstline\\\u200b\nhunter2hunter2"\n`]) {
+    for (const end of ['token=process.env.X || "FAKEfirstline\\\u200b\nhunter2hunter2"\n', "token=process.env.X || \"FAKEfirstline\\\r\nhunter2hunter2\"\u200b\n", "token=process.env.X || \"FAKEfirstline\\\r\n\\\r\nhunter2\\\r\nhunter2\"\u200b\n", "to\u200bken:\u200b\n\u200b\nhunter2hunter2\n", "\"x-access\u200b-key\"\u200b\n:\n 'hunter2 and more'\n", `${[...key].join("\u200b")}\n`, `words of it ${key} token=process.env.X || "FAKEfirstline\\\u200b\nhunter2hunter2"\n`]) {
       for (let back = 1; back <= end.length; back += 7) {
         const it = `${"\n".repeat(SCAN_LIMIT - back)}${end}and after it\n`;
         const [got, left] = [findSecrets(it), redact(it)];
