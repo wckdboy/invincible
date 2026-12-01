@@ -104,7 +104,7 @@ Every command that prints a list or a result takes `--json`.
 | `inv seat sign-in <seat>` | Signs a seat in again (by its label or its id), as `add` does. |
 | `inv seat remove <seat>` | Removes a seat, and the sign-in its tool kept on its node. |
 | `inv acp` | Your agent, for an app of your own that speaks the Agent Client Protocol: the app runs it, and its stdin and stdout are the protocol's (below, "An app that speaks ACP"). |
-| `inv who` | Whom you can talk to here, by the names you gave them (an app that runs `inv acp` offers them). `--json` prints `{"node", "who": [{"id", "name", "about"}]}`. |
+| `inv who` | Whom you can talk to here, by the names you gave them (an app that runs `inv acp` offers them). `--json` prints `{"node", "scopes", "who": [{"id", "name", "about"}]}`, `scopes` what this device may there. |
 | `inv relay` | For an app's server that stands between your devices and your node: passes on what they sign, and says what waits (below, "An app's server"). |
 | `inv help` | This list, briefly. |
 

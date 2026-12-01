@@ -652,7 +652,8 @@ export const whoCommand: Command = async (conn, args, flags, io) => {
   const { client } = await conn();
   const me = await client.call<Whoami>("whoami");
   const who = await whom(client, me);
-  if (flags.json) io.out(`${JSON.stringify({ node: me.nodeName, who })}\n`);
+  // (What this device may there: an app's server is one others speak through, with `team` alone, and an app shows it wrong.)
+  if (flags.json) io.out(`${JSON.stringify({ node: me.nodeName, scopes: me.scopes, who })}\n`);
   else for (const one of who) io.out(`${one.name}: ${one.about}, on ${plainLine(me.nodeName)}\n`);
   return EXIT.ok;
 };

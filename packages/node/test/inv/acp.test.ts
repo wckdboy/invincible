@@ -428,6 +428,6 @@ test("inv who: whom you can talk to, as an app that runs inv acp offers them", a
   const flags = { json: true } as Flags;
   const io = testIo({});
   expect(await whoCommand(conn, [], flags, io)).toBe(EXIT.ok);
-  expect(JSON.parse(io.stdout())).toEqual({ node: "keep", who: [{ id: "primary", name: "Sol", about: "Your agent" }] });
+  expect(JSON.parse(io.stdout())).toEqual({ node: "keep", scopes: ["chat"], who: [{ id: "primary", name: "Sol", about: "Your agent" }] });
   await expect(whoCommand(conn, ["x"], flags, io)).rejects.toThrow("usage: inv who");
 });
