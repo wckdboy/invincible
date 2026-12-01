@@ -25,7 +25,8 @@ const before = (asked: readonly Asked[], what: Asked["what"], text?: string): nu
 export const suite: Suite = {
   name: "chat-feel",
   about: "your chat on a node of the owner's shape with stand-in models of a set speed: what a call is given by part, what the provider's cache can keep, what is waited for, and our own share of the time",
-  headline: ["chat.prompt.tokens", "chat.prompt.tools", "chat.prompt.memory", "chat.cache.next-turn", "chat.waits.embed", "chat.waits.fold", "chat.results.connectors", "chat.ours.first-word", "chat.ours.end"],
+  headline: ["chat.prompt.tokens", "chat.prompt.tools", "chat.prompt.memory", "chat.cache.next-turn", "chat.waits.embed", "chat.waits.fold", "chat.waits.cold-embed", "chat.results.connectors", "chat.front.calls", "chat.front.handed", "chat.ours.first-word", "chat.ours.end", "chat.ours.handed-over"],
+  held: { "chat.prompt.tokens": CHAT_TARGETS.prompt, "chat.front.prompt": CHAT_TARGETS.prompt, "chat.waits.fold": 0, "chat.waits.cold-embed": 0, "chat.wire.repeated": 0, "chat.front.calls": 1, "chat.front.handed": 2 },
   async run(ctx) {
     const node = await ChatNode.start(ctx.seed);
     try {
@@ -54,6 +55,12 @@ export const suite: Suite = {
       ctx.quality("chat.results.connectors", toolChars(services, "connectors"), "chars", "lower", { note: "what `connectors` comes to with 11 services, which every later call of the turn carries" });
       ctx.quality("chat.results.team", toolChars(agents, "team"), "chars", "lower", { note: "what `team` comes to with 5 agents" });
 
+      // An embedder that is cold (its model loading): an answer doesn't wait for it.
+      node.embedMs = 2000;
+      const cold = await node.ask("Which test report is the newest, and what does the review of it say?", [{ say: node.words(900) }]);
+      node.embedMs = SPEED.embed;
+      ctx.quality("chat.waits.cold-embed", before(cold.asked, "embed"), "calls", "lower", { note: "calls to an embedder 2 s slow that a turn waits for before its model is asked" });
+
       // A long chat, its older words past what is kept whole: what the turn waits for, and once it is folded, what it carries.
       const long = node.daemon.chats.create({ title: "A long one", project: null, role: "planner" });
       for (let i = 0; i < 30; i++) {
@@ -64,7 +71,29 @@ export const suite: Suite = {
       ctx.quality("chat.waits.fold", before(folded.asked, "quick"), "calls", "lower", { note: "calls to the quick model a long chat's turn waits for before its own model is asked" });
       for (let i = 0; i < 400 && !node.daemon.chats.told(long.id).story; i++) await Bun.sleep(10);
       const next = await node.ask("And after that?", [{ say: node.words(900) }], long.id);
-      ctx.quality("chat.prompt.long-history", next.feel.calls[0]!.chars.history, "chars", "lower", { note: "what was said before (its story, then its newest words), as a long chat's call is given it once folded" });
+      ctx.quality("chat.prompt.long-history", next.feel.calls[0]!.chars.history, "chars", "lower", { note: "what was said before (its story, then its newest words), as a long chat's call is given it once folded", resolution: 8 });
+
+      // A quick model answering first: an ordinary question is one call to it; one handed over is one to each, and the strong
+      // one's is the call it would have been.
+      await node.quickFirst();
+      const question = "Which build should the agent review this week, and what does the test report say of it?";
+      const quick = await node.ask(question, [], undefined, [{ say: answer }]);
+      ctx.quality("chat.front.calls", quick.asked.filter((a) => a.what !== "embed").length, "calls", "lower", { note: "model calls an ordinary question takes, answered by the quick model" });
+      ctx.quality("chat.front.prompt", Math.round(promptText(quick.asked.find((a) => a.what === "quick")!.body).length / PER_TOKEN), "tokens", "lower", { note: `what its one call is given, at ${PER_TOKEN} characters a token`, resolution: CLOCK / PER_TOKEN });
+      const handed = await node.ask(question, [{ say: answer }]);
+      ctx.quality("chat.front.handed", handed.asked.filter((a) => a.what !== "embed").length, "calls", "lower", { note: "model calls a question handed over at once takes: the quick model's, then the strong one's" });
+      const strongly = handed.asked.find((a) => a.what === "strong")!.body;
+      ctx.quality("chat.front.same-prefix", samePrefix(promptText({ ...strongly, messages: strongly.messages.slice(0, -1) }), whole) / promptText({ ...strongly, messages: strongly.messages.slice(0, -1) }).length, "", "higher", { resolution: 0.002, note: "of the strong one's call after a hand-over, all before the question, the share that is what it would have been asked with no quick model before it" });
+      const gaps: number[] = [];
+      const began0 = performance.now();
+      for (let i = 0; i < HELLOS; i++) {
+        const turn = await node.ask(`Plan number ${i} of it.`, [{ say: answer }]);
+        ctx.pulse();
+        const [a, b] = turn.feel.calls;
+        gaps.push(b!.sent - a!.end);
+      }
+      ctx.speed("chat.ours.handed-over", gaps, "ms", "lower", [began0, performance.now()], "from the quick model's handing over to the strong one's being asked");
+      await node.call("setRoster", { role: "chat", models: ["stand-in/strong"] });
 
       // Timed: a short chat's turns, one after another, each our own share (the stand-ins' time taken off).
       const words: number[] = [];

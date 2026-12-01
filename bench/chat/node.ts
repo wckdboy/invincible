@@ -14,7 +14,7 @@ import { intBelow, pick, rng, subSeed } from "../lib.ts";
  * set speed on a server of this process's own. What is left of a turn's time, once the stand-ins' is taken off, is ours.
  */
 
-/** How long the stand-ins take, in milliseconds: to a chat's first byte, between its chunks, to an embedding, to a fold's whole answer. */
+/** How long the stand-ins take, in milliseconds: to a chat's first byte, between its chunks, to an embedding, to a quick model's first byte (a fold, or an answer it gives first). */
 export const SPEED = { first: 150, chunk: 4, embed: 60, quick: 200 } as const;
 export const CHUNKS = 40;
 
@@ -33,6 +33,10 @@ const WORDS = "the a of to in it is for on with that this was are be as at by fr
 export class ChatNode {
   readonly asked: Asked[] = [];
   private script: Reply[] = [];
+  /** What the quick model answers first with, one a turn (none: that it handed over). */
+  private first: Reply[] = [];
+  /** How long an embedding takes now. */
+  embedMs: number = SPEED.embed;
 
   private constructor(
     readonly daemon: Daemon,
@@ -67,7 +71,8 @@ export class ChatNode {
     held.node = node;
     const at = `http://127.0.0.1:${server.port}`;
     await node.call("setProvider", { id: "stand-in", kind: "openai", baseUrl: `${at}/v1` });
-    for (const [role, model] of [["planner", "strong"], ["swift", "quick"], ["embedder", "embed"]] as const) await node.call("setRoster", { role, models: [`stand-in/${model}`] });
+    // (The planner's own model hired to answer first: it answers everything itself, until quickFirst.)
+    for (const [role, model] of [["planner", "strong"], ["swift", "quick"], ["embedder", "embed"], ["chat", "strong"]] as const) await node.call("setRoster", { role, models: [`stand-in/${model}`] });
     // The mind's shape: 34 memories (3 of the owner's, 15 its own, 16 untrusted), their sums and longest as counted.
     for (const n of [131, 100, 79]) daemon.store.remember(daemon.identity, words(n), { tags: [], prov: { trust: "owner" } });
     for (const n of [1483, 1400, 1300, 1200, 1100, 950, 850, 750, 650, 550, 450, 350, 250, 200, 117]) daemon.store.remember(daemon.identity, words(n), { tags: [], prov: { trust: "agent" } });
@@ -93,7 +98,7 @@ export class ChatNode {
     if (path.endsWith("/embeddings")) {
       const asked: Asked = { what: "embed", at: performance.now(), ended: null, body };
       this.asked.push(asked);
-      await Bun.sleep(SPEED.embed);
+      await Bun.sleep(this.embedMs);
       const inputs: string[] = Array.isArray(body.input) ? body.input : [body.input];
       const r = rng(subSeed(1, inputs.join("\u0000")));
       asked.ended = performance.now();
@@ -103,7 +108,8 @@ export class ChatNode {
     const what = body.model === "quick" ? "quick" : "strong";
     const asked: Asked = { what, at: performance.now(), ended: null, body };
     this.asked.push(asked);
-    const reply: Reply = what === "quick" ? { say: "What was said before, in short." } : (this.script.shift() ?? { say: "Nothing more." });
+    const answersFirst = what === "quick" && (body.tools ?? []).some((t: any) => t.function.name === "hand_over");
+    const reply: Reply = answersFirst ? (this.first.shift() ?? { call: [["hand_over", {}]] }) : what === "quick" ? { say: "What was said before, in short." } : (this.script.shift() ?? { say: "Nothing more." });
     const encoder = new TextEncoder();
     const frame = (c: object): Uint8Array => encoder.encode(`data: ${JSON.stringify(c)}\n\n`);
     // (Its tokens are its characters by the rate the real prompt was counted at: PER_TOKEN.)
@@ -142,10 +148,16 @@ export class ChatNode {
     return text;
   }
 
-  /** Asks it, the stand-in answering by `replies`; what it was sent, and what came back as it came. */
-  async ask(text: string, replies: Reply[], conversation?: string): Promise<{ asked: Asked[]; events: ChatStreamEvent[]; wire: string; conversation: string; feel: ChatFeelView["turns"][number] }> {
+  /** A quick model answers first from here on, as a node's does until the owner says otherwise. */
+  async quickFirst(): Promise<void> {
+    await this.call("setRoster", { role: "chat", models: ["stand-in/quick"] });
+  }
+
+  /** Asks it, the stand-in answering by `replies` (the quick model first, by `first`); what it was sent, and what came back as it came. */
+  async ask(text: string, replies: Reply[], conversation?: string, first: Reply[] = []): Promise<{ asked: Asked[]; events: ChatStreamEvent[]; wire: string; conversation: string; feel: ChatFeelView["turns"][number] }> {
     this.asked.length = 0;
     this.script = [...replies];
+    this.first = [...first];
     const wire = await this.call("chat", { messages: [{ role: "user", content: text }], ...(conversation ? { conversation } : { save: true }) });
     const events = wire.split("\n").flatMap((line): ChatStreamEvent[] => (line.startsWith("data: ") ? [JSON.parse(line.slice(6)) as ChatStreamEvent] : []));
     const failed = events.find((e) => e.type === "error");

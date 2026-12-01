@@ -62,7 +62,9 @@ A real node answers over its own HTTP (`bench/chat/node.ts`), in the shape of th
 models of a set speed. What is counted is the same on every machine, and CI holds it: the characters a call is given, by
 part, and the tokens they come to at the rate DeepSeek counted the real prompt; the share of a turn's call that the next
 one begins with (what a provider's cache serves, in DeepSeek's order: the system message, then the tools, then the rest);
-the calls waited for before the model is asked; what a client is sent for each character. What is timed is ours alone:
+the calls waited for before the model is asked; what a client is sent for each character; and, with a quick model
+answering first, the calls a question takes answered by it and handed over. Bars it must hold (`held`): an ordinary turn
+under 8,000 tokens, nothing waited for but a warm embedder, no character sent twice. What is timed is ours alone:
 from your message to the first word and to the end, the stand-ins' time taken off. How a real model's chats feel on a node
 is `invincible doctor --chat`.
 
