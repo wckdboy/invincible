@@ -245,6 +245,39 @@ describe("through a device others speak through", () => {
     expect(kept.conversation.messages.filter((m) => m.role === "user").map((m) => m.content)).toEqual(["Please wait for me", "And then this"]);
   }, 30_000);
 
+  test("your agent, named in such a room by you, acts on those words as it would there", async () => {
+    const { room } = await server.api<{ room: TeamRoom }>("directAgent", { id: "grace" });
+    await post(server, room.id, "When told, open the issue Omicron");
+    await settled();
+    await post(phone, room.id, "@primary go on, please");
+    await until(async () => (await action("Omicron"))?.by === "arm:primary" ? true : (await admin<TeamSnapshot>("team")).deliveries.length > 900);
+    expect([(await admin<{ actions: ActionView[] }>("actions")).actions.filter((one) => one.args.title === "Omicron" && one.state !== "waiting"), opened]).toEqual([[], []]);
+  }, 30_000);
+
+  test("a chat begun there is in no project of yours, and is no run of yours", async () => {
+    const project = "notes";
+    await admin("setProject", { id: project, name: "Notes" });
+    const theirs = await chat(server, "Good day");
+    const messages = [{ role: "user", content: "Hello" }];
+    expect([(await server.call("chat", { messages, save: true, project })).status, (await server.call("updateConversation", { id: theirs, project })).status, (await server.call("chat", { messages, run: { id: "cli.1", goal: "Sort it" }, role: "planner" })).status]).toEqual([403, 403, 403]);
+    expect((await phone.call("updateConversation", { id: theirs, title: "Theirs" })).status).toBe(200);
+  }, 30_000);
+
+  test("what it leaves queued there is its own when it comes, and asks as it would have", async () => {
+    await admin("allowTeam", { device: server.id, allow: true, answers: false });
+    await admin("remember", { text: "The owner's gate is green." });
+    letGo = null;
+    const going = chat(server, "Please wait for me");
+    const turn = await until(async () => (await server.api<{ turns: { id: string; conversation: string | null }[] }>("turns")).turns[0]);
+    await server.api("queueMessage", { conversation: turn.conversation!, text: "markqueued: what colour is the owner's gate?" });
+    letGo!();
+    await going;
+    await until(() => sent.has("markqueued"));
+    expect([sent.get("markqueued")!.includes("gate is green"), offered.get("markqueued")!.includes("recall")]).toEqual([false, false]);
+    await until(async () => (await phone.api<{ turns: unknown[] }>("turns")).turns.length === 0);
+    await admin("allowTeam", { device: server.id, allow: true, answers: true });
+  }, 30_000);
+
   test("another such device writes in none of its chats and rooms, or has them", async () => {
     const other = await pair("another server", ["chat"]);
     await admin("allowTeam", { device: other.id, allow: true });
@@ -265,7 +298,9 @@ describe("through a device others speak through", () => {
     expect([list.length > 0, list.filter((one) => one.through !== server.id)]).toEqual([true, []]);
     const { unread } = await server.api<{ unread: { id: string }[] }>("turns");
     expect(unread.filter((one) => !list.some((its) => its.id === one.id))).toEqual([]);
-    expect((await server.call("teamRoom", { id: room.id })).status).toBe(404);
+    const heard = await server.call("teamReplies", { room: room.id, message: "message-unknown" });
+    expect([(await server.call("teamRoom", { id: room.id })).status, heard.status, (await server.call("stopTeamReplies", { room: room.id, message: "message-unknown" })).status]).toEqual([404, 404, 404]);
+    await heard.body?.cancel();
     await admin("controlTeam", { action: "stop", task: task.id }).catch(() => {});
   }, 30_000);
 
@@ -425,7 +460,7 @@ describe("what waits for you, it hears by its ids alone", () => {
     await phone.api("decideAction", { id: asked.id, approve: false });
     await until(() => !heard.said.at(-1)!.includes(asked.id));
     expect(JSON.parse(heard.said.at(-1)!)).toEqual(before);
-    expect(heard.said.join("\n")).not.toMatch(/Xi|github|issue|notes/);
+    for (const one of heard.said) expect(Object.entries(JSON.parse(one) as { waiting: string[] }).map(([name, ids]) => [name, ids.every((id) => /^a_[A-Za-z0-9_-]{22}$/.test(id))])).toEqual([["waiting", true]]);
     heard.stop();
   }, 30_000);
 

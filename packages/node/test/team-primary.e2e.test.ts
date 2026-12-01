@@ -678,6 +678,47 @@ test("it merges its agents' proven work itself where it may: once GitHub says it
   expect((await request("primaryMerge", { task: docs })).status).toBe(403);
 }, 20_000);
 
+test("work whose words came through a device others speak through is not its own to ship or to merge: each waits, and a tap of yours is yours", async () => {
+  const team = new TeamStore(join(home.dir, "team.db"));
+  const collector = async (_s: string, _f: string, dest: string) => {
+    const out = { files: [] as { path: string; size: number; sha256: string }[], bytes: 0, skipped: [] as { path: string; reason: string }[] };
+    for (const [path, bytes] of Object.entries(SHIPMENT)) {
+      const target = join(dest, ...path.split("/"));
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, bytes);
+      out.files.push({ path, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
+      out.bytes += bytes.length;
+    }
+    return out;
+  };
+  const artifact = (await daemon.artifacts.save(collector, { sandbox: "0123456780", label: "through" })).artifact!.id;
+  let work: string;
+  try {
+    const room = team.direct("noa", undefined, { id: "c_fake", name: "an app's server" });
+    const task = team.createTask({ room: room.id, assignee: "noa", title: "Round SI units", goal: "Round them." }, { words: { of: "primary", after: null } });
+    team.finish(task.id, "done", null, { verified: true, output: "Rounded.\n\nReview: PASS", changes: { artifact, files: 1, base: BASE } });
+    work = task.id;
+  } finally {
+    team.close();
+  }
+  await api("teamMerge", { repository: "amiriteorg/shipyard", on: true });
+  const actionOf = async (tool: string) => (await api<{ actions: ActionView[] }>("actions")).actions.find((a) => a.tool === tool && (a.args.artifact === artifact || a.state === "waiting"))!;
+  const before = toGitHub.length;
+  script = [callTool("team_ship", { task: work }), say("It waits for you.")];
+  await ask("Ship Noa's rounding work.");
+  const ship = await actionOf("ship");
+  expect([ship.state, ship.self, ship.why]).toEqual(["waiting", false, expect.stringContaining("The words came through a device of yours.")]);
+  expect(toGitHub.slice(before).filter((r) => !r.startsWith("GET "))).toEqual([]);
+  await api("decideAction", { id: ship.id, approve: true });
+  for (let n = 0; n < 400 && !(await api<TeamSnapshot>("team")).tasks.find((t) => t.id === work)!.shipped; n++) await Bun.sleep(5);
+  script = [callTool("team_merge", { task: work }), say("The merge waits for you.")];
+  await ask("Merge Noa's rounding work.");
+  const merge = await actionOf("merge");
+  expect([merge.state, merge.self]).toEqual(["waiting", false]);
+  expect(toGitHub.slice(before).filter((r) => r.startsWith("PUT "))).toEqual([]);
+  await api("decideAction", { id: merge.id, approve: false });
+});
+
 test("the Mac itself: it asks, and nothing of it is its until you let it; then each step answers with its screen, your tripwires hold on its commands, and it ends it", async () => {
   // Asked in your conversation: a card for you; nothing done on the Mac yet.
   script = [callTool("mac", { do: "ask", why: "Build the iOS app in Xcode and read its errors", minutes: 20 }), say("I asked to use the Mac.")];

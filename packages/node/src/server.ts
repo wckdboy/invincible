@@ -1002,6 +1002,8 @@ export function createApp(ctx: AppContext) {
   /** Whose words came, as it is said: a device of yours by its name, an agent you connected by its label. */
   const throughName = (id: string): string => plainLine(id.startsWith("arm:") ? `the agent ${id.slice("arm:".length)}` : (ctx.store.device(id)?.name ?? "a device of yours")).slice(0, 80);
   const throughOf = (id: string): { id: string; name: string } => ({ id, name: throughName(id) });
+  /** Whose words a task's work came of, as a call for that work says it (Caller.through). */
+  const itsWords = (task: TeamTask): { through?: string } => (task.through === undefined ? {} : { through: throughName(task.through) });
 
   /** The tools' way into the node from inside it: the same routes, scope checks and input validation as over HTTP. */
   /**
@@ -3650,7 +3652,7 @@ export function createApp(ctx: AppContext) {
     const asked = await connectorErrors(() =>
       ctx.connectors.call(
         { connector, tool: "ship", args: { owner: where.owner, repo: where.repo, artifact, branch: taskBranch(title, task.id), title, body }, why: yours ? `Your word, in the app, on @${task.assignee}'s verified work (task ${task.id}).` : `Your agent's word, on @${task.assignee}'s work (task ${task.id}), which its gates and an independent reviewer passed.` },
-        { kind: "agent", by: agentLabel(task.assignee), ...(yours || task.app ? { yours: true as const } : {}), ...(task.through === undefined || yours ? {} : { through: throughName(task.through) }) },
+        { kind: "agent", by: agentLabel(task.assignee), ...(yours || task.app ? { yours: true as const } : {}), ...(yours ? {} : itsWords(task)) },
       ).catch(mayHave("shipped")),
     );
     let receipt: string;
@@ -3717,7 +3719,7 @@ export function createApp(ctx: AppContext) {
     const filed = await connectorErrors(() =>
       ctx.connectors.call(
         { connector: where.connector, tool: "merge", args: { owner: where.owner, repo: where.repo, number: task.shipped!.pr!, sha: where.head! }, why: `Your agent's word, on @${task.assignee}'s work (task ${task.id}), which its gates and an independent reviewer passed and which it shipped.` },
-        { kind: "agent", by: "primary", ...(task.through === undefined ? {} : { through: throughName(task.through) }) },
+        { kind: "agent", by: "primary", ...itsWords(task) },
       ).catch(mayHave("merged", (said) => teamOf().noteTask(task.id, `I${said.slice(1)}`.slice(0, 500)))),
     );
     if (filed.status === "asked") {
@@ -4042,7 +4044,7 @@ export function createApp(ctx: AppContext) {
       onTaskEnded: (task) => {
       if (task.outcome) outcomes.nudge();
       // A fix to a pull request that ended verified is offered to you as a push onto its branch, as its agent's (ci-back.ts).
-      if (task.fix) void offerFix({ call: (input) => ctx.connectors.call(input, { kind: "agent", by: agentLabel(task.assignee), ...(task.through === undefined ? {} : { through: throughName(task.through) }) }), note: (id, text) => team.service?.noteTask(id, text), log: ctx.log }, task);
+      if (task.fix) void offerFix({ call: (input) => ctx.connectors.call(input, { kind: "agent", by: agentLabel(task.assignee), ...itsWords(task) }), note: (id, text) => team.service?.noteTask(id, text), log: ctx.log }, task);
     } });
     // (Seats' VMs an earlier process of this node left are removed first: the work they ran ended with it. So are other
     // nodes' tasks' VMs: their tasks are taken up again, if at all, each in a VM made for it then.)
