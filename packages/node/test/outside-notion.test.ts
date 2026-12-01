@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join, relative } from "node:path";
 
 /*
  * Words are the owner's own, or they are not: a connected app's, or what came through a device others speak through or an
@@ -13,11 +13,18 @@ import { basename, join } from "node:path";
  */
 const HERE = import.meta.dir;
 const SRC = join(HERE, "../src");
+const WEB = join(HERE, "../../../apps/web/src");
 const FILES = [
   ...readdirSync(SRC).filter((name) => /^team.*\.ts$/.test(name)).map((name) => join(SRC, name)),
-  ...["server.ts", "connectors.ts"].map((name) => join(SRC, name)),
+  ...["server.ts", "connectors.ts", "daemon.ts", "notify.ts", "away.ts", "backlog.ts", "outcomes.ts", "write-first.ts", "ci-back.ts", "app-ask-lines.ts"].map((name) => join(SRC, name)),
+  ...readdirSync(join(SRC, "inv")).filter((name) => name.endsWith(".ts")).map((name) => join(SRC, "inv", name)),
   join(HERE, "../../agents/src/team-runtime.ts"),
+  ...["notify.ts", "app-ask.ts", "routing.ts"].map((name) => join(HERE, "../../core/src", name)),
+  ...["lib", "views"].flatMap((folder) => readdirSync(join(WEB, folder)).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts")).map((name) => join(WEB, folder, name))),
 ];
+
+/** A file as the list names it: its own name in the node; from its folder elsewhere. */
+const named = (file: string): string => (file.startsWith(`${SRC}/`) ? file.slice(SRC.length + 1) : file.startsWith(WEB) ? `web/${file.slice(WEB.length + 1)}` : relative(join(HERE, "../.."), file));
 
 /** The text without its comments, its lines as they were. */
 const code = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " ")).replace(/(^|[ \t])\/\/ .*$/gm, "$1");
@@ -53,8 +60,8 @@ const ALONE: Record<string, Record<string, [number, string]>> = {
     throughTasks: [1, "the other kind's, read beside it"],
     markApp: [3, "an app's approved, begun or canceled: a device's work has none of these"],
     neverBegan: [2, "what an app's day is given back"],
-    appsOpen: [1, "withdrawn as an app's access ends; a device's work is stopped by wentThrough"],
-    appsTasks: [1, "an app's words given to an outside agent are the app's to ask; a device's are refused (whyTheirs)"],
+    appsOpen: [1, "withdrawn as an app's access ends; a device's, or an agent's you connected, is stopped by wentThrough (stopIts, armEnds)"],
+    appsTasks: [1, "an app's words given to an outside agent are the app's to ask; a device's are refused for a day (whyTheirs), and after it are said again as anyone's are (SECURITY.md)"],
     story: [1, "a story's, a message's id"],
     keepStory: [3, "a story's, a message's id"],
     chain: [5, "both, kept with a conversation"],
@@ -80,7 +87,7 @@ const ALONE: Record<string, Record<string, [number, string]>> = {
     itsChat: [1, "a chat is a device's, never an app's"],
     repositoryWhy: [6, "what a device reads back, whatever else the task is; an app's own is its grant's and its yes's to say"],
     archiveHidden: [1, "an app is shown ideas and teachings alone; any other's words all but your chats"],
-    withdrawEndedApps: [2, "what an app has open goes as its access ends; a device's, by stopIts"],
+    withdrawEndedApps: [2, "what an app has open goes as its access ends; a device's, or an agent's you connected, by stopIts"],
     wordsEnded: [2, "the same, of words waiting to go to an outside agent"],
     isApp: [1, "what it is for"],
     notItsWork: [2, "an app reads its own kept work alone; an agent of yours, on your word, what is kept"],
@@ -92,7 +99,7 @@ const ALONE: Record<string, Record<string, [number, string]>> = {
     artifactFile: [1, "an app reads its own kept work alone"],
     revokeArm: [1, "an outside node's grant, no app's"],
     createTeamTask: [1, "your own, said back as you give an app's work again"],
-    giveOutside: [4, "an app's words are the app's to ask; a device's are refused by whyTheirs just before"],
+    giveOutside: [4, "an app's words are the app's to ask, however long ago; a device's are refused for a day (whyTheirs)"],
     decideOutside: [1, "the same, as an app's access ends"],
     archiveSearch: [1, "an app's search makes no embedding"],
   },
@@ -102,16 +109,100 @@ const ALONE: Record<string, Record<string, [number, string]>> = {
     inItsWords: [2, "a call already in such words stays in them"],
     callNow: [4, "an order that names an app may answer that app's; none answers another's; and its why says whose"],
     mayHaveGone: [1, "a notice names the app"],
-    send: [1, "an approved call's, where its caller is all that is kept of it: an app's"],
+    send: [1, "where nobody says whose it is, an app's by its caller: an approved call's is said (sendApproved), by its reason too"],
     namesItsApp: [1, "a yes to an app's call says it back"],
     sendApproved: [2, "an app's call is approved on its own node; and a call whose reason says its words came through a device (saysCameThrough, beside it) has no question of a server's reach you, as an app's hasn't"],
     covering: [1, "an order that names an app is one signed here"],
     sign: [1, "the same, as it is signed"],
   },
+  // What is shown to the owner: an app's is named, and answered, as the app's; what came through a device says so beside it
+  // (taskCameThrough, saysCameThrough), in the same line or the one before.
+  "app-ask-lines.ts": {
+    appYesLines: [1, "a yes to an app's work says its app back"],
+    kept: [8, "the same"],
+  },
+  "inv/asks.ts": {
+    askView: [5, "an app's is said as the app's; a device's says whose beside it"],
+    view: [4, "the same, of a call, whose reason says it"],
+    state: [3, "a yes to an app's says it back"],
+    item: [5, "the same"],
+  },
+  "inv/render.ts": {
+    body: [4, "an app's, said first; and what a device's came through, said first"],
+  },
+  "inv/steer.ts": { back: [3, "words to an app's work, whose answer goes back, say the app back"] },
+  "inv/work.ts": { goal: [5, "giving an app's work again says it back"] },
+  "core/src/notify.ts": { app: [1, "an app's call is told as an app's; a device's beside it (saysCameThrough)"] },
+  "core/src/app-ask.ts": {
+    passedOn: [1, "an app's ask, in words"],
+    taskAppAsk: [1, "the same"],
+    outsideAppAsk: [2, "the same"],
+    actionAppAsk: [2, "the same"],
+    taskCameThrough: [1, "a device's, in words"],
+    taskWhose: [2, "both, in words"],
+  },
+  "web/lib/app-asks.ts": {
+    taskEcho: [2, "a yes to an app's says it back"],
+    actionEcho: [2, "the same"],
+    steerEcho: [2, "words to an app's work, whose answer goes back, say the app back"],
+    wholeFirst: [3, "an app's ask is opened whole before a yes"],
+    againWords: [5, "an app's work given again stays the app's"],
+    afterApps: [1, "what waits for an app's becomes the app's"],
+    askedByApp: [2, "an app's, in words"],
+  },
+  "web/lib/keys.ts": { action: [1, "the Mac app's window, and no connected app"] },
+  "web/lib/outside.ts": { outsideEcho: [2, "a yes to an app's says it back"] },
+  "web/lib/receipt.ts": { unknown: [2, "a receipt names the app"] },
+  "web/lib/task-card.ts": {
+    taskActions: [1, "one its app canceled is taken up by nobody"],
+    taskAnswers: [1, "the same"],
+    givenLine: [2, "both"],
+    appsAsk: [1, "an app's, in words"],
+    whoLine: [1, "an app's isn't a node's"],
+    whose: [3, "both, the device's first"],
+    through: [2, "an app's, in words; a device's before it (throughFirst)"],
+  },
+  "web/lib/timeline.ts": { giveAgain: [2, "giving an app's work again says it back"] },
+  "web/lib/work.ts": {
+    when: [3, "both"],
+    say: [3, "both"],
+  },
+  "web/views/apps.ts": {
+    CONSENT_KEPT: [1, "an app's consent"],
+    scopeWords: [1, "the same"],
+  },
+  "web/views/chat.ts": {
+    said: [2, "whose a chat is, kept as it is read"],
+    handle: [2, "the same"],
+    renderSub: [1, "said at its head"],
+  },
+  "web/views/inbox.ts": {
+    sheet: [2, "a call is named as its app's; what a device's came through is the beginning of its reason, shown whole"],
+    ok: [2, "the same"],
+    asked: [2, "the same"],
+    why: [2, "the same"],
+  },
+  "web/views/needs.ts": {
+    admin: [1, "an app's has a mark of its own; a device's says whose in its line (askerWords)"],
+    base: [1, "the same"],
+    who: [1, "the same"],
+    more: [1, "the same"],
+  },
+  "web/views/outside.ts": { parts: [1, "an app's words given to an outside agent"] },
+  "web/views/task.ts": {
+    drawThread: [4, "an app's has a mark of its own; a device's is said at the thread's head and over its answers (dispatchWords, askWords)"],
+    drawComposer: [1, "words to an app's work say where its answer goes"],
+  },
+  "web/views/team.ts": { proposalEl: [4, "an app's has a mark of its own; a device's is said over it (proposalAsk)"] },
+  "web/views/team-forms.ts": {
+    answerTask: [3, "an app's ask is opened whole before a yes"],
+    whose: [2, "words to an app's work say where its answer goes"],
+    editor: [2, "the same"],
+  },
 };
 
 test("no place looks at one kind of such words alone, but those listed with why", () => {
-  const found = Object.fromEntries(FILES.map((file) => [basename(file), Object.fromEntries(looks(readFileSync(file, "utf8"), file))]).filter(([, its]) => Object.keys(its as object).length));
+  const found = Object.fromEntries(FILES.map((file) => [named(file), Object.fromEntries(looks(readFileSync(file, "utf8"), file))]).filter(([, its]) => Object.keys(its as object).length));
   expect(found).toEqual(Object.fromEntries(Object.entries(ALONE).map(([file, its]) => [file, Object.fromEntries(Object.entries(its).map(([where, [n]]) => [where, n]))])));
 });
 

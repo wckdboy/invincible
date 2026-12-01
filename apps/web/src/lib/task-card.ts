@@ -138,8 +138,7 @@ export const givenLine = (task: Pick<TeamTask, "givenBy"> & Partial<Pick<TeamTas
 /** Who wrote a task, when an agent did (null: you or the primary gave it): `proposer` is that agent's name. */
 export const proposedLine = (task: Pick<TeamTask, "proposedBy" | "status"> & Partial<Pick<TeamTask, "app" | "assignee" | "through" | "throughName">>, proposer: string | null, nameOf: (id: string) => string = (id) => id): string | null => {
   // (Whose words it is made of first: what an agent wrote on them isn't its own idea.)
-  const through = taskCameThrough(task);
-  const whose = through ? `${through} ` : "";
+  const whose = throughFirst(task as AskedTask);
   // A connected app's, its own or one an agent passed on: the app first, never the agent's own proposal.
   if (task.app) {
     const ask = taskAppAsk({ app: task.app, assignee: task.assignee ?? "", proposedBy: task.proposedBy }, nameOf)!;
@@ -161,6 +160,12 @@ type AskedTask = HandedTask & Partial<Pick<TeamTask, "app" | "assignee" | "throu
 /** A connected app's ask (core's app-ask.ts): said first wherever it shows, never as an agent's or a node's. Null: no app's. */
 const appsAsk = (task: AskedTask, nameOf: (id: string) => string = (id) => id) => taskAppAsk({ app: task.app, assignee: task.assignee ?? "", proposedBy: task.proposedBy }, nameOf);
 
+/** Whose words it is made of, said before anything else of it, where they came through a device others speak through (with a space after it, or nothing). */
+const throughFirst = (task: AskedTask): string => {
+  const through = taskCameThrough(task);
+  return through ? `${through} ` : "";
+};
+
 /** The name of the node that handed a task over, as your fleet names it; null: it isn't in it, or no node handed it over. */
 export function handedNode(task: Pick<TeamTask, "givenBy">, devices: readonly { id: string; name: string }[] | undefined): string | null {
   const from = handedFrom(task.givenBy);
@@ -175,13 +180,12 @@ export const whoLine = (task: AskedTask, by: Came): string | null =>
  * agent's proposal, or by name. No full stop: its time follows it after a dot ("Given to Ada by name · just now"). */
 export function dispatchWords(task: AskedTask, agent: string, by: Came): string {
   const app = appsAsk(task, by.nameOf);
-  const through = taskCameThrough(task);
-  const whose = through ? `${through} ` : "";
+  const whose = throughFirst(task);
   if (app) return `${whose}${task.status === "proposed" ? `${app.line}: it starts when you approve it` : `${askedByApp(task)}${task.app?.approved ? ", and you approved it" : ""}`}`;
   const handed = handedDispatch(task, agent, by.node);
   if (handed) return handed;
   if (task.proposedBy) return `${whose}${task.status === "proposed" ? `${by.proposer ?? task.proposedBy} proposes it: it starts when you approve it` : `${by.proposer ?? task.proposedBy} proposed it, and it was approved`}`;
-  if (through) return `Given through ${task.throughName ?? "a device others speak through"}, and ${agent} took it`;
+  if (whose) return `Given through ${task.throughName ?? "a device others speak through"}, and ${agent} took it`;
   if (task.givenBy === "primary") return `Your agent gave it to the agents, and ${agent} took it as best suited`;
   if (task.givenBy === "owner") return `You gave it to the agents, and ${agent} took it as best suited`;
   return `Given to ${agent} by name`;
@@ -189,11 +193,11 @@ export function dispatchWords(task: AskedTask, agent: string, by: Came): string 
 
 /** Over a proposal's Approve and Decline in its thread. */
 export const askWords = (task: AskedTask, agent: string, by: Came): string =>
-  appsAsk(task, by.nameOf)?.note ?? (handedState(task) ? handedAsk(by.node) : `${by.proposer ?? agent} proposes this. Nothing runs until you approve it.`);
+  `${throughFirst(task)}${appsAsk(task, by.nameOf)?.note ?? (handedState(task) ? handedAsk(by.node) : `${by.proposer ?? agent} proposes this. Nothing runs until you approve it.`)}`;
 
 /** Who asks for a proposal's approval, over its title, where what waits for you is listed. */
 export const askerWords = (task: AskedTask, agent: string, node: string | null, nameOf?: (id: string) => string): string =>
-  appsAsk(task, nameOf)?.line ?? (handedState(task) ? handedProposal(agent, node) : `${agent} proposes`);
+  `${throughFirst(task)}${appsAsk(task, nameOf)?.line ?? (handedState(task) ? handedProposal(agent, node) : `${agent} proposes`)}`;
 
 /**
  * A proposal as a phone's chat asks it: whose face is beside it (`asker`, an agent's id or your agent's; null where another
@@ -202,10 +206,11 @@ export const askerWords = (task: AskedTask, agent: string, node: string | null, 
  */
 export function proposalAsk(task: AskedTask & Pick<TeamTask, "assignee" | "title">, agent: string, node: string | null, nameOf?: (id: string) => string): { asker: string | null; by: string | null; words: string; app?: AppAsk } {
   const app = appsAsk(task, nameOf);
-  if (app) return { asker: null, by: null, words: `${app.line}: “${task.title}”`, app };
+  const through = taskCameThrough(task);
+  if (app) return { asker: null, by: through, words: `${app.line}: “${task.title}”`, app };
   if (handedFrom(task.proposedBy) !== null) return { asker: null, by: handedProposal(agent, node), words: task.title };
   const by = task.proposedBy && task.proposedBy !== task.assignee && task.proposedBy !== "owner" ? task.proposedBy : null;
-  return { asker: by ?? task.assignee, by: null, words: by ? `Shall ${agent} start “${task.title}”?` : `Shall I start “${task.title}”?` };
+  return { asker: by ?? task.assignee, by: through, words: by ? `Shall ${agent} start “${task.title}”?` : `Shall I start “${task.title}”?` };
 }
 
 /** How you stepped in on a task, the north star's count (#28; null: you never did). */

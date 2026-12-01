@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ActionView, TeamSnapshot, TeamTask } from "@invincible/core";
 import { actionAppAsk, actionEcho, afterApps, answerGoesBack, askedByApp, againWords, steerEcho, taskAppAsk, taskEcho, wholeFirst, yesLabel } from "./app-asks.ts";
 import { rosterRows } from "./roster.ts";
-import { dispatchWords, proposedLine, givenLine } from "./task-card.ts";
+import { askerWords, askWords, dispatchWords, proposalAsk, proposedLine, givenLine } from "./task-card.ts";
 import { attended } from "./work.ts";
 
 /* A connected app's asks, on every surface of the web's that lists them: the app first, never as your agent's or an agent's of yours. */
@@ -28,6 +28,9 @@ describe("a task of words that came through a device others speak through", () =
     expect([givenLine(given), dispatchWords(given, "Ada", by)]).toEqual(["Given through the app's server", "Given through the app's server, and Ada took it"]);
     expect(proposedLine(theirs({ app: APP }), "Ada")).toStartWith(`${came} Connected app “Claude” asks`);
     expect(dispatchWords(theirs({ app: APP }), "Ada", by)).toStartWith(`${came} Connected app “Claude” asks`);
+    expect([askWords(theirs(), "Ada", by), askerWords(theirs(), "Ada", null, names)]).toEqual([`${came} Ada proposes this. Nothing runs until you approve it.`, `${came} Ada proposes`]);
+    expect(proposalAsk(theirs(), "Ada", null, names)).toEqual({ asker: "ada", by: came, words: "Shall I start “Tidy”?" });
+    expect([proposalAsk(theirs({ app: APP }), "Ada", null, names).by, askWords(theirs({ app: APP }), "Ada", by).startsWith(came)]).toEqual([came, true]);
     expect(proposedLine(theirs({ throughName: undefined }), "Ada")).toStartWith("The words came through a device others speak through.");
   });
 
