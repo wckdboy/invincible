@@ -242,6 +242,7 @@ describe("a conversation is shown what is of its own words, and no more", () => 
 
   test("N6: what a reply of its couldn't say ends with no word of the node's, where the owner's word doesn't give it", async () => {
     const its = await direct(server, "lin");
+    let before = "";
     for (const on of [false, true]) {
       await answers(on);
       fresh();
@@ -250,6 +251,13 @@ describe("a conversation is shown what is of its own words, and no more", () => 
       const told = await (await server.call("teamReplies", { room: its.id, message: message.id })).text();
       await settled();
       expect([on, /"type":"ended"/.test(told), /stand-in|not now|400/.test(/"why":"([^"]*)"/.exec(told)?.[1] ?? "")]).toEqual([on, true, on]);
+      // Nor in how the replies there stand, by either way to read them; nor in what the owner's agent says when it couldn't.
+      for (const read of [await server.api<TeamSnapshot>("team"), await server.api<TeamSnapshot>("teamRoom", { id: its.id })]) expect([on, read.deliveries.some((one) => one.trigger === message.id && one.error !== null)]).toEqual([on, on]);
+      await post(server, its.id, `@primary markEndsToo${on}`);
+      const said = await until(async () => (await server.api<{ messages: { speaker: string; text: string; createdAt: number }[] }>("teamRoom", { id: its.id })).messages.findLast((one) => one.speaker === "primary" && one.text.startsWith("I couldn't answer") && one.text !== before));
+      expect([on, said.text === "I couldn't answer."]).toEqual([on, !on]);
+      before = said.text;
+      await settled();
     }
     await answers(false);
   }, 30_000);
@@ -355,6 +363,14 @@ describe("what is taken back ends, however it was asked for, and gives nothing m
     fresh();
     await chat(phone, "markRev: go on", { conversation: id });
     expect([turnOf("markRev").tools, turnOf("markRev").said.includes("4417")]).toEqual([[], false]);
+    const local = new Database(join(home.dir, "local.db"));
+    const kept = () => local.query<{ allowed: number; answers: number }, [string]>("SELECT allowed, answers FROM team_devices WHERE device = ?").get(lost.id);
+    expect(kept()).toEqual({ allowed: 0, answers: 0 });
+    // (Nor were it kept: revoked on another node while this one was away, say.)
+    local.query("UPDATE team_devices SET allowed = 1, answers = 1 WHERE device = ?").run(lost.id);
+    local.close();
+    await chat(phone, "markRevToo: go on", { conversation: id });
+    expect([turnOf("markRevToo").tools, turnOf("markRevToo").said.includes("4417")]).toEqual([[], false]);
   }, 20_000);
 
   test("N9, N13: what is offered there is listed, and none of it is the owner's ledger, notices or loops; without the word it sets no look", async () => {

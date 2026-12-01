@@ -757,6 +757,15 @@ describe("told once while it stands, and asks before news", () => {
     await h.look();
     expect(h.sent.at(-1)!.payload).toMatchObject({ kind: "approval", title: "Your agent asks your approval" });
   });
+
+  test("an approval asked in words that came through a device others speak through is told as others', and answered yes only where it is shown whole", async () => {
+    let actions: Action[] = [];
+    const h = harness({ sources: { actions: () => actions } });
+    actions = [approval(h.now(), { class: "outward", by: "arm:primary", why: "The words came through the app's server. You asked." })];
+    await h.look();
+    expect(h.sent.at(-1)!.payload).toMatchObject({ kind: "approval", title: "Others' words ask your approval" });
+    expect(JSON.stringify(h.sent.at(-1)!.payload)).not.toContain("the app's server");
+  });
 });
 
 describe("tiers on the wire", () => {

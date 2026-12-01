@@ -94,7 +94,7 @@ const ALONE: Record<string, Record<string, [number, string]>> = {
     withItsApp: [1, "an app's call is shown as the app's; a device's says whose in its why"],
     appGrantOf: [1, "the routes an app alone asks by"],
     stopWatching: [1, "itsWords, which asks the notion"],
-    routesReady: [4, "an answered app's run is charged to the app's day; and what is both an app's and a device's reaches the app's on your word about the device"],
+    routesReady: [2, "an answered app's run is charged to the app's day"],
     namedWords: [2, "both, named"],
     turns: [1, "a chat is a device's, never an app's"],
     artifactFile: [1, "an app reads its own kept work alone"],

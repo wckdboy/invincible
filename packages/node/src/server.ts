@@ -4194,9 +4194,8 @@ export function createApp(ctx: AppContext) {
         // own principal, so every rule of an app's holds (no private connector, every call that isn't a read waits). In any
         // other of words that aren't yours, what is an agent's goes with its answer on your word about them alone, held to
         // the same rules.
-        // (Both an app's and a device's: that app's, on your word about the device.)
-        const held = words?.of === "app" && words.through !== undefined && !byYourWord({ of: "device", id: words.through });
-        const reach = words?.of === "app" && !held ? (apps?.reach(words.id) ?? null) : null;
+        // (One that is both an app's and a device's is spoken in by no agent: nobody's message goes into it, TeamStore.post.)
+        const reach = words?.of === "app" ? (apps?.reach(words.id) ?? null) : null;
         const p = words?.of === "app" ? (reach as Principal | null) : words && !byYourWord(words) ? null : agentPrincipal(member.id, words ?? null);
         if (!p) return chatTools([], inProcess(agentPrincipal(member.id, words ?? null), signal), explain);
         const allowed = new Set(["recall", "remember", "skills", "skill_read", "connectors", "connector_tool", "connector_call", "connector_request", "archive_search", "archive_read", "fleet", "compute", "ledger", "notices"]);
