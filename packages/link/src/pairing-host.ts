@@ -210,12 +210,17 @@ export class PairingHost {
   /**
    * `approver`: the scopes of whoever approves. An Easy Connect ask grants only what its approver holds itself, as an
    * invite carries only what its maker holds (the re-check of 29 November 2026, N3); one it can't grant in full waits on.
+   * `bare`: others speak through that device since it asked (core's TEAM_SCOPE): it holds none, and its ask is rejected.
    * Answers whether the device is one others speak through, as its invite said.
    */
-  approve(inviteId: string, device: string, approver: { scopes: readonly string[] }): { team: boolean } {
+  approve(inviteId: string, device: string, approver: { scopes: readonly string[]; bare?: boolean }): { team: boolean } {
     const ask = this.asks.get(inviteId);
     if (ask) {
       if (ask.device !== device || ask.status !== "pending" || ask.expiresAt <= this.now()) throw new PairingError("nothing to approve", 404);
+      if (approver.bare) {
+        ask.status = "rejected";
+        throw new PairingError("others speak through that device: it holds no scope of its own", 409);
+      }
       const beyond = ask.scopes.filter((scope) => !approver.scopes.includes(scope));
       if (beyond.length) throw new PairingError(`this device can't grant what it doesn't hold: ${beyond.join(", ")}`, 403);
       // Granted to the device as it stands now: revoked meanwhile, nothing is.

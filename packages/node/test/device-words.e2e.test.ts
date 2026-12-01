@@ -661,13 +661,13 @@ describe("what an app asked for from outside (over A2A, or MCP) is no word of yo
     expect([(await action("Upsilon"))!.state, call.self, opened]).toEqual(["waiting", false, []]);
   }, 30_000);
 
-  test("an app's conversation is the app's, whoever it goes on with: what it may reach, and no more for a mark beside it", async () => {
+  test("an app's conversation that a device's words go into is both's, whoever it goes on with: what it may reach, and no more for a mark beside it", async () => {
     const store = new TeamStore(join(home.dir, "team.db"));
     try {
       const its = store.direct("ada", undefined, { of: "device", id: server.id, name: "the app's server" });
       const both = store.createTask({ room: its.id, assignee: "ada", title: "Both", goal: "The app asked, in that room.", budgetUsd: 1 }, { words: { of: "app", app: { id: "g_fake", name: "Harbour" } } });
       expect([both.app?.name, both.through, both.status]).toEqual(["Harbour", server.id, "proposed"]);
-      expect([store.outsideOfChain(both.chainId), store.wentThrough({ chainId: both.chainId })]).toEqual([{ of: "app", id: "g_fake", name: "Harbour", answered: false }, server.id]);
+      expect([store.outsideOfChain(both.chainId), store.wentThrough({ chainId: both.chainId })]).toEqual([{ of: "app", id: "g_fake", name: "Harbour", answered: false, through: server.id }, server.id]);
       store.finish(both.id, "stopped", "Done with.");
     } finally {
       store.close();

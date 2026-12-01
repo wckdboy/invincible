@@ -6,7 +6,7 @@ import { isMarkProfile, joinOrder, readMarkProfile, snapColor } from "@invincibl
 import { assignGlass, backfillGlass, type Glass, glassOf, glassProfile, type GlassProfile, isGlassProfile, readGlassProfile } from "@invincible/core/glass";
 import { z } from "zod";
 import {
-  TEAM_PRIMARY, TEAM_LIMITS, TEAM_OUTSIDE, TEAM_OWNER, type MadeOfWords, type OutsideRoom, type OutsideWords, madeOfRoom, outsideMark, outsideWords, shownIn, AgentId, AgentInput, TeamRecruitInput, TeamRoomInput, TeamPostInput, TeamSayInput, TeamTaskChanges, TeamTaskInput, TeamTaskRecord, type TeamTrailEntry, TeamWorkspace,
+  TEAM_PRIMARY, TEAM_LIMITS, TEAM_OUTSIDE, TEAM_OWNER, type MadeOfWords, type OutsideRoom, type OutsideWords, cameBy, madeOfRoom, outsideMark, outsideWords, shownIn, AgentId, AgentInput, TeamRecruitInput, TeamRoomInput, TeamPostInput, TeamSayInput, TeamTaskChanges, TeamTaskInput, TeamTaskRecord, type TeamTrailEntry, TeamWorkspace,
   type Agent, type TeamRoom, type TeamMessage, type TeamTask, type TeamDelivery, type TeamSnapshot, type TeamRoomView, type TeamWorkStatus, type TeamOverview,
   mergingOf, TeamMergeInput, TeamOutcomeInput, TeamOwnDailyInput, type TeamOutcomeStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamCheckpoint, type TeamSteer, heldModels, SENSITIVE_WORK,
 } from "../../core/src/team.ts";
@@ -868,7 +868,7 @@ export class TeamStore {
     const made = [outsideWords(after), words.of === "agent" ? this.outsideOfChain(words.chainId) : null, ...from.slice(1).map(outsideWords), outsideWords(madeOfRoom(room))];
     const app = made.find((one) => one?.of === "app");
     // (Each of the two is kept where both are so: what one withholds isn't given for the other.)
-    const through = from.map((task) => task?.through).find((one) => one !== undefined) ?? made.find((one) => one?.of === "device")?.id;
+    const through = from.map((task) => task?.through).find((one) => one !== undefined) ?? made.map(cameBy).find((one) => one !== undefined);
     const approved = !app || proposed ? undefined : words.of === "you" ? this.now() : from.find((task) => task?.app?.id === app.id)?.app?.approved;
     const its: TeamTaskApp | undefined = words.of === "app" ? { id: words.app.id, name: words.app.name, ...(words.app.answered ? { answered: true } : {}) } : app?.of === "app" ? { id: app.id, name: app.name, ...(approved !== undefined ? { approved } : {}) } : undefined;
     return { ...(its ? { app: its } : {}), ...(through !== undefined ? { through } : {}) };

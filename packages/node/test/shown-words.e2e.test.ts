@@ -2,12 +2,16 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { b64u, type ActionView, clientIdentity, decodeInvite, fromB64u, newClientSecret, pairProof, type RouteName, routes, signRequest, type TeamRoom, type TeamSnapshot, type TeamTask, utf8 } from "@invincible/core";
+import { b64u, type ActionView, clientIdentity, decodeInvite, fromB64u, goesBack, newClientSecret, outsideWords, pairProof, type RouteName, routes, shownIn, signRequest, type TeamRoom, type TeamSnapshot, type TeamTask, utf8 } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import { CATALOG, SORT_GUIDE } from "@invincible/models";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
+import { Database } from "bun:sqlite";
+import { PairingHost } from "@invincible/link";
+import { TeamDevices } from "../src/team-devices.ts";
+import { TeamStore } from "../src/team-store.ts";
 import { askView } from "../src/inv/asks.ts";
 import { askLines, PLAIN } from "../src/inv/render.ts";
 import { proposedLine } from "../../../apps/web/src/lib/task-card.ts";
@@ -371,6 +375,78 @@ describe("what is taken back ends, however it was asked for, and gives nothing m
   }, 20_000);
 });
 
+describe("what others speak through is given nothing beside the owner's word about it", () => {
+  test("N15: a sign-in's ask for more, approved, gives such a device no scope", async () => {
+    let host: PairingHost | null = null;
+    const pending = PairingHost.prototype.pending;
+    PairingHost.prototype.pending = function (this: PairingHost) { host = this; return pending.call(this); };
+    try {
+      await admin("pairings");
+    } finally {
+      PairingHost.prototype.pending = pending;
+    }
+    const signed = await pair("a signed-in one", []);
+    host!.awaitScopes({ device: signed.id, name: "a signed-in one", via: "google", scopes: ["fleet:admin", "vault:write"] });
+    await admin("allowTeam", { device: signed.id, allow: true });
+    const ask = (await admin<{ pairings: { invite: string; device: string }[] }>("pairings")).pairings.find((one) => one.device === signed.id)!;
+    await expect(admin("approvePairing", { invite: ask.invite, device: signed.id })).rejects.toThrow(/409 others speak through that device/);
+    const device = (await admin<{ devices: { id: string; scopes: string[] }[] }>("fleet")).devices.find((one) => one.id === signed.id)!;
+    expect([device.scopes, (await admin<{ pairings: { device: string }[] }>("pairings")).pairings.filter((one) => one.device === signed.id)]).toEqual([[], []]);
+  }, 20_000);
+
+  test("N15: a restored backup of the node's own database brings no such word back", () => {
+    const local = new Database(":memory:");
+    const before = new TeamDevices(local);
+    before.set("c_server", true);
+    before.setAnswers("c_server", true);
+    expect([new TeamDevices(local).has("c_server"), new TeamDevices(local).answers("c_server")]).toEqual([true, true]);
+    local.exec("CREATE TABLE backup_of (day TEXT NOT NULL); INSERT INTO backup_of VALUES ('20261130')");
+    const restored = new TeamDevices(local);
+    expect([restored.has("c_server"), restored.answers("c_server"), restored.spoken("c_server")]).toEqual([false, false, true]);
+    // (Given again since, it stands: the mark is the same backup's still, until the apps' server takes it away.)
+    restored.set("c_server", true);
+    expect(new TeamDevices(local).has("c_server")).toBe(true);
+    // Another is ended again.
+    local.exec("UPDATE backup_of SET day = '20261201'");
+    expect(new TeamDevices(local).has("c_server")).toBe(false);
+  });
+
+  test("N15: words that are both an app's and a device's are the stricter of the two, and shown in neither's conversation", () => {
+    const app = { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude" };
+    const [both, appsOwn, device] = [outsideWords({ app, through: "c_server" })!, outsideWords({ app })!, outsideWords({ through: "c_server" })!];
+    expect([both, appsOwn, device].map(goesBack)).toEqual([true, false, true]);
+    expect([shownIn(both, both), shownIn(both, appsOwn), shownIn(both, device), shownIn(both, null)]).toEqual([true, false, false, false]);
+    const store = new TeamStore(":memory:");
+    store.saveAgent({ id: "ada", name: "Ada" });
+    const room = store.direct("ada", undefined, { of: "device", id: "c_server", name: "the app's server" });
+    const asked = store.createTask({ room: store.direct("ada").id, assignee: "ada", title: "Theirs", goal: "Theirs." }, { words: { of: "app", app } });
+    const made = store.createTask({ room: room.id, assignee: "ada", title: "Theirs", goal: "Theirs." }, { words: { of: "you", after: asked.id } });
+    expect([made.app?.id, made.through]).toEqual([app.id, "c_server"]);
+    // What follows in its conversation is both too.
+    const next = store.createTask({ room: room.id, assignee: "ada", title: "Next", goal: "Next." }, { words: { of: "agent", agent: "ada", chainId: made.chainId } });
+    expect([next.app?.id, next.through, outsideWords(next)]).toEqual([app.id, "c_server", both]);
+    const there = store.createTask({ room: store.direct("ada").id, assignee: "ada", title: "There", goal: "There." }, { words: { of: "agent", agent: "ada", chainId: made.chainId } });
+    expect([there.app?.id, there.through]).toEqual([app.id, "c_server"]);
+    store.close();
+  });
+
+  test("another node's chat is given none of the owner's archived chats", async () => {
+    // (A node of the fleet that asks: the archive's own context, as the answer is prepared.)
+    const { identity } = daemon;
+    await daemon.archive.store.ingest({ kind: "chat", source: "chats", sourceId: "cv_wren:2", title: "The wren", description: "You: What is the wren called?\n\nYour agent: Beatrix, said quietly.", trust: "agent", createdAt: Date.now(), tags: ["chat"], meta: {}, links: [] });
+    fresh();
+    await chat(phone, "markOwnWren: what is the wren called?");
+    expect(turnOf("markOwnWren").said.includes("Beatrix")).toBe(true);
+    const route = routes.chat;
+    const body = JSON.stringify({ messages: [{ role: "user", content: "markNode: what is the wren called?" }], archive: true });
+    const headers = await signRequest(identity.id as any, async (bytes: Uint8Array) => identity.sign(bytes as never) as never, route.method, route.path, utf8(body), Date.now(), identity.id);
+    const response = await fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { ...headers, "content-type": "application/json" }, body });
+    await response.text();
+    expect(response.status).toBe(200);
+    expect(turnOf("markNode").said.includes("Beatrix")).toBe(false);
+  }, 20_000);
+});
+
 describe("an agent the owner connected with team is never given more by taking something from it", () => {
   const arm = async (label: string, scopes: string[]) => {
     const { token } = await admin<{ token: string }>("mintArm", { label, scopes });
@@ -421,7 +497,6 @@ describe("an agent the owner connected with team is never given more by taking s
       await admin("saveAgent", { id: "eve", name: "Eve", role: "engineer" });
       await admin("controlTeam", { action: "pause", agent: "eve" });
       // (A room of its own with her, as a task it gives makes; and a task there that waits for her.)
-      const { Database } = await import("bun:sqlite");
       const local = new Database(join(home.dir, "team.db"));
       const room = { id: `its-${label}`, name: `Eve, through the agent ${label}`, members: ["eve"], direct: false, turnBudget: 8, paused: false, createdAt: Date.now(), updatedAt: Date.now(), outside: { of: "device", id: `arm:${label}`, name: `the agent ${label}` } };
       local.query("INSERT INTO team_rooms(id,value) VALUES(?,?)").run(room.id, JSON.stringify(room));

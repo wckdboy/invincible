@@ -4382,6 +4382,21 @@ describe("a task a connected app asked for", () => {
       }
     });
 
+    // The second independent check of 1 December 2026, N15: one that is both was taken for the app's, and told your memory.
+    test("nor of one that is both an app's, which reads no answer, and a device's: what either withholds is withheld, whatever your word about the device", async () => {
+      const script = () => [say("1. Do it."), say("```sh\necho one\n```"), say("DONE\nFirst."), say("PASS\nFine.")];
+      for (const given of [false, true]) {
+        const { bodies, outcome } = await prompts({ app: APP, through: "c_fake" }, script(), { exec: async () => result(), given: () => given });
+        expect([given, bodies.flatMap((body) => body.match(/PLANTED-[a-z]+/g) ?? []), outcome.verified]).toEqual([given, [], true]);
+      }
+    });
+
+    test("and one a device reads back starts from its agent's repository as it is now, or not at all, whatever your word about the device", async () => {
+      for (const over of [{ through: "c_fake" }, { app: APP, through: "c_fake" }])
+        for (const given of [false, true])
+          await expect(prompts(over, [say("1. Do it."), say("DONE\nBuilt."), say("PASS\nFine.")], { ...repository("stale"), given: () => given })).rejects.toThrow("so it starts only from https://github.com/you/project as it is now");
+    });
+
     test("in its agent's repository it starts from that as it is now, or not at all: never from a clone other work left as it is", async () => {
       for (const how of ["stale", "local", "from"]) {
         await expect(inRepository(ANSWERED, how)).rejects.toThrow("Workspace not ready: what this task says goes back to the app that asked for it, so it starts only from https://github.com/you/project as it is now, and that couldn't be fetched; take it up again once it can be");

@@ -16,7 +16,19 @@ export class TeamDevices {
     const columns = new Set(db.query<{ name: string }, []>("PRAGMA table_info(team_devices)").all().map((c) => c.name));
     if (!columns.has("allowed")) db.exec("ALTER TABLE team_devices ADD COLUMN allowed INTEGER NOT NULL DEFAULT 1");
     if (!columns.has("answers")) db.exec("ALTER TABLE team_devices ADD COLUMN answers INTEGER NOT NULL DEFAULT 0");
+    db.exec("CREATE TABLE IF NOT EXISTS team_restored (day TEXT PRIMARY KEY)");
+    this.fromBackup();
     db.exec("CREATE TABLE IF NOT EXISTS team_given (task TEXT PRIMARY KEY, by TEXT NOT NULL, at INTEGER NOT NULL)");
+  }
+
+  /**
+   * The node's own database is a restored backup's (backups.ts marks its copies): it brings back a word you may have taken
+   * back since, so each ends, as the connected apps' grants do (AuthServer.fromBackup); given again, it stands. Once a backup.
+   */
+  private fromBackup(): void {
+    if (!this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'backup_of'").get()) return;
+    const day = this.db.query<{ day: string }, []>("SELECT day FROM backup_of").get()?.day ?? "";
+    if (this.db.query("INSERT OR IGNORE INTO team_restored (day) VALUES (?)").run(day).changes) this.db.exec("UPDATE team_devices SET allowed = 0, answers = 0");
   }
 
   /** Whether it may, now. */

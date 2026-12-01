@@ -771,7 +771,7 @@ export interface TeamTaskApp {
  * back from such words (an agent's own approval, an order, the owner's notes, a note an agent keeps, a command in its VM) is
  * held back by this and by neither kind alone. The test (node's outside-notion.test.ts) lists each place that reads one kind.
  */
-export type OutsideWords = { of: "app"; id: string; name: string; answered: boolean } | { of: "device"; id: string };
+export type OutsideWords = { of: "app"; id: string; name: string; answered: boolean; /** Both are so: what it came through. */ through?: string } | { of: "device"; id: string };
 /** What a record says of it: its app's, or whose it came through. */
 export interface MadeOfWords {
   app?: Pick<TeamTaskApp, "id" | "name" | "answered"> | null;
@@ -779,11 +779,13 @@ export interface MadeOfWords {
 }
 export function outsideWords(made: MadeOfWords | null | undefined): OutsideWords | null {
   if (!made) return null;
-  if (made.app) return { of: "app", id: made.app.id, name: made.app.name, answered: made.app.answered === true };
+  if (made.app) return { of: "app", id: made.app.id, name: made.app.name, answered: made.app.answered === true, ...(made.through ? { through: made.through } : {}) };
   return made.through ? { of: "device", id: made.through } : null;
 }
 /** Whether what is said in answer to them goes back to whoever spoke them: to a device, always; to an app, where its task says so (TeamTaskApp.answered). */
-export const goesBack = (words: OutsideWords): boolean => words.of === "device" || words.answered;
+export const goesBack = (words: OutsideWords): boolean => words.of === "device" || words.answered || words.through !== undefined;
+/** The device, or the agent you connected, they came through, whatever else they are (an app's too); undefined: none. */
+export const cameBy = (words: OutsideWords | null | undefined): string | undefined => (!words ? undefined : words.of === "device" ? words.id : words.through);
 /** A room of such words' own: whose, and their name as it is said. */
 export interface OutsideRoom {
   of: "app" | "device";
@@ -792,15 +794,16 @@ export interface OutsideRoom {
 }
 /** Whose words come into a room, as a record of work there says it. */
 export const madeOfRoom = ({ outside }: Pick<TeamRoom, "outside">): MadeOfWords => (!outside ? {} : outside.of === "app" ? { app: outside } : { through: outside.id });
-/** The same words, of one conversation and another (null: the owner's own). */
-export const outsideMark = (words: Pick<OutsideRoom, "of" | "id"> | null | undefined): string | null => (words ? `${words.of}:${words.id}` : null);
+/** The same words, of one conversation and another (null: the owner's own). Those that are both an app's and a device's are neither's. */
+export const outsideMark = (words: Marked | null | undefined): string | null => (words ? `${words.of}:${words.id}${words.through === undefined ? "" : ` through ${words.through}`}` : null);
+type Marked = Pick<OutsideRoom, "of" | "id"> & { through?: string };
 /**
  * Whether what is made of some words is shown in a conversation of others (null: the owner's own): only of the very same.
  * Whatever puts a task's words, a room's or what was said into a prompt, or into an answer of the node's to a device or an
  * app, asks this, whichever of the two is the owner's; and what is shown to the owner, on their own screens, is shown
  * whole, saying whose words it is made of. The test (node's outside-shown.test.ts) lists each place that reads such words.
  */
-export const shownIn = (made: Pick<OutsideRoom, "of" | "id"> | null | undefined, here: Pick<OutsideRoom, "of" | "id"> | null | undefined): boolean => outsideMark(made) === outsideMark(here);
+export const shownIn = (made: Marked | null | undefined, here: Marked | null | undefined): boolean => outsideMark(made) === outsideMark(here);
 
 /**
  * A pull request a task fixes (PLAN #29, the node's ci-back.ts): its checks failed on `head`, so the agent whose work it

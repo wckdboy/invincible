@@ -1001,6 +1001,9 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
     } finally { clearTimeout(timer); leave(); }
   };
 
+  /** Whether your word about the device such words came through gives them what is an agent's: never an app's, nor both's. */
+  const onYourWord = (words: OutsideWords): boolean => words.of === "device" && deps.given?.(words) === true;
+
   /** Rooms whose story is being told anew now: a second agent waits for it rather than telling it again. */
   const telling = new Map<string, Promise<void>>();
   /** A room's story, told anew first when what follows it has outgrown a turn's share (STORY). */
@@ -1035,7 +1038,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       const outside = ctx.outside ?? null;
       // Whether what is the agent's own, and what it knows of the owner's, goes with its answer: where that answer stays the
       // owner's, or their word about whoever it goes back to gives it.
-      const given = outside === null || !goesBack(outside) || deps.given?.(outside) === true;
+      const given = outside === null || !goesBack(outside) || onYourWord(outside);
       const extra = deps.tools(agent, ctx.signal, outside);
       let prepared: Promise<void> | undefined;
       const schema = {
@@ -1175,7 +1178,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       // agent's own VM, whose profile, hooks and processes outlive it into the agent's next task, which holds your keys;
       // whatever your word about them. That word tells it what its agent knows, and gives it neither the VM nor a key.
       const words = outsideWords(task);
-      const byWord = words !== null && deps.given?.(words) === true;
+      const byWord = words !== null && onYourWord(words);
       const apart = handed || words !== null;
       // One whose answer goes back to whoever asked (TeamTaskApp.answered; a device's, read back there): it is told only what is listed (answeredTold).
       const answered = words !== null && !byWord && goesBack(words);
