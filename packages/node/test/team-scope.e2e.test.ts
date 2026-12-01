@@ -2,12 +2,16 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clientIdentity, decodeInvite, fromB64u, newClientSecret, pairProof, type RouteName, routes, signRequest, type TeamReplyEvent, type TeamTask, utf8 } from "@invincible/core";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { clientIdentity, decodeInvite, fromB64u, newClientSecret, pairProof, type RouteName, type RouteScope, routes, signRequest, type TeamGivenView, type TeamReplyEvent, type TeamTask, utf8 } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import { sseData } from "../src/inv/client.ts";
+import { createMcpServer } from "../src/mcp.ts";
+import { toolsFor } from "../src/tools.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -70,7 +74,7 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const OPENED: [RouteName, object][] = [["directAgent", { id: "ada" }], ["postTeamMessage", { room: "nowhere", text: "Hello." }], ["teamReplies", { room: "nowhere", message: "message-x" }], ["stopTeamReplies", { room: "nowhere", message: "message-x" }], ["giveTeamTask", { goal: "Fix the importer.", gates: ["true"] }]];
+const OPENED: [RouteName, object][] = [["directAgent", { id: "ada" }], ["postTeamMessage", { room: "nowhere", text: "Hello." }], ["teamReplies", { room: "nowhere", message: "message-x" }], ["stopTeamReplies", { room: "nowhere", message: "message-x" }], ["giveTeamTask", { goal: "Fix the importer.", gates: ["true"] }], ["teamGiven", {}]];
 
 test("without it, none of the four is this device's; with it they are, and it says so of itself", async () => {
   for (const [name, input] of OPENED) expect([name, (await call(server, name, input)).status]).toEqual([name, 403]);
@@ -119,11 +123,54 @@ describe("what it doesn't open", () => {
 
   test("an agent you connected gives work with it, and speaks in no room and reads no reply", async () => {
     for (const [name, input] of OPENED.slice(0, 4)) expect([name, (await call(arm, name, input)).status]).toEqual([name, 403]);
-    const { task } = await api<{ task: TeamTask }>("giveTeamTask", { goal: "Look at the importer.", gates: ["true"], budgetUsd: 1 }, arm);
+    expect(await api("teamGiven", {}, arm)).toEqual({ tasks: [] });
+    await api("saveAgent", { id: "lin", name: "Lin", role: "planner" });
+    const nobody = await call(arm, "giveTeamTask", { goal: "Look at the importer.", agent: "bob" });
+    expect([nobody.status, ((await nobody.json()) as { error: string }).error]).toEqual([404, "no agent bob (there are: ada, lin)"]);
+    const named = await api<{ task: TeamTask }>("giveTeamTask", { goal: "Look at the notes.", gates: ["true"], budgetUsd: 1, agent: "lin" }, arm);
+    expect(named.task.assignee).toBe("lin");
+    await api("controlTeam", { action: "stop", task: named.task.id });
+    const { task } = await api<{ task: TeamTask }>("giveTeamTask", { goal: "Look at the importer.", gates: ["true"], budgetUsd: 1, agent: "ada" }, arm);
     expect(task).toMatchObject({ assignee: "ada", budgetUsd: 1 });
     const { entries } = await api<{ entries: { text: string }[] }>("teamTrail", { task: task.id });
     expect(entries.map((e) => e.text).join("\n")).toContain("Given from the agent threads, which may not spend for you, within its budget of $1");
     await api("controlTeam", { action: "stop", task: task.id });
+    // It reads back what it gave, and nobody else's.
+    const own = await api<{ tasks: TeamGivenView[] }>("teamGiven", {}, arm);
+    expect(own.tasks.map((one) => [one.id, one.agent, one.verified, one.budgetUsd])).toEqual([[task.id, "Ada", false, 1], [named.task.id, "Lin", false, 1]]);
+    // (Neither could be begun here, where agents have no computers: it ended, and says why.)
+    for (const one of own.tasks) expect([["failed", "stopped"].includes(one.status), one.error !== null]).toEqual([true, true]);
+    expect((await api<{ tasks: TeamGivenView[] }>("teamGiven", { task: named.task.id }, arm)).tasks.map((one) => one.id)).toEqual([named.task.id]);
+    const its = new Set(own.tasks.map((one) => one.id));
+    expect((await api<{ tasks: TeamGivenView[] }>("teamGiven", {}, server)).tasks.some((one) => its.has(one.id))).toBe(false);
+    expect((await call(you(), "teamGiven", {})).status).toBe(403);
+    await api("removeAgent", { id: "lin" });
+  });
+
+  test("the tools for it are an agent's that was given it, over MCP, and nobody else's", async () => {
+    const offered = async (scopes: RouteScope[]): Promise<string[]> => {
+      const mcp = createMcpServer({ base: `http://127.0.0.1:${port}`, token: "token" in arm ? arm.token : "", version: "test", scopes });
+      const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
+      await mcp.connect(serverSide);
+      const client = new Client({ name: "team-scope", version: "1" });
+      await client.connect(clientSide);
+      const names = (await client.listTools()).tools.map((one) => one.name);
+      if (names.includes("team_ask")) {
+        const said = async (name: string, args: object) => ((await client.callTool({ name, arguments: args as Record<string, unknown> })).content as { text: string }[])[0]!.text;
+        const gave = await said("team_ask", { goal: "Tidy the notes once more.", agent: "ada", budgetUsd: 1 });
+        const id = /task (task-\S+),/.exec(gave)![1]!;
+        expect(gave).toContain("Given to Ada");
+        expect(await said("team_asked", {})).toContain(`${id} · Ada`);
+        expect(await said("team_asked", { task: `task-${"x".repeat(12)}` })).toBe(`No task task-${"x".repeat(12)} was given from here.`);
+        expect(await said("team_ask", { goal: "Spend it all.", budgetUsd: 50 })).toContain("budgetUsd");
+        await api("controlTeam", { action: "stop", task: id });
+      }
+      await client.close();
+      return names.filter((name) => name.startsWith("team_"));
+    };
+    expect(await offered(["mind:read", "team"])).toEqual(["team_ask", "team_asked"]);
+    expect(await offered(["mind:read", "mind:write", "connect", "sandbox", "chat"])).toEqual([]);
+    expect(toolsFor(["mind:read", "chat", "fleet:admin"]).some((one) => one.name === "team_ask" || one.name === "team_asked")).toBe(false);
   });
 
   test("what it gives is held to what your agent may commit on its own: its budget, and the day's", async () => {

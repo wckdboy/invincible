@@ -3,8 +3,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { type RouteName, routes, THREAD_HEADER, threadNamed } from "@invincible/core";
+import { type RouteName, routes, TEAM_SCOPE, THREAD_HEADER, threadNamed } from "@invincible/core";
 import { ARM_DEFAULT_SCOPES } from "./arms.ts";
+import { teamTools } from "./team-tools.ts";
 import { INSTRUCTIONS, type ToolApi, toolsFor } from "./tools.ts";
 
 /*
@@ -102,7 +103,9 @@ export function instructionsFor(offered: ReadonlySet<string>): string {
 export function createMcpServer(opts: McpOptions): McpServer {
   const thread = threadNamed(opts.thread);
   const api = new ArmClient(opts.base, opts.token, undefined, thread);
-  const offered = toolsFor(opts.scopes ?? ARM_DEFAULT_SCOPES).filter((t) => !opts.only || opts.only.includes(t.name));
+  const scopes = opts.scopes ?? ARM_DEFAULT_SCOPES;
+  // (An agent given `team` gives the agents work too: teamTools.)
+  const offered = [...toolsFor(scopes), ...(scopes.includes(TEAM_SCOPE) ? teamTools : [])].filter((t) => !opts.only || opts.only.includes(t.name));
   const instructions = opts.only ? instructionsFor(new Set(offered.map((t) => t.name))) : INSTRUCTIONS;
   const server = new McpServer({ name: "invincible", title: "Invincible", version: opts.version }, { instructions });
 

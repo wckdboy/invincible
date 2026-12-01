@@ -11,6 +11,7 @@ import {
   THREAD_HEADER,
   threadNamed,
   askShown,
+  type TeamGivenView,
   plainLine,
   holdsScope,
   type RouteScope,
@@ -4253,16 +4254,31 @@ export function createApp(ctx: AppContext) {
     },
     // Yours (fleet:admin) as you give it. From a device or an agent that may only talk to the agents and give them work
     // (TEAM_SCOPE), it is held to what your agent may commit on its own, whose words it can't be told from being yours.
-    giveTeamTask: (input, p, req) => {
+    giveTeamTask: async (input, p, req) => {
       if (p.scopes.includes("fleet:admin")) {
         ownerOnly(p);
-        return giveTask(input, { words: { of: "you", after: null } }, req.signal);
+        const { agent, ...mine } = input;
+        return giveTask(mine, { words: { of: "you", after: null } }, req.signal, agent ? { agents: [agent] } : {});
       }
       if (p.kind !== "client" && p.kind !== "arm") throw new HttpError(403, "only a device or an agent of yours gives the agents work");
       const budgetUsd = input.budgetUsd ?? TEAM_LIMITS.ownTaskUsd;
       teamOf().mayGiveOwn(budgetUsd);
       const from = p.kind === "arm" ? `the agent ${p.label}` : (ctx.store.device(p.device)?.name ?? "a device of yours");
-      return giveTask({ ...input, budgetUsd }, { words: { of: "primary", after: null }, said: `Given from ${plainLine(from)}, which may not spend for you` }, req.signal);
+      const { agent, ...asked } = input;
+      const there = teamOf().snapshot().agents.map((one) => one.id);
+      if (agent && !there.includes(agent)) throw new HttpError(404, `no agent ${agent} (there are: ${there.join(", ") || "none"})`);
+      const given = await giveTask({ ...asked, budgetUsd }, { words: { of: "primary", after: null }, said: `Given from ${plainLine(from)}, which may not spend for you` }, req.signal, agent ? { agents: [agent] } : {});
+      ctx.teamDevices.gave(p.device, given.task.id);
+      return given;
+    },
+    teamGiven: (input, p) => {
+      if (p.kind !== "client" && p.kind !== "arm") throw new HttpError(403, "only a device or an agent of yours gave the agents work");
+      const store = teamOf().store;
+      const tasks = ctx.teamDevices.given(p.device).flatMap(({ task: id, at }): TeamGivenView[] => {
+        const task = input.task === undefined || input.task === id ? store.task(id) : null;
+        return task ? [{ id, agent: store.agent(task.assignee)?.name ?? task.assignee, title: task.title, status: task.status, verified: task.verified, budgetUsd: task.budgetUsd ?? 0, givenAt: at, error: task.error, output: redact(task.output).slice(0, 8_000) }] : [];
+      });
+      return { tasks };
     },
     teamReplies: (input, p, req) => { ownerOnly(p); return repliesStream(input.room, input.message, req); },
     stopTeamReplies: (input, p) => { ownerOnly(p); return { stopped: teamOf().stopReplies(input.room, input.message) }; },

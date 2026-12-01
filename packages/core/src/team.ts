@@ -943,3 +943,17 @@ export type TeamReplyEvent =
   | { type: "silent"; reply: string }
   | { type: "ended"; reply: string; agent: string; name: string; why: string }
   | { type: "done" };
+
+/** A task as whoever gave it with TEAM_SCOPE reads it back: how it stands, whether its proof passed, and what it says it came to. */
+export interface TeamGivenView {
+  id: string;
+  agent: string;
+  title: string;
+  status: TeamWorkStatus;
+  verified: boolean;
+  budgetUsd: number;
+  givenAt: number;
+  error: string | null;
+  /** What the agent says of it, once it has ended (its output, cut). */
+  output: string;
+}

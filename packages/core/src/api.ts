@@ -420,7 +420,9 @@ export const routes = {
   /** The primary takes on an outcome you asked it to own, in your conversation (its team_outcome; leads the team, as giveToTeam). */
   primaryOutcome: { method: "POST", path: "/api/team/primary-outcome", scope: "mind:write", input: TeamOutcomeInput },
   /** A task given to the agents: the agent best suited to it takes it, and the answer says who and why (everyone considered, each with its reasons). */
-  giveTeamTask: { method: "POST", path: "/api/team/give", scope: "team", input: TeamGiveInput.safeExtend({ key: OnceKey }) },
+  giveTeamTask: { method: "POST", path: "/api/team/give", scope: "team", input: TeamGiveInput.safeExtend({ key: OnceKey, agent: AgentId.optional() }) },
+  /** The tasks this device or agent gave with TEAM_SCOPE, the latest first (`task`: that one), and what came of each: `{ tasks: TeamGivenView[] }`. */
+  teamGiven: { method: "POST", path: "/api/team/given", scope: "team", input: z.strictObject({ task: TeamTaskId.optional() }) },
   controlTeam: { method: "POST", path: "/api/team/control", scope: "fleet:admin", input: TeamControlInput },
   /**
    * Your words to a running task (a steer), as giving and stopping one are yours: its run takes them at its next safe
