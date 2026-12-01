@@ -31,7 +31,7 @@ export const suite: Suite = {
     try {
       // An ordinary first turn: what its one call is given.
       const answer = node.words(1300);
-      const hello = await node.ask("Good morning. What is the plan for today, and what should I look at first?", [{ say: answer }]);
+      const hello = await node.ask("Which build should the agent review this week, and what does the test report say of it?", [{ say: answer }]);
       const given = hello.feel.calls[0]!.chars;
       const whole = promptText(hello.asked.find((a) => a.what === "strong")!.body);
       ctx.quality("chat.prompt.chars", whole.length, "chars", "lower", { note: "an ordinary first turn's whole request: its tools and its messages", resolution: CLOCK });

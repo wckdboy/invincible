@@ -62,7 +62,7 @@ afterAll(async () => {
 test("a turn is kept once, as it ends: its model calls by part, its tool, its times in order; the newest first", async () => {
   expect(await feel()).toEqual({ node: "feel", turns: [] });
   script = [look(), say(ANSWER)];
-  expect(await (await call("chat", { messages: [{ role: "user", content: `${QUESTION} harbour` }], save: true })).text()).toContain(ANSWER);
+  expect(await (await call("chat", { messages: [{ role: "user", content: `${QUESTION} harbour boat` }], save: true })).text()).toContain(ANSWER);
   script = [say(ANSWER)];
   await (await call("chat", { messages: [{ role: "user", content: "And again" }] })).text();
 
@@ -82,7 +82,7 @@ test("a turn is kept once, as it ends: its model calls by part, its tool, its ti
   expect(before!.memory).toBeGreaterThan(REMEMBERED.length);
   expect(before!.tools).toBeGreaterThan(1000);
   expect(before!.system).toBeGreaterThan(1000);
-  expect(before!.turn).toBe(`${QUESTION} harbour`.length);
+  expect(before!.turn).toBe(`${QUESTION} harbour boat`.length);
   expect(after).toEqual({ ...before!, turn: after!.turn });
   expect(after!.turn).toBe(before!.turn + 'recall{"query":"harbour"}'.length + first!.tools[0]!.chars);
   // Its times are in order, from the message.

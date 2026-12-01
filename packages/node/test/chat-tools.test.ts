@@ -554,6 +554,37 @@ describe("the time it is told", () => {
 });
 
 describe("what goes with a message", () => {
+  test("of its memories, the few that bear on the question, each in short; one that shares only a common word with it, none", async () => {
+    const admin = home.adminToken();
+    const made: string[] = [];
+    const keep = async (text: string) => made.push(((await (await call("remember", { text }, admin)).json()) as { id: string }).id);
+    try {
+      for (let i = 0; i < 9; i++) await keep(`The lighthouse lamp number ${i} is trimmed at dusk. ${"It burns whale oil and is cleaned with vinegar. ".repeat(20)}THE END`);
+      await keep("The kitchen garden is watered by the cook, and the harbour is not.");
+      await keep("The lighthouse keeper is called Maud.");
+      const recalled = async (question: string): Promise<{ trust: string; text: string }[]> => {
+        script = [say("At dusk.")];
+        await ask(admin, question);
+        const block = /Relevant memories from your shared mind:[\s\S]*?<\/memories-[^>]+>/.exec(toldIn(bodies[0]))?.[0] ?? "";
+        return block.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line) as { trust: string; text: string });
+      };
+      const lamps = await recalled("When is the lighthouse lamp to be trimmed, and what does it burn?");
+      expect(lamps).toHaveLength(5);
+      for (const { text } of lamps) {
+        expect(text).toContain("lighthouse lamp");
+        expect(text.length).toBeLessThanOrEqual(320);
+        expect(text.endsWith("… (recall it to read it whole)")).toBe(true);
+      }
+      // "and", "is", "the", "not": words that say nothing of what a question is about bring nothing with it.
+      expect(await recalled("And is the bridge not the same?")).toEqual([]);
+      // One word of several isn't about it; the only word of one is.
+      expect((await recalled("Which keeper trimmed the beacon at Skagen?")).every((m) => m.text.includes("lighthouse lamp"))).toBe(true);
+      expect((await recalled("Maud?")).map((m) => m.text)).toEqual(["The lighthouse keeper is called Maud."]);
+    } finally {
+      for (const id of made) await call("forget", { id }, admin);
+    }
+  });
+
   test("is this node's, before the message, and nothing recalled can pass for the message itself", async () => {
     const admin = home.adminToken();
     const { token } = (await (await call("mintArm", { label: "planter" }, admin)).json()) as { token: string };
