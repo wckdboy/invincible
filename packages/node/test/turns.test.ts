@@ -147,6 +147,23 @@ describe("a turn the node owns", () => {
     expect(t.hub.running()).toEqual([]);
   });
 
+  test("a model at work with nothing to show: each word of it live, its latest alone to whoever attaches later; nothing of it is kept", async () => {
+    const t = setup();
+    const id = t.chat();
+    const turn = t.hub.start(t.spec(id, "Plan it."));
+    const first = watch(t.hub, turn.id);
+    for (const ms of [1_000, 1_500, 2_000]) t.answers[0]!.emit({ type: "thinking", ms, chars: ms });
+    t.answers[0]!.say("First.");
+    t.answers[0]!.emit({ type: "thinking", ms: 1_000, chars: 1 });
+    await settle();
+    expect(first.types().filter((type) => type === "thinking")).toHaveLength(4);
+    const late = watch(t.hub, turn.id);
+    expect(late.events.filter((e) => e?.type === "thinking")).toEqual([{ type: "thinking", ms: 2_000, chars: 2_000 }, { type: "thinking", ms: 1_000, chars: 1 }]);
+    t.answers[0]!.end();
+    await turn.ended;
+    expect(JSON.stringify(t.chats.get(id)!.messages)).not.toContain("thinking");
+  });
+
   test("a page that attaches mid-turn sees it from its start, then live; leaving stops nothing", async () => {
     const t = setup();
     const id = t.chat();

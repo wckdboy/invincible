@@ -909,7 +909,9 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
       toolCount(turn) ? { text: `${toolCount(turn)} tool${toolCount(turn) > 1 ? "s" : ""}` } : null,
       turn.fallbacks ? { text: `${turn.fallbacks} fallback${turn.fallbacks > 1 ? "s" : ""}` } : null,
     ].filter((part): part is { text: string; tech?: boolean } => part !== null);
-    const summaryText = writing ? (current?.text ?? "Starting…") : parts.map((part) => part.text).join(" · ");
+    // (A model at work says for how long on the one line: no line of its own comes and goes.)
+    const atWork = current?.state === "active" && !current.tool ? current.progress?.message : null;
+    const summaryText = writing ? [current?.text ?? "Starting…", atWork].filter(Boolean).join(" · ") : parts.map((part) => part.text).join(" · ");
     const details = h(
       "details",
       { class: "process", open: writing && turn.steps.length > 1 },
@@ -927,7 +929,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
             "li",
             { class: "step", "data-state": s.state },
             h("span", { class: "step-mark" }, s.state === "active" ? spinner("sm") : icon(s.state === "done" ? "check" : stepIcon(s))),
-            h("span", { class: "step-text" }, s.text, s.detail ? h("div", { class: "step-detail" }, s.detail) : null, s.state === "active" && s.progress && saysHow(s.progress) ? progressView(s.progress) : null, stoppable(s, Date.now()) ? stopCallButton(s.tool!) : null),
+            h("span", { class: "step-text" }, s.text, s.detail ? h("div", { class: "step-detail" }, s.detail) : null, s.state === "active" && s.tool && s.progress && saysHow(s.progress) ? progressView(s.progress) : null, stoppable(s, Date.now()) ? stopCallButton(s.tool!) : null),
           ),
         ),
       ),

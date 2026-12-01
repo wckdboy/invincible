@@ -164,6 +164,31 @@ describe("a turn's stream, as the thread on screen", () => {
     expect(running.progress).toBeUndefined();
   });
 
+  test("a model at work with nothing to show says for how long and how much, on the step it is at; its next word or step ends that", () => {
+    const thread = fresh();
+    const answer = beginTurn(thread, "Plan it.", "planner", 0);
+    const now = () => answer.steps.at(-1)!;
+    feed(thread, [{ type: "model", ref: "a/m" }, { type: "thinking", ms: 1_020, chars: 0 }]);
+    expect([now().text, now().state, now().progress?.message]).toEqual(["Thinking with a/m", "active", "1 s"]);
+    feed(thread, [{ type: "thinking", ms: 12_400, chars: 3_400 }]);
+    expect([answer.steps.length, now().progress?.message]).toEqual([2, "12 s, 3,400 characters so far"]);
+    // Its words end that; gone quiet among them, it is said of them.
+    feed(thread, [{ type: "text", text: "First, " }]);
+    expect([answer.steps[1]!.state, answer.steps[1]!.progress, now().text, now().progress]).toEqual(["done", undefined, "Answering", undefined]);
+    feed(thread, [{ type: "thinking", ms: 2_000, chars: 80 }]);
+    expect([now().text, now().progress?.message]).toEqual(["Answering", "2 s, 80 characters so far"]);
+    feed(thread, [{ type: "text", text: "the schema." }]);
+    expect([now().text, now().progress, answer.content]).toEqual(["Answering", undefined, "First, the schema."]);
+    // Back from a tool, a step of its own; while one runs, that is what is said.
+    feed(thread, [{ type: "tool", id: "c1", name: "recall", title: "Recall", input: "" }]);
+    expect(applyEvent(thread, { type: "thinking", ms: 1_000, chars: 5 }, 1)).toBeNull();
+    feed(thread, [{ type: "tool_result", id: "c1", name: "recall", ok: true, summary: "2" }, { type: "thinking", ms: 1_000, chars: 5 }]);
+    expect([now().text, now().state, now().progress?.message]).toEqual(["Thinking with a/m", "active", "1 s, 5 characters so far"]);
+    feed(thread, [{ type: "done", ref: "a/m" }]);
+    endTurn(thread, 1);
+    expect(answer.steps.some((s) => s.state === "active" || s.progress)).toBe(false);
+  });
+
   test("a tool is under way until its own result comes, whatever begins after it; a turn that ends ends what is left", () => {
     const thread = fresh();
     const answer = beginTurn(thread, "Plan it.", "planner", 0);

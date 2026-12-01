@@ -21,6 +21,8 @@ export interface ModelsContext {
   /** How long a quick model may take before something of its is shown (FRONT_MS), and words read on only for their cost (DRAIN_MS); tests pass less. */
   frontMs?: number;
   drainMs?: number;
+  /** How long an answer someone watches may show nothing before it is said that its model is at work (QUIET_SAID_MS); tests pass less. */
+  quietSaidMs?: number;
   /** Waits out a burst before a model's call is asked again (bursts.ts; tests count the waits instead). */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** The node's one pacer (bursts.ts Pacer): a provider with a pace is called within it by every caller. Absent: no pace kept. */
@@ -102,7 +104,10 @@ export interface ChatRequest {
    * agent's own), has no quick model before it.
    */
   front?: { role: string; words: string; chosen?: boolean };
-  /** Someone watches it: the looks it asks for (ChatTools.together) begin as soon as each is asked for whole, while it goes on asking. */
+  /**
+   * Someone watches it: that its model is at work is said while it shows nothing (`thinking`), and the looks it asks for
+   * (ChatTools.together) begin as soon as each is asked for whole, while it goes on asking.
+   */
   live?: boolean;
   /** Told how the turn goes, in times and counts (turn-meter.ts): each model call's, and each tool's. */
   meter?: TurnMeter;
@@ -235,6 +240,11 @@ export interface ChatTools {
 
 /** What a context holds by part, with the messages before this one beside the history it already counts. */
 const withHistory = (parts: Record<"memory" | "context" | "history", number>, earlier: number) => ({ ...parts, history: parts.history + earlier });
+
+/** How long an answer may show nothing before it is said that its model is at work; how often then, where it has sent more; where it hasn't. */
+const QUIET_SAID_MS = 1_000;
+const WORKING_EVERY_MS = 500;
+const SILENT_EVERY_MS = 2_000;
 
 /** How many of a round's calls run at once, at most. */
 const TOGETHER = 8;
@@ -584,15 +594,15 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
     }
     // Whether it reads pictures, where a check has said: then that, not the rule of thumb (adapters.ts seesImages).
     const sees = readsScreens(checkOf(ctx.store, ref));
-    /** The call under way, as it is heard (an answer someone watches): the calls it has asked for. */
-    let live: { called(call: ToolCall): void } | null = null;
+    /** The call under way, as it is heard (an answer someone watches): what it sends unseen, and the calls it has asked for. */
+    let live: { unseen(chars: number): void; called(call: ToolCall): void } | null = null;
     /** The call under way, as the turn's meter counts it, and what this turn has said and been told so far, in characters. */
     let metered: CallMeter | null = null;
     let exchange = 0;
     // A quick model thinks no more than it must, whatever the messages say; the strong one goes on from what it began.
     const given = first ? messages.map(({ effort: _, ...m }: ModelMessage): ModelMessage => m) : goingOn(messages, begun);
     const carried = messageChars(given) - messageChars(messages);
-    const begin = (system: string, messages: ModelMessage[], signal: AbortSignal | undefined, context: string | undefined, effort: CallEffort, told: Pick<CompletionInput, "heard" | "called"> = {}): Conversation =>
+    const begin = (system: string, messages: ModelMessage[], signal: AbortSignal | undefined, context: string | undefined, effort: CallEffort, told: Pick<CompletionInput, "heard" | "unseen" | "called"> = {}): Conversation =>
       conversationFor({
         provider,
         model: parsed.model,
@@ -616,7 +626,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
       exchange = carried + handed.flat().reduce((sum, text) => sum + text.length, 0);
       const fresh = begin(system, given, req.signal, context, first ? (pinnedEffort(ctx.store, role) ?? "none") : (pinned ?? effortFor(req.role)), {
         heard: () => metered?.heard(),
-        ...(req.live ? { called: (call: ToolCall) => live?.called(call) } : {}),
+        ...(req.live ? { unseen: (chars: number) => live?.unseen(chars), called: (call: ToolCall) => live?.called(call) } : {}),
       });
       for (const texts of handed) fresh.interject(texts, "");
       return fresh;
@@ -716,15 +726,26 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
           const call = tools!.resolve?.(made) ?? made;
           return { call, known: made !== call || offered.some((s) => s.name === call.name), asked: `${call.name}\n${canonical((call.input ?? null) as Json)}` };
         };
-        // An answer someone watches: what is heard of the call as it goes (the looks it has asked for, each begun at once) is
-        // said between its words.
+        // An answer someone watches: what is heard of the call as it goes (that it is at work, the looks it has asked for,
+        // each begun at once) is said between its words.
         const early = new Map<string, { call: ToolCall; asked: string; ended: Promise<Outcome>; reported: boolean }>();
         const heard: ChatStreamEvent[] = [];
         let ring: () => void = () => {};
         let leading = true;
+        /** Since when nothing of it has been shown, what it has sent unseen in that time, and when and of how much that was said last. */
+        let quiet = { from: performance.now(), chars: 0, saidAt: -Infinity, said: 0 };
+        const seen = (): void => void (quiet = { from: performance.now(), chars: 0, saidAt: -Infinity, said: 0 });
+        const beat = req.live ? setInterval(() => {
+          const now = performance.now();
+          if (!live || now - quiet.from < (ctx.quietSaidMs ?? QUIET_SAID_MS) || now - quiet.saidAt < (quiet.chars > quiet.said ? WORKING_EVERY_MS : SILENT_EVERY_MS)) return;
+          Object.assign(quiet, { saidAt: now, said: quiet.chars });
+          heard.push({ type: "thinking", ms: Math.round(now - quiet.from), chars: quiet.chars });
+          ring();
+        }, Math.min(100, ctx.quietSaidMs ?? 100)) : undefined;
         live = !req.live
           ? null
           : {
+              unseen: (chars) => void (quiet.chars += chars),
               called: (made) => {
                 // (The looks that lead: one after a call that may change something waits for its place. None of a quick model's:
                 // it may be handing over.)
@@ -734,6 +755,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
                 if (!leading) return;
                 const { title, input } = tools.describe(one.call);
                 heard.push({ type: "tool", id: one.call.id, name: one.call.name, title, input });
+                seen();
                 const begun = { call: one.call, asked: one.asked, ended: beginCall(one.call, one.known, one.asked), reported: false };
                 early.set(one.call.id, begun);
                 ring();
@@ -799,6 +821,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             if (resumed || apart) yield { type: "text", text: "\n\n" };
             resumed = apart = false;
             emitted = spoke = wrote = true;
+            seen();
             said += next.value;
             if (first) begun.said += next.value;
             if (said.trim()) metered?.said();
@@ -854,6 +877,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
           throw error;
         } finally {
           deaf?.();
+          clearInterval(beat);
         }
         yield* tally();
         refused = 0;

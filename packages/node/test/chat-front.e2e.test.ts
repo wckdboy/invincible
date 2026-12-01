@@ -107,6 +107,46 @@ describe("your message is answered first by a quick model", () => {
     expect(turns[0]!.calls.map((c) => c.model)).toEqual(["deepseek/quick", "deepseek/strong"]);
   });
 
+  test("a plan that takes its time says it is under way within two seconds, and goes on saying so; its words come as they are written", async () => {
+    const enc = new TextEncoder();
+    const chunk = (delta: object) => enc.encode(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
+    const thinks = () => new Response(new ReadableStream<Uint8Array>({
+      async start(c) {
+        for (let i = 0; i < 24; i++) {
+          c.enqueue(chunk({ reasoning_content: "PRIVATE-THOUGHT " }));
+          await Bun.sleep(100);
+        }
+        for (const word of ["First ", "the ", "schema."]) {
+          c.enqueue(chunk({ content: word }));
+          await Bun.sleep(60);
+        }
+        c.enqueue(enc.encode("data: [DONE]\n\n"));
+        c.close();
+      },
+    }), { headers: { "content-type": "text/event-stream" } });
+    script = { quick: [toCall("hand_over", {})], strong: [thinks] };
+    const times: { type: string; at: number }[] = [];
+    const began = performance.now();
+    const reply = await call("chat", { messages: [{ role: "user", content: "Plan the move." }] });
+    let left = "";
+    let whole = "";
+    for await (const bytes of reply.body!) {
+      left += new TextDecoder().decode(bytes);
+      for (let cut: number; (cut = left.indexOf("\n\n")) >= 0; left = left.slice(cut + 2)) {
+        const line = left.slice(0, cut);
+        if (!line.startsWith("data: ")) continue;
+        whole += line;
+        times.push({ type: JSON.parse(line.slice(6)).type, at: performance.now() - began });
+      }
+    }
+    const shown = times.filter((e) => ["thinking", "tool", "text"].includes(e.type));
+    expect(shown[0]!.at).toBeLessThan(2_000);
+    for (let i = 1; i < shown.length; i++) expect(shown[i]!.at - shown[i - 1]!.at).toBeLessThan(2_000);
+    expect(shown.filter((e) => e.type === "thinking").length).toBeGreaterThanOrEqual(2);
+    expect(shown.filter((e) => e.type === "text").length).toBe(3);
+    expect(whole).not.toContain("PRIVATE-THOUGHT");
+  }, 20_000);
+
   test("work is the planner's: an agent's task it would give is handed over with it, through use_tool as by its own name", async () => {
     for (const given of [toCall("use_tool", { name: "team_give", input: { goal: "Build it." } }), toCall("team_give", { goal: "Build it." }), toCall("use_tool", { name: "sandbox_run", input: { command: "true" } })]) {
       script = { quick: [given], strong: [say("I'd ask Ada.")] };

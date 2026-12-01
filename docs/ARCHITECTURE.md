@@ -574,6 +574,10 @@ The models layer, carried (§10):
     a model, a role or a level of thinking you choose with a message stands. A message that asks for something done is
     told apart beside the answer (`asksForDoing`): nothing the quick model says of it is shown, the node says what a tool
     did in a line of its own, and the planner's goes on. Words for a model on this machine stay on it, folded too;
+  - an answer of a chat never goes quiet: while its model has nothing to show (it thinks, or writes what a call is given)
+    the stream says so after a second, for how long and how many characters it has sent, never a word of them
+    (`thinking`, `packages/core/src/api.ts`). What its model asks to look at begins as soon as each look is asked for
+    whole, beside the rest, while it goes on asking; a quick model's waits for its round to end, for that may hand over;
   - an audit of an agent's running task, a chore of its own (`audit`): on the reviewer's models until you hire some,
     so the reviewer's strongest answer for the review that decides, and a cheaper one can look in every 20 commands.
   - A roster you set is never reordered. Work stuck on the engineer's models goes up to the planner's (§6, escalation);

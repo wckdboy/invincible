@@ -619,9 +619,10 @@ export class TurnHub {
 
   private emit(turn: Live, event: ChatStreamEvent): void {
     const last = turn.buffer.at(-1);
-    // A run of text is one event to whoever attaches later; and how a call is going, its latest word alone.
+    // A run of text is one event to whoever attaches later; and how a call or its model is going, its latest word alone.
     if (event.type === "text" && last?.type === "text") turn.buffer[turn.buffer.length - 1] = { type: "text", text: last.text + event.text };
     else if (event.type === "tool_progress" && last?.type === "tool_progress" && last.id === event.id) turn.buffer[turn.buffer.length - 1] = event;
+    else if (event.type === "thinking" && last?.type === "thinking") turn.buffer[turn.buffer.length - 1] = event;
     else turn.buffer.push(event);
     for (const listener of [...turn.listeners]) listener(event);
   }

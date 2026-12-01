@@ -282,12 +282,16 @@ function step(turn: Turn, next: Step): void {
 
 function ended(s: Step): void {
   s.state = "done";
+  delete s.progress;
 }
 
 /** Nothing more comes to it: what was still under way is. */
 function endSteps(turn: Turn): void {
   for (const s of turn.steps) if (s.state === "active") ended(s);
 }
+
+/** How long a model has been at work with nothing to show, and how much it has sent in that time, in words. */
+const atWork = (ms: number, chars: number): string => `${Math.round(ms / 1000)} s${chars ? `, ${chars.toLocaleString("en")} characters so far` : ""}`;
 
 const blank = (thread: Thread, as: string, now: number, model?: string): Turn => {
   const turn: Turn = { id: thread.nextId++, role: "assistant", content: "", as, ...(model ? { model } : {}), steps: [], status: "streaming", fallbacks: 0, startedAt: now };
@@ -357,6 +361,13 @@ export function applyEvent(thread: Thread, event: ChatStreamEvent, now: number):
       if (s?.state === "active") s.progress = { done: event.done, total: event.total, message: event.message };
       return s ? turn : null;
     }
+    case "thinking": {
+      // Its model at work with nothing to show: said on the step it is at (a tool that runs says more than that).
+      if (turn.steps.some((s) => s.tool && s.state === "active")) return null;
+      if (turn.steps.at(-1)?.state !== "active") step(turn, { icon: "models", text: turn.model ? `Thinking with ${turn.model}` : "Thinking", state: "active" });
+      turn.steps.at(-1)!.progress = { done: null, total: null, message: atWork(event.ms, event.chars) };
+      return turn;
+    }
     case "tool_result": {
       const s = turn.steps.find((x) => x.tool === event.id);
       if (s) {
@@ -368,7 +379,8 @@ export function applyEvent(thread: Thread, event: ChatStreamEvent, now: number):
     }
     case "text": {
       const last = turn.steps.at(-1);
-      if (!(last?.text === "Answering" && last.state === "active")) step(turn, { icon: "chat", text: "Answering", state: "active" });
+      if (last?.text === "Answering" && last.state === "active") delete last.progress;
+      else step(turn, { icon: "chat", text: "Answering", state: "active" });
       turn.content += event.text;
       return turn;
     }

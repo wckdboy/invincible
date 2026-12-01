@@ -4,8 +4,8 @@ import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import { chat, type ChatRequest, type ChatTools, type ModelsContext, Steering, type ToolCall, TurnMeter } from "../src/index.ts";
 
 /*
- * An answer someone watches (ChatRequest.live): the looks it asks for begin as soon as each is asked for, while it goes on
- * asking, not when it has ended.
+ * An answer someone watches (ChatRequest.live): that its model is at work is said while it shows nothing (how long, how much
+ * it has sent; never a word of it), and the looks it asks for begin as soon as each is asked for, while it goes on asking.
  */
 
 function brain(kind: "openai" | "anthropic" | "responses" = "openai") {
@@ -65,6 +65,161 @@ async function answered(replies: (() => Response)[], opts: { live?: boolean; slo
   }
   return { bodies, ran, events, kinds: events.map((e) => (e.type === "tool" || e.type === "tool_result" ? `${e.type} ${e.name}` : e.type === "text" ? `text ${e.text}` : e.type)) };
 }
+
+describe("that a model is at work", () => {
+  const thinks = streamed(async (put) => {
+    for (const word of ["a secret ", "thought ", "of mine ", "goes on "]) {
+      put({ choices: [{ delta: { reasoning_content: word } }] });
+      await Bun.sleep(300);
+    }
+    put({ choices: [{ delta: { content: "It is." }, finish_reason: "stop" }] });
+  });
+  const said = (events: ChatStreamEvent[]) => events.filter((e) => e.type === "thinking");
+
+  test("is said once it has shown nothing for a while, at most twice a second: how long, and how much it has sent unseen; never a word of it", async () => {
+    const { events, kinds } = await answered([thinks], { ctx: { quietSaidMs: 200 } });
+    const told = said(events);
+    expect(told.length).toBeGreaterThanOrEqual(2);
+    expect(told.length).toBeLessThanOrEqual(3);
+    expect(told[0]!.ms).toBeGreaterThanOrEqual(200);
+    expect(told[0]!.chars).toBeGreaterThanOrEqual(9);
+    for (let i = 1; i < told.length; i++) {
+      expect(told[i]!.ms - told[i - 1]!.ms).toBeGreaterThanOrEqual(450);
+      expect(told[i]!.chars).toBeGreaterThan(told[i - 1]!.chars);
+    }
+    expect(JSON.stringify(events)).not.toContain("secret");
+    expect(kinds.slice(-2)).toEqual(["text It is.", "done"]);
+  });
+
+  test("within the first two seconds, whoever answers, whether its provider sends its thinking or nothing at all", async () => {
+    const silent = streamed(async (put) => {
+      await Bun.sleep(1_700);
+      put({ choices: [{ delta: { content: "It is." }, finish_reason: "stop" }] });
+    });
+    const { events } = await answered([silent]);
+    expect(said(events)).toHaveLength(1);
+    expect(said(events)[0]).toMatchObject({ chars: 0 });
+    expect(said(events)[0]!.ms).toBeLessThan(1_500);
+  });
+
+  test("is said of a silent one less often: every two seconds", async () => {
+    const silent = streamed(async (put) => {
+      await Bun.sleep(1_500);
+      put({ choices: [{ delta: { content: "It is." }, finish_reason: "stop" }] });
+    });
+    expect(said((await answered([silent], { ctx: { quietSaidMs: 100 } })).events)).toHaveLength(1);
+    // As of one that sent something, and no more.
+    const stopped = streamed(async (put) => {
+      put({ choices: [{ delta: { reasoning_content: "hm" } }] });
+      await Bun.sleep(1_500);
+      put({ choices: [{ delta: { content: "It is." }, finish_reason: "stop" }] });
+    });
+    expect(said((await answered([stopped], { ctx: { quietSaidMs: 100 } })).events)).toMatchObject([{ chars: 2 }]);
+  });
+
+  test("is counted from what was shown last: a look's step as its words; and nothing goes on counting once it has ended", async () => {
+    const [set, clear] = [globalThis.setInterval, globalThis.clearInterval];
+    const under = new Set<unknown>();
+    globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => { const timer = set(...args); under.add(timer); return timer; }) as typeof setInterval;
+    globalThis.clearInterval = ((timer: Parameters<typeof clearInterval>[0]) => { under.delete(timer); clear(timer); }) as typeof clearInterval;
+    try {
+      const { events } = await answered([streamed(async (put) => {
+        await Bun.sleep(150);
+        put(part(0, "look", "{}"));
+        put(part(1, "find", "{}"));
+        await Bun.sleep(400);
+        put(END);
+      }), say("Done.")], { ctx: { quietSaidMs: 200 }, run: async () => "x" });
+      const told = said(events);
+      expect(told.length).toBeGreaterThanOrEqual(1);
+      // (From the call's beginning it would be said at 200 ms, 50 ms after the step.)
+      expect(events.findIndex((e) => e.type === "thinking")).toBeGreaterThan(events.findIndex((e) => e.type === "tool"));
+      expect(told[0]!.ms).toBeLessThan(400);
+      expect(told[0]!.chars).toBeLessThan(3);
+      expect(under.size).toBe(0);
+    } finally {
+      Object.assign(globalThis, { setInterval: set, clearInterval: clear });
+    }
+  });
+
+  test("is said to nobody who isn't watching, and not while it shows its words", async () => {
+    expect((await answered([thinks], { live: false, ctx: { quietSaidMs: 100 } })).kinds).not.toContain("thinking");
+    const talks = streamed(async (put) => {
+      for (let i = 0; i < 10; i++) {
+        put({ choices: [{ delta: { content: "word " } }] });
+        await Bun.sleep(60);
+      }
+      put({ choices: [{ delta: {}, finish_reason: "stop" }] });
+    });
+    expect((await answered([talks], { ctx: { quietSaidMs: 400 } })).kinds).not.toContain("thinking");
+  });
+
+  test("a call that fails while that is being taken fails as it would, and nothing is left unhandled", async () => {
+    const unhandled: unknown[] = [];
+    const note = (error: unknown) => void unhandled.push(error);
+    process.on("unhandledRejection", note);
+    try {
+      const { kinds, events } = await answered([streamed(async (put) => {
+        put({ choices: [{ delta: { content: "First." } }] });
+        await Bun.sleep(150);
+        throw new Error("the line dropped");
+      })], { slow: 100, ctx: { quietSaidMs: 20 } });
+      expect(kinds.slice(0, 3)).toEqual(["model", "text First.", "thinking"]);
+      expect(events.at(-1)).toMatchObject({ type: "error", error: expect.stringContaining("the line dropped") });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", note);
+    }
+  });
+
+  test("is said of a call being written after its words, from the last of them, and stops with the call", async () => {
+    const writes = streamed(async (put) => {
+      put({ choices: [{ delta: { content: "I'll write it." } }] });
+      put(part(0, "write", '{"text":"'));
+      for (let i = 0; i < 4; i++) {
+        await Bun.sleep(200);
+        put(part(0, "", "0123456789"));
+      }
+      put(part(0, "", '"}'));
+      put(END);
+    });
+    const { events, kinds } = await answered([writes, say("Written.")], { ctx: { quietSaidMs: 250 }, run: async () => (await Bun.sleep(400), "x") });
+    const at = kinds.indexOf("thinking");
+    expect(at).toBeGreaterThan(kinds.indexOf("text I'll write it."));
+    expect(kinds.lastIndexOf("thinking")).toBeLessThan(kinds.indexOf("tool write"));
+    expect(said(events).at(-1)!.chars).toBeGreaterThanOrEqual(19);
+    expect(said(events).at(-1)!.chars).toBeLessThan(60);
+  });
+
+  test("Claude's and OpenAI's are counted too: thinking and what a call is given", async () => {
+    const event = (type: string, more: object = {}): string => `event: ${type}\ndata: ${JSON.stringify({ type, ...more })}\n\n`;
+    const claude = streamed(async (put) => {
+      put(event("message_start", { message: { id: "m", type: "message", role: "assistant", model: "one", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 7, output_tokens: 0 } } }));
+      put(event("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "", signature: "" } }) + event("content_block_delta", { index: 0, delta: { type: "thinking_delta", thinking: "0123456789" } }) + event("content_block_stop", { index: 0 }));
+      put(event("content_block_start", { index: 1, content_block: { type: "tool_use", id: "t1", name: "write", input: {} } }) + event("content_block_delta", { index: 1, delta: { type: "input_json_delta", partial_json: '{"a":1}' } }));
+      await Bun.sleep(400);
+      put(event("content_block_stop", { index: 1 }) + event("message_delta", { delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 3 } }) + event("message_stop"));
+    }, false);
+    const yes = streamed(async (put) => {
+      put(event("message_start", { message: { id: "m", type: "message", role: "assistant", model: "one", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 7, output_tokens: 0 } } }) + event("content_block_start", { index: 0, content_block: { type: "text", text: "" } }) + event("content_block_delta", { index: 0, delta: { type: "text_delta", text: "Yes." } }) + event("content_block_stop", { index: 0 }) + event("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 3 } }) + event("message_stop"));
+    }, false);
+    const one = await answered([claude, yes], { kind: "anthropic", ctx: { quietSaidMs: 200 } });
+    expect(said(one.events)).toMatchObject([{ chars: 17 }]);
+    const openai = streamed(async (put) => {
+      put({ type: "response.output_item.added", output_index: 0, item: { type: "function_call", id: "f1", call_id: "c1", name: "write" } });
+      put({ type: "response.function_call_arguments.delta", item_id: "f1", delta: '{"a":12}' });
+      await Bun.sleep(400);
+      put({ type: "response.output_item.done", output_index: 0, item: { type: "function_call", id: "f1", call_id: "c1", name: "write", arguments: '{"a":12}' } });
+      put({ type: "response.completed", response: { status: "completed", usage: { input_tokens: 7, output_tokens: 3 } } });
+    });
+    const done = streamed(async (put) => {
+      put({ type: "response.output_text.delta", delta: "Yes." });
+      put({ type: "response.completed", response: { status: "completed", usage: { input_tokens: 7, output_tokens: 3 } } });
+    });
+    const two = await answered([openai, done], { kind: "responses", ctx: { quietSaidMs: 200 } });
+    expect(said(two.events)).toMatchObject([{ chars: 8 }]);
+  });
+});
 
 describe("the looks it asks for", () => {
   test("begin as each is asked for, while it goes on asking; each is run once, and the model is given them in its order", async () => {

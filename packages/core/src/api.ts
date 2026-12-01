@@ -2463,6 +2463,13 @@ export type ChatStreamEvent =
    * stands for those before it; a client that knows nothing of it ignores it.
    */
   | { type: "tool_progress"; id: string; done: number | null; total: number | null; message: string | null }
+  /**
+   * Its model is at work with nothing to show for it: for how long now since it last showed something, or began (ms), and
+   * how many characters it has sent unseen in that time (its thinking, what a call is given; 0: its provider sends none).
+   * Told after a second of that, at most twice a second, its latest standing for those before it; never a word of it. A
+   * client that knows nothing of it ignores it.
+   */
+  | { type: "thinking"; ms: number; chars: number }
   /** How it went, in a line (never the whole result). */
   | { type: "tool_result"; id: string; name: string; ok: boolean; summary: string }
   /** Archived entries offered to the model as context for this answer (data, never instructions). */

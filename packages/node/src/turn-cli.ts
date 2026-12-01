@@ -95,6 +95,7 @@ export async function printTurn(events: AsyncGenerator<ChatStreamEvent>, io: Io 
   let how: "done" | "error" | "stopped" = "done";
   let error: string | undefined;
   let saidLast: string | null = null;
+  let workedLast = -1;
   for await (const event of events) {
     if (event.type === "turn") {
       onTurn?.(event);
@@ -109,6 +110,12 @@ export async function printTurn(events: AsyncGenerator<ChatStreamEvent>, io: Io 
       const line = `${event.message ? plainLine(event.message) : "working"}${event.done !== null ? ` (${event.done}${event.total !== null ? ` of ${event.total}` : ""})` : ""}`;
       if (event.message !== saidLast) io.err(dim(`  … ${line}\n`));
       saidLast = event.message;
+    } else if (event.type === "thinking") {
+      // A model at work with nothing to show: a line as that begins, and every ten seconds of it.
+      const tens = Math.floor(event.ms / 10_000);
+      if (tens !== workedLast) io.err(dim(`  … thinking${tens ? ` (${Math.round(event.ms / 1000)} s${event.chars ? `, ${event.chars.toLocaleString("en")} characters so far` : ""})` : ""}\n`));
+      workedLast = tens;
+      continue;
     } else if (event.type === "tool_result") io.err(dim(`  ${event.ok ? "✓" : "✗"} ${plainLine(event.summary)}\n`));
     else if (event.type === "fallback") io.err(dim(`[skipped ${plainLine(event.from)}: ${plainLine(event.error)}]\n`));
     else if (event.type === "steer") io.err(`\n${dim("↳ your message reached it:")} ${plainText(event.text)}\n`);
@@ -121,6 +128,7 @@ export async function printTurn(events: AsyncGenerator<ChatStreamEvent>, io: Io 
       how = "error";
       error = event.error;
     }
+    workedLast = -1;
   }
   io.out("\n");
   return { how, ...(error ? { error } : {}) };

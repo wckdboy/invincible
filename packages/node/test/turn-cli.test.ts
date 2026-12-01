@@ -152,6 +152,12 @@ describe("its words at a terminal", () => {
     expect(err).toBe("→ Call a connector tool\n  … Compiling[2J part 1 (1 of 4)\n  … Linking (3)\n  ✓ built\n");
   });
 
+  test("a model at work with nothing to show is said to be, when it begins and every ten seconds", async () => {
+    const at = (ms: number, chars = 0): ChatStreamEvent => ({ type: "thinking", ms, chars });
+    const { err } = await shown([{ type: "model", ref: "a/m" }, at(1_000), at(1_500, 40), at(9_900, 900), at(10_400, 1_200), at(19_000, 2_000), at(20_000, 2_100), { type: "text", text: "It is." }, at(1_010), { type: "done", ref: "a/m" }]);
+    expect(err).toBe("[a/m]\n  … thinking\n  … thinking (10 s, 1,200 characters so far)\n  … thinking (20 s, 2,100 characters so far)\n  … thinking\n");
+  });
+
   test("a queued message in a line carries nothing hidden", () => {
     expect(queueLines([{ id: "q1", text: "do\u001b[2J this\r\nnext", at: 1, by: null } as never], null)[1]).toBe("  1. do[2J this next");
   });

@@ -177,7 +177,10 @@ export function openAIResponsesConversation(input: CompletionInput): Conversatio
           }
           case "response.function_call_arguments.delta": {
             const slot = typeof event.item_id === "string" ? calls.get(event.item_id) : undefined;
-            if (slot && !slot.done && typeof event.delta === "string") slot.args += event.delta;
+            if (slot && !slot.done && typeof event.delta === "string") {
+              slot.args += event.delta;
+              input.unseen?.(event.delta.length);
+            }
             break;
           }
           case "error":

@@ -23,6 +23,8 @@ export interface CompletionInput {
   sees?: boolean;
   /** Told as each thing the model streams comes, whatever it is (turn-meter.ts: when its first byte came). */
   heard?: () => void;
+  /** Told as it sends what nobody is shown as it comes (its thinking, what a call is given): how many characters. */
+  unseen?: (chars: number) => void;
   /** Told of each call as soon as it has been asked for whole, in its order, while the model may go on asking. */
   called?: (call: ToolCall) => void;
 }
@@ -370,8 +372,12 @@ export function anthropicConversation(input: CompletionInput): Conversation {
           if (event.type === "content_block_start") {
             if (event.content_block.type === "tool_use") asking.set(event.index, { id: event.content_block.id, name: event.content_block.name, json: "" });
           } else if (event.type === "content_block_delta") {
-            const call = event.delta.type === "input_json_delta" ? asking.get(event.index) : undefined;
-            if (call && event.delta.type === "input_json_delta") call.json += event.delta.partial_json;
+            if (event.delta.type === "thinking_delta") input.unseen?.(event.delta.thinking.length);
+            if (event.delta.type === "input_json_delta") {
+              input.unseen?.(event.delta.partial_json.length);
+              const call = asking.get(event.index);
+              if (call) call.json += event.delta.partial_json;
+            }
           } else if (event.type === "content_block_stop") {
             const call = asking.get(event.index);
             if (call && asking.delete(event.index)) input.called?.({ id: call.id, name: call.name, input: parseArgs(call.json || "{}") });
@@ -609,7 +615,10 @@ export function openAIConversation(input: CompletionInput): Conversation {
         const delta = chunk.choices?.[0]?.delta;
         finish = chunk.choices?.[0]?.finish_reason ?? finish;
         for (const [key, value] of Object.entries(delta ?? {})) if (!READ_DELTA.has(key) && value != null && value !== "") carried.add(key);
-        if (delta?.reasoning_content) reasoning += delta.reasoning_content;
+        if (delta?.reasoning_content) {
+          reasoning += delta.reasoning_content;
+          input.unseen?.(delta.reasoning_content.length);
+        }
         for (const part of delta?.tool_calls ?? []) {
           const index = part.index ?? calls.size;
           // The next one begun, the one before is whole; where it isn't (a provider that sends two at once), it and any
@@ -620,7 +629,11 @@ export function openAIConversation(input: CompletionInput): Conversation {
           if (part.id) slot.id = part.id;
           if (part.function?.name && !slot.name) slot.name = part.function.name;
           const args = part.function?.arguments;
-          if (args !== undefined) slot.args += typeof args === "string" ? args : JSON.stringify(args);
+          if (args !== undefined) {
+            const more = typeof args === "string" ? args : JSON.stringify(args);
+            slot.args += more;
+            input.unseen?.(more.length);
+          }
           calls.set(index, slot);
         }
         const said = wordsOf(delta?.content);
