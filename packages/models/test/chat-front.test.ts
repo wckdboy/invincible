@@ -96,25 +96,43 @@ describe("a quick model answers first", () => {
    * quick model's is said until a tool of its that does something has run.
    */
   test("asked for something done, it says nothing until a tool of its has done it: words alone are never shown, and the strong one answers", async () => {
-    const { kinds, sent, sorted, ran } = await answered({ quick: [say("Saved, done and dusted.")], strong: [toCall(["remember", { text: "It opens at nine." }]), say("Saved.")] }, { sort: say("ACT"), request: { messages: [{ role: "user", content: "Remember it opens at nine." }] } });
+    const { kinds, sent, sorted, ran } = await answered({ quick: [say("Saved, done and dusted."), toCall(["hand_over", {}])], strong: [toCall(["remember", { text: "It opens at nine." }]), say("Saved.")] }, { sort: say("ACT"), request: { messages: [{ role: "user", content: "Remember it opens at nine." }] } });
     expect(kinds).toEqual(["model deepseek/quick", "model deepseek/strong", "tool remember", "tool_result remember", "text Saved.", "done deepseek/strong"]);
     expect(ran).toEqual(["remember"]);
     expect(sorted).toHaveLength(1);
     // Never shown, it was never said: the strong one is told nothing of it.
     expect(JSON.stringify(sent.at(-1)!.body)).not.toContain("dusted");
-    expect(sent[1]!.body.messages.slice(1)).toEqual([{ role: "user", content: "Remember it opens at nine." }]);
+    expect(sent[2]!.body.messages.slice(1)).toEqual([{ role: "user", content: "Remember it opens at nine." }]);
     expect(sorted[0]).toMatchObject({ model: "quick", reasoning_effort: "none" });
     expect(sorted[0].tools).toBeUndefined();
     expect(JSON.parse(sorted[0].messages[1].content)).toEqual({ message: "Remember it opens at nine." });
   });
 
+  test("its words withheld, it is asked once more, a call required of it: what it does then it says; words again, and it is handed over", async () => {
+    const { kinds, sent, ran } = await answered({ quick: [say("Saved."), toCall(["remember", { text: "x" }]), say("Kept.")] }, { sort: say("ACT") });
+    expect(ran).toEqual(["remember"]);
+    expect(kinds).toEqual(["model deepseek/quick", "tool remember", "tool_result remember", "text Kept.", "done deepseek/quick"]);
+    expect(sent.map((s) => s.body.tool_choice)).toEqual([undefined, "required", undefined]);
+    // Asked the same: nothing of the words it didn't get to say.
+    expect(sent[1]!.body.messages).toEqual(sent[0]!.body.messages);
+    const again = await answered({ quick: [say("Saved."), say("Saved, I said.")], strong: [say("It isn't.")] }, { sort: say("ACT") });
+    expect(again.sent.map((s) => s.model)).toEqual(["quick", "quick", "strong"]);
+    expect(again.kinds.filter((k) => k.startsWith("text"))).toEqual(["text It isn't."]);
+    // A provider that won't be required of: the strong one.
+    const refuses = await answered({ quick: [say("Saved."), () => new Response('{"error":{"message":"tool_choice is not supported"}}', { status: 400 })], strong: [say("It isn't.")] }, { sort: say("ACT") });
+    expect(refuses.kinds.at(-1)).toBe("done deepseek/strong");
+    // Never of the strong one, and never where it asks for words.
+    const strong = await answered({ quick: [toCall(["hand_over", {}])], strong: [say("It is.")] }, { sort: say("ACT") });
+    expect(strong.sent.map((s) => s.body.tool_choice)).toEqual([undefined, undefined]);
+  });
+
   test("once a tool of its has done something, it says so; what only looked is not doing, nor is one that failed", async () => {
     const kept = await answered({ quick: [toCall(["remember", { text: "x" }]), say("Saved.")] }, { sort: say("ACT") });
     expect(kept.kinds).toEqual(["model deepseek/quick", "tool remember", "tool_result remember", "text Saved.", "done deepseek/quick"]);
-    const looked = await answered({ quick: [toCall(["recall", {}]), say("Saved.")], strong: [say("I can't tell.")] }, { sort: say("ACT") });
+    const looked = await answered({ quick: [toCall(["recall", {}]), say("Saved."), say("Saved!")], strong: [say("I can't tell.")] }, { sort: say("ACT") });
     expect(looked.kinds.filter((k) => k.startsWith("text"))).toEqual(["text I can't tell."]);
     expect(words(looked.sent.at(-1)!.body)).toContain("what recall came to");
-    const failed = await answered({ quick: [toCall(["remember", { text: "x" }]), say("Saved.")], strong: [say("It wasn't kept.")] }, { sort: say("ACT"), came: () => ({ content: "The mind is read-only now.", summary: "refused", isError: true }) });
+    const failed = await answered({ quick: [toCall(["remember", { text: "x" }]), say("Saved."), say("Saved!")], strong: [say("It wasn't kept.")] }, { sort: say("ACT"), came: () => ({ content: "The mind is read-only now.", summary: "refused", isError: true }) });
     expect(failed.kinds.filter((k) => k.startsWith("text"))).toEqual(["text It wasn't kept."]);
   });
 
@@ -129,7 +147,7 @@ describe("a quick model answers first", () => {
     expect((await slow).kinds).toEqual(["model deepseek/quick", "text It is.", "done deepseek/quick"]);
     expect(order[0]).toBe("sorted");
     for (const sort of [down, say("PERHAPS"), say(""), () => new Response(new ReadableStream({}), { headers: { "content-type": "text/event-stream" } })]) {
-      const { kinds } = await answered({ quick: [say("Saved.")], strong: [say("It is.")] }, { sort, quietMs: 40 });
+      const { kinds } = await answered({ quick: [say("Saved."), say("Saved!")], strong: [say("It is.")] }, { sort, quietMs: 40 });
       expect(kinds.filter((k) => k.startsWith("text"))).toEqual(["text It is."]);
     }
     for (const said of ["ASK", "ask.", " ASK\n"]) expect((await answered({ quick: [say("It is.")] }, { sort: say(said) })).kinds.at(-1)).toBe("done deepseek/quick");

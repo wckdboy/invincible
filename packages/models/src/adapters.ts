@@ -215,8 +215,11 @@ export const CONTINUE =
  * stays inside.
  */
 export interface Conversation {
-  /** `signal` ends just this call (a message arrived for the answer under way); without one, the conversation's own. */
-  turn(tools: ToolSpec[], signal?: AbortSignal): AsyncGenerator<string, TurnEnd>;
+  /**
+   * `signal` ends just this call (a message arrived for the answer under way); without one, the conversation's own. `must`:
+   * this call is to be one to its tools, not words, where its provider takes that (Chat Completions' tool_choice "required").
+   */
+  turn(tools: ToolSpec[], signal?: AbortSignal, must?: boolean): AsyncGenerator<string, TurnEnd>;
   answer(outcomes: ToolOutcome[]): void;
   resume(): void;
   /**
@@ -510,7 +513,7 @@ export function openAIConversation(input: CompletionInput): Conversation {
   return {
     spent: () => spent,
     carry: () => carryOf(input.provider.id, input.model, { reasoning: reasoned }),
-    async *turn(tools, signal) {
+    async *turn(tools, signal, must) {
       finalPending = false;
       spent = undefined;
       const functions = tools.filter((t) => !t.native);
@@ -529,6 +532,7 @@ export function openAIConversation(input: CompletionInput): Conversation {
             messages,
             // (A provider's own tool, Claude's computer toolset, is no function: it isn't offered here.)
             ...(functions.length ? { tools: functions.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } })) } : {}),
+            ...(must && functions.length ? { tool_choice: "required" } : {}),
           }),
           redirect: "manual",
           signal: signal ?? input.signal,

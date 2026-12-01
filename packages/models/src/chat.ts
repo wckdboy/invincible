@@ -300,6 +300,8 @@ async function asksForDoing(messages: readonly ModelMessage[], start: (system: s
 
 /** Said by a quick model's round of calls that hands the answer over (never an error anyone is told). */
 class HandOver extends Error {}
+/** A quick model's words, of a message that asks for something done, with nothing done: withheld. */
+class Withheld extends Error {}
 
 /** What a quick model said and did before it handed the answer over. */
 interface Begun {
@@ -535,6 +537,8 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
     // What the message asks for, sorted beside the answer (asksForDoing): of one that asks for something done, nothing is
     // said until a tool that does something has run (what only looked, or failed, has done nothing).
     const doing = first ? asksForDoing(levelled, (guide, sorted, signal) => begin(guide, sorted, signal, undefined, "none"), req.signal, (usage) => ctx.spent?.({ role, ref, usage })) : null;
+    /** A quick model whose words were withheld is asked once more, a call required of it (Conversation.turn's `must`). */
+    let must: "now" | "asked" | null = null;
     const maySay = async (): Promise<boolean> => !doing || begun.did.some((d) => d.kept && !d.isError) || !(await (req.meter ? req.meter.waited("sort", () => doing) : doing));
     try {
       yield { type: "model", ref };
@@ -584,12 +588,13 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             turn: messageChars(levelled.slice(-1)) + exchange,
           }) ?? null;
         try {
-          const turn = conversation.turn(offered, steering || first ? (req.signal ? AbortSignal.any([req.signal, cut.signal]) : cut.signal) : undefined);
+          const turn = conversation.turn(offered, steering || first ? (req.signal ? AbortSignal.any([req.signal, cut.signal]) : cut.signal) : undefined, must === "now");
+          if (must === "now") must = "asked";
           let next = await turn.next();
           for (; !next.done; next = await turn.next()) {
             if (!said && !(await maySay())) {
               cut.abort();
-              throw new HandOver();
+              throw new Withheld();
             }
             // Text after a round of tools starts a new paragraph.
             if (resumed || apart) yield { type: "text", text: "\n\n" };
@@ -609,6 +614,13 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
           // A call that failed after it reached the model still cost something: it's counted (as unknown, if nothing said).
           metered?.ended("failed", conversation.spent?.());
           yield* tally();
+          // Its words withheld: asked once more, a call required of it; words again, and the strong one answers.
+          if (error instanceof Withheld) {
+            if (must !== null || req.signal?.aborted) throw new HandOver();
+            must = "now";
+            round--;
+            continue;
+          }
           // Cut short for the owner's message (not a stop): what it'd said stays said, and the turn goes on with it.
           const arrived = cut.signal.aborted && !req.signal?.aborted ? (steering?.take() ?? []) : [];
           if (arrived.length) {
