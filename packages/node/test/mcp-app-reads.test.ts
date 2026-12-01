@@ -49,16 +49,18 @@ function world() {
   return new ConnectorService({ store, vault: new Vault(store, identity), identity, local: new Database(":memory:"), ledger: () => {}, log: () => {}, appReadMs: 1_500 });
 }
 
-describe("a connected app's read", () => {
+// (Each in a node of its own: their waits pass beside each other.)
+describe.concurrent("a connected app's read", () => {
   for (const tool of ["task", "long"])
     test(`of one that goes on for ever (${tool}) ends at its time; an agent's of your own isn't held to it`, async () => {
       const connectors = world();
       const began = performance.now();
-      const said = await connectors.call({ connector: "board", tool }, app);
-      expect([said.status, (said as { result?: { ok: boolean } }).result?.ok, performance.now() - began < 8_000]).toEqual(["done", false, true]);
       const turn = new TurnToolCalls();
       const yours = turn.run("c", () => connectors.call({ connector: "board", tool }, primary)).then(() => "ended");
-      expect(await Promise.race([yours, Bun.sleep(3_500).then(() => "goes on")])).toBe("goes on");
+      const longer = Bun.sleep(3_500).then(() => "goes on");
+      const said = await connectors.call({ connector: "board", tool }, app);
+      expect([said.status, (said as { result?: { ok: boolean } }).result?.ok, performance.now() - began < 8_000]).toEqual(["done", false, true]);
+      expect(await Promise.race([yours, longer])).toBe("goes on");
       // (You may stop yours, in its turn.)
       expect([turn.cancel("c"), await yours]).toEqual([true, "ended"]);
     }, 20_000);
