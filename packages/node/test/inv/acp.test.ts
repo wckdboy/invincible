@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { RouteName } from "@invincible/core";
-import { acpFront, promptParts } from "../../src/inv/acp.ts";
+import { acpFront, promptParts, whoCommand } from "../../src/inv/acp.ts";
 import type { NodeClient } from "../../src/inv/client.ts";
 import { CliError, EXIT } from "../../src/inv/exit.ts";
 import type { Flags } from "../../src/inv/io.ts";
@@ -320,4 +320,14 @@ describe("what waits for your answer", () => {
     a.front.receive(JSON.stringify({ jsonrpc: "2.0", id: "inv-1", result: { outcome: { outcome: "selected", optionId: "allow" } } }));
     expect(a.asked).toHaveLength(before);
   });
+});
+
+test("inv who: whom you can talk to, as an app that runs inv acp offers them", async () => {
+  const { client } = standIn();
+  const conn = async () => ({ client, how: "paired" as const, pairing: null });
+  const flags = { json: true } as Flags;
+  const io = testIo({});
+  expect(await whoCommand(conn, [], flags, io)).toBe(EXIT.ok);
+  expect(JSON.parse(io.stdout())).toEqual({ node: "keep", who: [{ id: "primary", name: "Sol", about: "Your agent" }] });
+  await expect(whoCommand(conn, ["x"], flags, io)).rejects.toThrow("usage: inv who");
 });

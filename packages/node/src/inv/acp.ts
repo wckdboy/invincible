@@ -503,3 +503,14 @@ export const acpCommand: Command = async (conn, args, _flags, io) => {
   await Promise.allSettled(running);
   return EXIT.ok;
 };
+
+/** `inv who`: whom you can talk to here (an app that runs inv acp offers them), by the names you gave them. */
+export const whoCommand: Command = async (conn, args, flags, io) => {
+  if (args.length) throw usageError("usage: inv who [--json]");
+  const { client } = await conn();
+  const me = await client.call<Whoami>("whoami");
+  const who = [{ id: "primary", name: plainLine(me.primaryName ?? "") || UNNAMED, about: "Your agent" }];
+  if (flags.json) io.out(`${JSON.stringify({ node: me.nodeName, who })}\n`);
+  else for (const one of who) io.out(`${one.name}: ${one.about}, on ${plainLine(me.nodeName)}\n`);
+  return EXIT.ok;
+};
