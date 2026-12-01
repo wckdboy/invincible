@@ -1,4 +1,4 @@
-import { redact } from "@invincible/core";
+import { redact, withoutValue } from "@invincible/core";
 
 /*
  * A stranger's text checked for keys (core's secret-scan.ts, which takes time in step with a text's length) on the node's
@@ -41,7 +41,7 @@ export class Share {
 /** `known` replaced, all of them, the longest first (one may begin with another), before anything else is done to a text: what is cut after holds none of one. */
 function unknown(text: string, known: readonly string[]): string {
   let out = text;
-  for (const value of [...known].sort((a, b) => b.length - a.length)) if (value.length >= 6) out = out.split(value).join("[redacted]");
+  for (const value of [...known].sort((a, b) => b.length - a.length)) if (value.length >= 6) out = withoutValue(out, value);
   return out;
 }
 

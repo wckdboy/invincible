@@ -572,6 +572,18 @@ describe("text made to be slow to check for keys", () => {
     }
   });
 
+  test("one of its secrets is replaced however it is spelled: with what hides between its characters, in an answer, in a name in it, and in an error", async () => {
+    const secret = ["fixture", "q7Zt".repeat(2)].join("_");
+    for (const hidden of ["\u200b", "\u{e0041}", "\u00ad", "\u0007", "\r"]) {
+      const spelled = [...secret].join(hidden);
+      const { body } = await answered({ content: [{ type: "text", text: `a ${spelled} b` }] }, [secret]);
+      expect([hidden, body]).toEqual([hidden, "a [redacted] b"]);
+      expect([hidden, redactShort(`a ${spelled} b`, [secret])]).toEqual([hidden, "a [redacted] b"]);
+      const { value } = await redactValue({ [`x ${spelled}`]: spelled }, [secret], { most: 64 * 1024, cut: true });
+      expect([hidden, value]).toEqual([hidden, { "x [redacted]": "[redacted]" }]);
+    }
+  });
+
   test("a key of several words that goes on over a cut is found whole, where an answer is cut and an error is", async () => {
     const phrase = ["plain", "horse", "fixture", "staple"].join(" ");
     const before = `db_password="`;
