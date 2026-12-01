@@ -21,6 +21,7 @@ import {
   ssoStartSigningInput,
   verifyNodeProof,
 } from "@invincible/core";
+import { serveHttp } from "../http-listener.ts";
 import { CALL_TIMEOUT_MS, type FetchLike, notTheNode, provenWhoami } from "./client.ts";
 import { type CliEnv, CliHome, keystoreFor, type Pairing } from "./config.ts";
 import { CliError, EXIT, usageError } from "./exit.ts";
@@ -302,7 +303,7 @@ export async function connectCommand(opts: ConnectCmdOptions, io: ConnectCmdIo):
         resolveCb(outcome);
       };
 
-      const server = Bun.serve({
+      const server = serveHttp({
         hostname: "127.0.0.1",
         port: 0,
         fetch(req) {
@@ -341,7 +342,7 @@ export async function connectCommand(opts: ConnectCmdOptions, io: ConnectCmdIo):
           finishCb({ ok: true, ticket: tk });
           return new Response(LOOPBACK_OK_HTML, { status: 200, headers: LOOPBACK_HEADERS });
         },
-      });
+      }, io.say);
 
       const timer = setTimeout(() => finishCb({ ok: false, error: "timed_out" }), opts.callbackTimeoutMs ?? 5 * 60_000);
       const onAbort = () => finishCb({ ok: false, error: "cancelled" });

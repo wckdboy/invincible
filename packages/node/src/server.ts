@@ -6328,7 +6328,7 @@ export function createApp(ctx: AppContext) {
     if (error instanceof SyntaxError) return { status: 400, body: { error: "invalid JSON" } };
     const message = String((error as Error).message ?? error);
     if (/not authorized|already|unknown or|refusing|no secret|not configured/.test(message)) return { status: 409, body: { error: message } };
-    if (log) ctx.log(`error ${req.method} ${new URL(req.url).pathname}: ${message}`);
+    if (log) ctx.log(`error ${req.method} ${URL.parse(req.url)?.pathname ?? "(no address)"}: ${message}`);
     return { status: 500, body: { error: "internal error" } };
   }
 

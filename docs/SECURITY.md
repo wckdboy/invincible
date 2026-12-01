@@ -187,6 +187,25 @@ The review also confirmed what held up:
 - the sandbox's Docker flags
 - the PWA's DOM-only rendering
 
+## What a listener answers where it can't (tested)
+
+Every HTTP listener of the product's is served by `packages/node/src/http-listener.ts`, the one place that calls
+`Bun.serve`: the loopback and proxied ports at 127.0.0.1 and [::1], the tailnet's, the admin socket, the sandbox gateway
+and `inv connect`'s own for a sign-in's return. Until 30 November 2026 each called `Bun.serve` itself and left it in
+development, as it is unless told: a request with no host to read (`GET /x HTTP/1.0` with no Host, or `Host: [`) threw
+where its failure was being written, and Bun answered its development page, the lines of source around the failure and the
+node's absolute paths, to anyone who could connect.
+
+- A request no address can be read from is a 400, `{"error":"bad request"}`, before the listener's own code is asked
+  anything, and isn't logged.
+- A request that failed inside is a 500 with nothing in it, and one line of the node's log: the listener, and the failure's
+  own words cut to 300 characters.
+- `packages/node/test/http-listeners.e2e.test.ts` asks each of a node's listeners over its own socket (the tailnet's on a
+  Mac only where its loopback has a second IPv4 address; CI's Linux always does), `connect-cli.test.ts` asks `inv`'s, and
+  `http-listener.test.ts` holds the failures. `bench/http-listeners.test.ts` fails on a listener made anywhere else in the
+  product's code. The two others it has are node:net's, the packages' and the install cache's proxies, on Unix sockets,
+  which answer a fixed 403 of their own.
+
 ## Signed requests (tested)
 
 - **What a request proves.** Every request of a device or a node is signed by its key over its method, path, time,

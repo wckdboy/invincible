@@ -17,6 +17,7 @@ import type { Io } from "../src/inv/io.ts";
 import { styleFor } from "../src/inv/render.ts";
 import { run as invRun } from "../src/inv/run.ts";
 import { freePort } from "./ports.ts";
+import { NO_ADDRESS, raw } from "./raw-http.ts";
 
 const RSA = generateKeyPairSync("rsa", { modulusLength: 2048 });
 function jwkOf(pub: KeyObject, kid: string) {
@@ -355,6 +356,11 @@ describe("inv connect (client CLI)", () => {
         expect(cb.status).toBe(303);
         const loopbackUrl = cb.headers.get("location")!;
         expect(loopbackUrl.startsWith("http://127.0.0.1:")).toBe(true);
+        // (What no address can be read from is a 400 and nothing more, as at a node's own: http-listeners.e2e.test.ts.)
+        for (const [what, bytes] of NO_ADDRESS) {
+          const answer = await raw({ host: "127.0.0.1", port: Number(new URL(loopbackUrl).port) }, bytes);
+          expect([what, answer.status, answer.body]).toEqual([what, 400, JSON.stringify({ error: "bad request" })]);
+        }
         const browserDone = await fetch(loopbackUrl);
         expect(browserDone.status).toBe(200);
         expect(await browserDone.text()).toContain("Signed in");

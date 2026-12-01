@@ -62,6 +62,7 @@ import type { OutcomeRunner } from "./outcomes.ts";
 import type { BacklogRunner } from "./backlog.ts";
 import { loadEnv } from "./env.ts";
 import type { Home } from "./home.ts";
+import { serveHttp } from "./http-listener.ts";
 import { ChangeKeys } from "./change-keys.ts";
 import { createApp, listening } from "./server.ts";
 import { type OriginInfo, type SsoEndpoints, SsoLocalStore } from "./sso.ts";
@@ -341,7 +342,7 @@ export async function refreshCapabilities(
  */
 export function hasV6Loopback(said: (why: string) => void = () => {}): boolean {
   try {
-    Bun.serve({ hostname: "::1", port: 0, fetch: () => new Response(null, { status: 404 }) }).stop(true);
+    serveHttp({ hostname: "::1", port: 0, fetch: () => new Response(null, { status: 404 }) }, said).stop(true);
     return true;
   } catch (error) {
     // (Said, not kept quiet: a failure that isn't a missing [::1], too many open files or a sandbox's refusal, shows here.)
@@ -1181,16 +1182,16 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   const servers = holdLoopback(
     port,
     proxyPort,
-    (hostname, at, listener) => Bun.serve({ hostname, port: at, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, listener) }),
+    (hostname, at, listener) => serveHttp({ hostname, port: at, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, listener) }, log),
     log,
   );
   if (advertise !== "127.0.0.1") {
-    servers.push(Bun.serve({ hostname: advertise, port, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "tailnet") }));
+    servers.push(serveHttp({ hostname: advertise, port, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "tailnet") }, log));
   }
   // The admin credential's own listener, a Unix socket in the home: a local client sends it there, never over TCP to
   // whatever holds this node's port (serveAdminSocket).
   // (A Unix socket's server takes no idle timeout: a long answer's own is let go per request, as on loopback: listening.)
-  const adminSocket = serveAdminSocket(home.adminSocketPath, (unix) => Bun.serve({ unix, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "loopback") }), log);
+  const adminSocket = serveAdminSocket(home.adminSocketPath, (unix) => serveHttp({ unix, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "loopback") }, log), log);
   if (adminSocket.server) servers.push(adminSocket.server);
   // (What became of it, as the doctor says it: served, or why not.)
   doctorDeps.adminSocket = () => ({ path: home.adminSocketPath, why: adminSocket.why });
@@ -1219,7 +1220,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       if (addressHere()) {
         try {
           servers.push(
-            Bun.serve({ hostname: gatewayAt.hostname, port: gatewayAt.port, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "sandbox") }),
+            serveHttp({ hostname: gatewayAt.hostname, port: gatewayAt.port, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "sandbox") }, log),
           );
           if (said) log("sandbox gateway listening");
           return true;
