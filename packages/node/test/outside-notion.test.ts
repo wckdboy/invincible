@@ -77,7 +77,6 @@ const ALONE: Record<string, Record<string, [number, string]>> = {
   },
   "server.ts": {
     whoseWords: [1, "the notion"],
-    noticesAsRead: [1, "an app reads only its own calls' notices; an agent in your own hears them as yours, on your word"],
     itsChat: [1, "a chat is a device's, never an app's"],
     repositoryWhy: [6, "what a device reads back, whatever else the task is; an app's own is its grant's and its yes's to say"],
     archiveHidden: [1, "an app is shown ideas and teachings alone; any other's words all but your chats"],
@@ -90,7 +89,6 @@ const ALONE: Record<string, Record<string, [number, string]>> = {
     stopWatching: [1, "itsWords, which asks the notion"],
     routesReady: [2, "an answered app's run is charged to the app's day"],
     turns: [1, "a chat is a device's, never an app's"],
-    ledger: [1, "an app reads its own calls' lines alone"],
     artifactFile: [1, "an app reads its own kept work alone"],
     revokeArm: [1, "an outside node's grant, no app's"],
     createTeamTask: [1, "your own, said back as you give an app's work again"],

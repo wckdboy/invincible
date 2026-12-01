@@ -3,7 +3,8 @@ import type { Database } from "bun:sqlite";
 /*
  * The devices that may talk to your agents and give them work through this node without fleet:admin (core's TEAM_SCOPE):
  * your word about each, kept here and not in the log. A device that was revoked is nobody's, whatever this holds. One that
- * was given it stays one others speak through when it is taken back (spoken.ts): taking a right away widens nothing. And
+ * was given it stays one others speak through when it is taken back (spoken.ts): taking a right away widens nothing. So does
+ * an agent you connected (`arm:<label>`), until it is minted anew. And
  * which of them, or which agent you connected, gave each task: whose it is to read back.
  */
 export class TeamDevices {
@@ -31,6 +32,16 @@ export class TeamDevices {
   /** Every device others speak through, or once might. */
   all(): string[] {
     return this.db.query<{ device: string }, []>("SELECT device FROM team_devices").all().map((row) => row.device);
+  }
+
+  /** Others speak through it, and it may no more: so it stays, whatever it is given since (an agent you connected, whose `team` you took). */
+  was(device: string): void {
+    this.db.query("INSERT INTO team_devices (device, at, allowed) VALUES (?, ?, 0) ON CONFLICT(device) DO UPDATE SET allowed = 0, answers = 0").run(device, this.now());
+  }
+
+  /** It is made anew, and nothing that was said through it before is its own. */
+  anew(device: string): void {
+    this.db.query("DELETE FROM team_devices WHERE device = ?").run(device);
   }
 
   set(device: string, allow: boolean): void {

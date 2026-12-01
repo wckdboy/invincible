@@ -1006,17 +1006,18 @@ export function createApp(ctx: AppContext) {
     if (p.words) return p.words;
     const grant = p.kind === "arm" ? grantOfArm(p.label) : null;
     if (grant !== null) return { of: "app", id: grant, name: authServer?.grant(grant)?.client.name ?? "an app", answered: false };
-    return spokenThrough(p) || (p.kind === "arm" && p.team === true) ? { of: "device", id: p.device } : null;
+    // (One of yours that had `team` stays so when it is taken from it, until it is minted anew: taking a right widens nothing.)
+    return spokenThrough(p) || (p.kind === "arm" && (p.team === true || ctx.teamDevices.spoken(p.device))) ? { of: "device", id: p.device } : null;
   };
-  /** Whether such words may use what is your agents' own: your word about the device they came through (`answers`), and never an app's. */
-  const byYourWord = (words: OutsideWords): boolean => words.of === "device" && ctx.teamDevices.answers(words.id);
+  /** Whether such words may use what is your agents' own: your word about the device they came through (`answers`), while it is one of yours, and never an app's. */
+  const byYourWord = (words: OutsideWords): boolean => words.of === "device" && ctx.teamDevices.answers(words.id) && ctx.store.activeDevice(words.id) !== null;
   /**
    * Whether what came so may be worked on by an agent that holds a repository of yours, as what it writes goes back: on your
    * word about that device; of an agent you connected, by its own `connect` (it reads your repositories through it itself). A
    * connected app's own ask is its grant's and its yes's to say.
    */
   const readsRepositories = (through: string): boolean => {
-    if (!through.startsWith("arm:")) return ctx.teamDevices.answers(through);
+    if (!through.startsWith("arm:")) return byYourWord({ of: "device", id: through });
     return ctx.arms.get(through.slice("arm:".length))?.scopes.includes("connect") === true;
   };
   /** Why a task isn't begun by this agent: it came through a device that isn't told what a repository holds. */
@@ -1410,7 +1411,7 @@ export function createApp(ctx: AppContext) {
   };
   const noticesAsRead = (all: NoticeView[], p: Principal): NoticeView[] => {
     if (p.scopes.includes("fleet:admin")) return all;
-    const sends = isApp(p) ? sendsOf(p) : null;
+    const sends = whoseWords(p) ? sendsOf(p) : null;
     const notices = sends ? all.filter((notice) => !notice.key.startsWith("action-unknown:") || sends.mine.has(notice.key.slice("action-unknown:".length))) : all;
     const loops = privateLoops(ctx.store);
     return notices.map((notice) => (loops.has(/^(?:tell|loop):(.+)$/.exec(notice.source)?.[1] ?? "") ? { ...notice, body: WITHHELD } : notice));
@@ -1599,6 +1600,8 @@ export function createApp(ctx: AppContext) {
       return null;
     }
   }
+  /** What no words but yours are offered, whatever your word about them: what was asked of you, what waits for you and what you set going. */
+  const NOT_THEIRS: ReadonlySet<string> = new Set(["ledger", "notices", "loops"]);
   /** Its tools for an answer. */
   const toolsIn = (agent: Principal, kept: ConversationSummary | null) => {
     // (Its own tools, the ones to the agents, only where it may lead them and this node keeps a team; a Mac itself
@@ -1607,9 +1610,10 @@ export function createApp(ctx: AppContext) {
     // (In words that aren't yours, and on no word of yours about them, it answers and does nothing else. An agent of yours has
     // what its scopes give it, held as its words are.)
     const words = himself(agent) ? whoseWords(agent) : null;
-    const tools = words && !byYourWord(words) ? [] : toolsFor(agent.scopes, leadsTeam(agent) && !!ctx.team).filter((t) => (lends || t.name !== "mac") && t.name !== "look_later");
+    const tools = words && !byYourWord(words) ? [] : toolsFor(agent.scopes, leadsTeam(agent) && !!ctx.team).filter((t) => (lends || t.name !== "mac") && t.name !== "look_later" && !(words && NOT_THEIRS.has(t.name)));
     // A look of its own comes back as a turn in the chat it set it in: only in a kept chat, only for it, on a node that takes them.
-    const looks = kept && himself(agent) && ctx.looks ? toolsFor(agent.scopes, true).filter((t) => t.name === "look_later") : [];
+    // (On no word of yours, in words that aren't, none: a look is a turn of this node's, and it keeps so many.)
+    const looks = kept && himself(agent) && ctx.looks && (!words || byYourWord(words)) ? toolsFor(agent.scopes, true).filter((t) => t.name === "look_later") : [];
     return [...tools, ...looks];
   };
   /**
@@ -2406,6 +2410,7 @@ export function createApp(ctx: AppContext) {
     guardAgainstSecrets(...input.messages.flatMap((m) => [m.content, ...(m.results ?? []).map((r) => r.content), ...(m.calls ?? []).flatMap((c) => wordsOf(c.input))]));
     const { tools: wantTools, save, conversation: continued, begin, project: projectId, retry, archive: wantArchive, memories: wantMemories, attempt, run, ...request } = input;
     if (run && !hisOwnRun(p)) throw new HttpError(403, "only its own runs are given its skills");
+    if (attempt) yoursNotTheirs(p, "one of several attempts at a run");
     const asked = request.messages.at(-1)!;
     // Files go with your messages alone, and only ones this node keeps (uploadAttachment): each is read as the turn runs.
     const carried = request.messages.flatMap((m) => m.attachments ?? []);
@@ -3109,6 +3114,18 @@ export function createApp(ctx: AppContext) {
   /** The open streams of what waits, and of what agents reply, by the device each is: ended as it may hear no more. */
   const waitsOpen = new Map<string, Set<() => void>>();
   const repliesOpen = new Map<string, Set<() => void>>();
+  /** The answers that live with their request and not as a turn (an agent's you connected, one without tools), by the device whose words they are. */
+  const speaking = new Map<string, Set<AbortController>>();
+  /** One of those, for as long as it goes on: ended as that device's words are (stopIts). */
+  function speaks(words: OutsideWords | null, halt: AbortController): () => void {
+    if (words?.of !== "device") return () => {};
+    const its = speaking.get(words.id) ?? new Set<AbortController>();
+    speaking.set(words.id, its.add(halt));
+    return () => {
+      its.delete(halt);
+      if (!its.size && speaking.get(words.id) === its) speaking.delete(words.id);
+    };
+  }
   /** A device's open streams of one kind, with one more taken in: past LIVE_PER_DEVICE the oldest is closed. */
   function holdOpen(open: Map<string, Set<() => void>>, device: string, close: () => void): () => void {
     const mine = open.get(device) ?? new Set<() => void>();
@@ -3126,13 +3143,21 @@ export function createApp(ctx: AppContext) {
    * what waits its turn, and the streams it listens on.
    */
   function stopIts(device: string, why: string, all: boolean): void {
+    for (const halt of [...(speaking.get(device) ?? [])]) halt.abort(new Error(why));
     for (const turn of ctx.turns.running()) if (turn.spec.words?.of === "device" && turn.spec.words.id === device) ctx.turns.stop(turn.id);
     ctx.team?.service?.stopThrough(device, why, all);
     if (all) for (const open of [waitsOpen, repliesOpen]) for (const close of [...(open.get(device) ?? [])]) close();
   }
+  /** What an agent you connected does in its own words, ended as what it may is taken from it (only one that others speak through has any). */
+  function armEnds(label: string, before: readonly RouteScope[], why: string, all: boolean): void {
+    const id = `arm:${label}`;
+    if (before.includes(TEAM_SCOPE) || ctx.teamDevices.spoken(id)) stopIts(id, why, all);
+  }
   // A device removed here or on any node, as its event arrives.
   const stopRevoked = ctx.store.onApplied((events) => {
     const gone = events.flatMap((event) => (event.kind === "device.revoked" ? [String((event.body as { device?: unknown }).device)] : [])).filter((device) => ctx.teamDevices.spoken(device));
+    // (And your word about it goes with it: what was begun there is gone on with on none.)
+    for (const device of gone) ctx.teamDevices.set(device, false);
     if (gone.length) queueMicrotask(() => gone.forEach((device) => stopIts(device, "That device was removed.", true)));
   });
   ctx.shutdown?.addEventListener("abort", stopRevoked, { once: true });
@@ -4161,6 +4186,7 @@ export function createApp(ctx: AppContext) {
         const allowed = new Set(["recall", "remember", "skills", "skill_read", "connectors", "connector_tool", "connector_call", "connector_request", "archive_search", "archive_read", "fleet", "compute", "ledger", "notices"]);
         // An agent in sensitive mode saves nothing to the memory every agent shares: their models would read it.
         if (heldModels(teamMember(member.id))) allowed.delete("remember");
+        if (words && words.of !== "app") for (const name of NOT_THEIRS) allowed.delete(name);
         return chatTools((reach ? reach.tools : toolsFor(p.scopes)).filter((t) => allowed.has(t.name)), inProcess(p, signal), explain);
       },
     });
@@ -5139,11 +5165,15 @@ export function createApp(ctx: AppContext) {
       if (owned) return watchTurn(turnErrors(() => ctx.turns.start(turnSpec(ready, p))), req, true);
 
       const { request, wantTools, kept, messages, project, known, fromArchive, attempt, run } = ready;
+      // (It ends with its request; and, in words that aren't yours, as they are ended.)
+      const halt = new AbortController();
+      const signal = AbortSignal.any([req.signal, halt.signal]);
+      const over = speaks(ready.words, halt);
       // One of several attempts at a run: a helper's call, shown as the helper's (it stays where it leads them from).
       const helper = attempt && ctx.compute.isHelper(attempt) ? attempt : null;
       // The same the primary on every surface: its tools, within what the caller may do.
       const agent = primaryFor(p, ready.words);
-      const tools = wantTools === false ? undefined : chatTools(toolsIn(agent, kept), inProcess(agent, req.signal), explain, project ? { tag: `project:${project.id}` } : {});
+      const tools = wantTools === false ? undefined : chatTools(toolsIn(agent, kept), inProcess(agent, signal), explain, project ? { tag: `project:${project.id}` } : {});
       const encoder = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
@@ -5176,7 +5206,7 @@ export function createApp(ctx: AppContext) {
           // Background archiving waits while an answer streams (not while a call only waits for its slot).
           let answered: (() => void) | null = null;
           try {
-            leave = await ctx.governor.enterModel({ wait: !(isOwner(p) && wantTools !== false) }, req.signal);
+            leave = await ctx.governor.enterModel({ wait: !(isOwner(p) && wantTools !== false) }, signal);
             answered = ctx.archive.answering();
             if (attempt) attemptEnded = ctx.compute.attemptBegin(attempt, { station: attemptStation(request.role ?? "planner"), doing: `The ${request.role ?? "planner"} is thinking` });
             if (fromArchive) {
@@ -5201,7 +5231,8 @@ export function createApp(ctx: AppContext) {
             // And what else this node gave the call that others wrote: a skill learned from a run whose planner or
             // engineer read others' words waits for you, whatever its sandbox could reach (skills.ts).
             if (run && request.role !== "reviewer") ctx.skills.gave(runRef(p, run.id), othersWords(ready.recallFor, answer.steps));
-            for await (const event of chat(brainFor(p), { ...request, messages: withAttachments(messages, ctx.uploads), tools, context, signal: req.signal })) {
+            for await (const event of chat(brainFor(p), { ...request, messages: withAttachments(messages, ctx.uploads), tools, context, signal })) {
+              if (halt.signal.aborted) throw halt.signal.reason;
               keepStep(answer, event);
               seen(event);
               send(event);
@@ -5214,8 +5245,9 @@ export function createApp(ctx: AppContext) {
             attemptEnded?.();
             answered?.();
             clearInterval(heartbeat);
+            over();
             if (kept && answerId !== null) {
-              const status = answer.error ? "error" : req.signal.aborted ? "stopped" : "done";
+              const status = halt.signal.aborted ? "stopped" : answer.error ? "error" : req.signal.aborted ? "stopped" : "done";
               // Read by whoever asked, unless they went away before it ended.
               ctx.chats.finishAnswer(kept.id, answerId, { ...answer, status }, !req.signal.aborted);
             }
@@ -5613,8 +5645,9 @@ export function createApp(ctx: AppContext) {
       // (And the lines of a loop's runs that your private data wakes or feeds: what they ran was in its words. B1.)
       const loops = yours ? new Set<string>() : privateLoops(ctx.store);
       const loopOf = (run: unknown) => runOfLoops(run, loops);
-      // (Of calls of your services, and what went to outside agents, a connected app reads its own alone.)
-      const sends = isApp(p) ? sendsOf(p) : null;
+      // (Of calls of your services, and what went to outside agents, a connected app reads its own alone, and so does an agent
+      // you connected that others speak through.)
+      const sends = whoseWords(p) ? sendsOf(p) : null;
       return {
         entries: ctx.store
           .ledger(yours ? 200 : 1000)
@@ -5883,8 +5916,15 @@ export function createApp(ctx: AppContext) {
     grantArm: (input) => {
       // A grant's arm holds what its tools' routes need and nothing else: another tool is another grant.
       if (QampGrants.isGrantArm(input.label)) throw new HttpError(400, "a Q-AMP grant's arm holds what its tools need and nothing else: grant again (invincible qamp grant) for other tools");
+      const before = ctx.arms.get(input.label)?.scopes ?? [];
       try {
-        return { arm: ctx.arms.grant(input.label, input.add ?? [], input.remove ?? []) };
+        const arm = ctx.arms.grant(input.label, input.add ?? [], input.remove ?? []);
+        // (Taking from it widens nothing, and what it does ends: without `team`, all of it; `team` given back, it is as it was.)
+        const taken = before.filter((scope) => !arm.scopes.includes(scope));
+        if (arm.scopes.includes(TEAM_SCOPE)) ctx.teamDevices.anew(`arm:${arm.label}`);
+        else if (before.includes(TEAM_SCOPE)) ctx.teamDevices.was(`arm:${arm.label}`);
+        if (taken.length) armEnds(arm.label, before, `You took ${taken.join(", ")} from the agent ${arm.label}.`, taken.includes(TEAM_SCOPE));
+        return { arm };
       } catch (error) {
         throw new HttpError(400, (error as Error).message);
       }
@@ -6007,6 +6047,7 @@ export function createApp(ctx: AppContext) {
     // (What a loop of yours asks of a private connector, and the mail it watches for, are your words: only your devices see them.)
     loops: (_input, p) => {
       if (p.scopes.includes("fleet:admin")) return { loops: loopViews() };
+      if (whoseWords(p)?.of === "device") yoursNotTheirs(p, "what you set going");
       const loops = privateLoops(ctx.store);
       return { loops: loopViews().map((loop) => withheldLoop(loop, loops.has(loop.name))) };
     },
@@ -6380,8 +6421,9 @@ export function createApp(ctx: AppContext) {
       if (!words) return { actions: shown };
       // (A connected app reads what waits for you through needs_you, its only tool for them: of anyone else's, nothing of a call before it.
       // Nor is anything of one told in other words that aren't yours.)
-      const mine = words.of === "app" ? sendsOf(p).mine : new Set<string>();
-      return { actions: shown.map((a) => (mine.has(a.id) ? a : { ...a, why: whyAlone(a.why) })) };
+      // (An agent of yours others speak through reads its own alone, and of any other that it waits.)
+      const mine = words.of === "app" || (p.kind === "arm" && !p.words) ? sendsOf(p).mine : new Set<string>();
+      return { actions: shown.map((a) => (mine.has(a.id) ? a : words.of === "app" ? { ...a, why: whyAlone(a.why) } : withheldAction(a))) };
     },
     away: (input, p): AwayView => {
       // Yours alone: its count of what waits for you reaches past what an agent may read (devices asking to join, say).
@@ -6512,17 +6554,27 @@ export function createApp(ctx: AppContext) {
       if (input.label.startsWith("loop.")) throw new HttpError(400, "names beginning loop. are its own loops'; choose another");
       // `qamp.<id>` is a grant's (qamp-grants.ts), holding what its tools need alone: only a grant makes one.
       if (QampGrants.isGrantArm(input.label)) throw new HttpError(400, "names beginning qamp. are grants to agents on other machines (invincible qamp grant); choose another");
+      const before = ctx.arms.get(input.label)?.scopes ?? [];
       try {
-        return ctx.arms.mint(input.label, input.scopes);
+        const minted = ctx.arms.mint(input.label, input.scopes);
+        // (What spoke by that name before is another's now: what went on in its words ends, and the name is an agent's as any.)
+        if (before.length) armEnds(input.label, before, `The agent ${input.label} was made anew.`, true);
+        ctx.teamDevices.anew(`arm:${input.label}`);
+        return minted;
       } catch (error) {
         throw new HttpError(400, (error as Error).message);
       }
     },
     // A grant's arm ends with its grant: its bridge is stopped too, as invincible qamp revoke would, wherever arms are listed.
     revokeArm: async (input) => {
+      const before = ctx.arms.get(input.label)?.scopes ?? [];
       const grant = ctx.qamp.grantOfArm(input.label);
-      if (grant) return { revoked: await ctx.qamp.revoke(grant) };
-      return { revoked: ctx.arms.revoke(input.label) };
+      const revoked = grant ? await ctx.qamp.revoke(grant) : ctx.arms.revoke(input.label);
+      if (revoked) {
+        if (before.includes(TEAM_SCOPE)) ctx.teamDevices.was(`arm:${input.label}`);
+        armEnds(input.label, before, `The agent ${input.label} was revoked.`, true);
+      }
+      return { revoked };
     },
     qampGrants: (_input, p) => {
       ownerOfQamp(p);

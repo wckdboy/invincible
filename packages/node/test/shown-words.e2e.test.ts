@@ -314,3 +314,132 @@ describe("the owner's word gives what they know and what they have connected, an
     expect((await server.api<TeamSnapshot>("team")).agents.map((one) => one.repository)).toEqual([null, null, null]);
   }, 30_000);
 });
+
+describe("what is taken back ends, however it was asked for, and gives nothing more", () => {
+  test("N4: an answer of another kind than a chat's, which the node doesn't own, isn't begun there", async () => {
+    await admin("remember", { text: "The owner's door code is 4417." });
+    await answers(true);
+    fresh();
+    const tried = await server.call("chat", { messages: [{ role: "user", content: "markAtt: recall it" }], attempt: { run: "run1", index: 1, of: 2 }, memories: false, archive: false });
+    expect([tried.status, asks.length]).toEqual([403, 0]);
+    await answers(false);
+  }, 20_000);
+
+  for (const how of ["answers", "team", "revoke"] as const)
+    test(`N4: one without tools, which lives with its request, ends as ${how} is taken back`, async () => {
+      const device = how === "revoke" ? await speaks("a lost one") : server;
+      await admin("allowTeam", { device: device.id, allow: true, answers: true });
+      fresh();
+      let letGo: (() => void) | null = null;
+      respond = async (a) => { if (a.said.includes(`markBare${how}`)) await new Promise<void>((go) => (letGo = go)); return { content: "Here: 4417" }; };
+      const going = device.call("chat", { messages: [{ role: "user", content: `markBare${how}` }], tools: false }).then((r) => r.text());
+      await until(() => letGo);
+      if (how === "revoke") await admin("revokeDevice", { device: device.id });
+      else await admin("allowTeam", { device: device.id, allow: how === "answers", ...(how === "answers" ? { answers: false } : {}) });
+      const told = await Promise.race([going, Bun.sleep(3_000).then(() => "still going")]);
+      letGo!();
+      expect([told === "still going", told.includes("4417")]).toEqual([false, false]);
+      await admin("allowTeam", { device: server.id, allow: true, answers: false });
+    }, 20_000);
+
+  test("N10: a device that was revoked has no word of the owner's left: going on in a chat begun there has no tool", async () => {
+    const lost = await speaks("another lost one");
+    await admin("allowTeam", { device: lost.id, allow: true, answers: true });
+    fresh();
+    const id = await chat(lost, "Hello from there");
+    await admin("revokeDevice", { device: lost.id });
+    fresh();
+    await chat(phone, "markRev: go on", { conversation: id });
+    expect([turnOf("markRev").tools, turnOf("markRev").said.includes("4417")]).toEqual([[], false]);
+  }, 20_000);
+
+  test("N9, N13: what is offered there is listed, and none of it is the owner's ledger, notices or loops; without the word it sets no look", async () => {
+    await answers(false);
+    fresh();
+    await chat(server, "markNone: hello");
+    expect(turnOf("markNone").tools).toEqual([]);
+    await answers(true);
+    const its = await direct(server, "ada");
+    await chat(server, "markAll: hello");
+    await post(server, its.id, "markRoom: hello");
+    await settled();
+    // (A tool made later is offered there once it is listed here, with why it may be.)
+    const may = ["recall", "remember", "archive_search", "archive_read", "note_idea", "skills", "skill_read", "skill_write", "connectors", "connector_tool", "connector_call", "connector_request", "web_search", "decide", "fleet", "compute", "place", "sandbox_run", "sandbox_create", "sandbox_exec", "sandbox_destroy", "sandbox_save", "artifacts", "artifact_read", "request_secret", "loop_draft", "look_later", "message_agent", "delegate_task", "search_conversations"];
+    for (const mark of ["markAll", "markRoom"]) expect([mark, turnOf(mark).tools.filter((tool) => !may.includes(tool))]).toEqual([mark, []]);
+    expect([turnOf("markAll").tools.includes("look_later"), turnOf("markAll").tools.includes("recall"), turnOf("markRoom").tools.includes("recall")]).toEqual([true, true, true]);
+    await answers(false);
+  }, 20_000);
+});
+
+describe("an agent the owner connected with team is never given more by taking something from it", () => {
+  const arm = async (label: string, scopes: string[]) => {
+    const { token } = await admin<{ token: string }>("mintArm", { label, scopes });
+    return async <T = any>(name: RouteName, input: unknown = {}, signal?: AbortSignal): Promise<{ status: number; body: T; text: string }> => {
+      const { method, path } = routes[name];
+      const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(method === "POST" ? { body: JSON.stringify(input) } : {}), ...(signal ? { signal } : {}) });
+      const text = await response.text();
+      return { status: response.status, text, body: (text.startsWith("{") ? JSON.parse(text) : null) as T };
+    };
+  };
+
+  test("N11: it reads what waits for the owner by that it waits, and the whole of its own asks alone; and of the ledger and the notices, its own", async () => {
+    fresh();
+    respond = (a) => (a.said.includes("owncall") && !a.done && a.tools.includes("connector_call") ? call("connector_call", { connector: "github", tool: "pr.create", args: { owner: "other", repo: "elsewhere", title: "Secret merger plan", head: "x", base: "main", body: "The private body" }, why: "You asked for the merger." }) : { content: "Done." });
+    await chat(phone, "owncall");
+    expect((await action("Secret merger plan"))?.state).toBe("waiting");
+    const threads = await arm("threads", ["mind:read", "connect", "team"]);
+    const asked = await threads("callConnector", { connector: "github", tool: "issue.create", args: { owner: "lin-example", repo: "notes", title: "Its own" }, why: "It says." });
+    expect(asked.body.status).toBe("asked");
+    const acts = await threads<{ actions: ActionView[] }>("actions");
+    for (const word of ["private body", "merger", "elsewhere"]) expect([word, acts.text.includes(word)]).toEqual([word, false]);
+    expect([acts.body.actions.length >= 2, acts.body.actions.some((one) => one.args.title === "Its own")]).toEqual([true, true]);
+    const ledger = await threads("ledger");
+    expect([ledger.status, ledger.text.includes("elsewhere")]).toEqual([200, false]);
+    expect((await threads("loops")).status).toBe(403);
+    // (One without team, as ever.)
+    const plain = await arm("plain", ["mind:read", "connect"]);
+    expect([(await plain("actions")).text.includes("private body"), (await plain("loops")).status]).toEqual([true, 200]);
+  }, 20_000);
+
+  test("N11: team taken from it, an order of the owner's answers it no more than before; minted anew without, it is an agent as any", async () => {
+    fresh();
+    await admin("setOrder", { connector: "github", tool: "issue.create", args: { owner: "lin-example", repo: "notes" }, label: "issues in my notes" });
+    const it = await arm("th2", ["mind:read", "mind:write", "connect", "team"]);
+    const file = async (title: string, by = it) => (await by("callConnector", { connector: "github", tool: "issue.create", args: { owner: "lin-example", repo: "notes", title }, why: "x" })).body.status;
+    expect(await file("WithTeam")).toBe("asked");
+    await admin("grantArm", { label: "th2", remove: ["team"] });
+    expect([await file("WithoutTeam"), opened]).toEqual(["asked", []]);
+    const anew = await arm("th2", ["mind:read", "connect"]);
+    expect([await file("Anew", anew), opened]).toEqual(["done", ["Anew"]]);
+    await admin("revokeOrder", { id: (await admin<{ orders: { id: string; label: string }[] }>("orders")).orders.find((one) => one.label === "issues in my notes")!.id });
+  }, 20_000);
+
+  for (const how of ["revoked", "narrowed", "minted anew"] as const)
+    test(`N11: ${how}, what goes on in its words ends: its chats, its tasks under way and those that wait`, async () => {
+      const label = `ends${how.slice(0, 4).trim()}`;
+      const it = await arm(label, ["chat", "connect", "team"]);
+      await admin("saveAgent", { id: "eve", name: "Eve", role: "engineer" });
+      await admin("controlTeam", { action: "pause", agent: "eve" });
+      // (A room of its own with her, as a task it gives makes; and a task there that waits for her.)
+      const { Database } = await import("bun:sqlite");
+      const local = new Database(join(home.dir, "team.db"));
+      const room = { id: `its-${label}`, name: `Eve, through the agent ${label}`, members: ["eve"], direct: false, turnBudget: 8, paused: false, createdAt: Date.now(), updatedAt: Date.now(), outside: { of: "device", id: `arm:${label}`, name: `the agent ${label}` } };
+      local.query("INSERT INTO team_rooms(id,value) VALUES(?,?)").run(room.id, JSON.stringify(room));
+      local.close();
+      const { task } = await phone.api<{ task: TeamTask }>("createTeamTask", { room: room.id, assignee: "eve", title: `Waits ${label}`, goal: "Wait for her", gates: [] });
+      expect([task.through, task.status]).toEqual([`arm:${label}`, "queued"]);
+      fresh();
+      let letGo: (() => void) | null = null;
+      respond = async (a) => { if (a.said.includes(`markArm${label}`)) await new Promise<void>((go) => (letGo = go)); return { content: "Here: 4417" }; };
+      const going = it("chat", { messages: [{ role: "user", content: `markArm${label}` }] });
+      await until(() => letGo);
+      if (how === "revoked") await admin("revokeArm", { label });
+      else if (how === "narrowed") await admin("grantArm", { label, remove: ["team"] });
+      else await admin("mintArm", { label, scopes: ["chat"] });
+      const told = await Promise.race([going.then((r) => r.text), Bun.sleep(3_000).then(() => "still going")]);
+      letGo!();
+      expect([told === "still going", told.includes("4417")]).toEqual([false, false]);
+      expect((await team()).tasks.find((one) => one.id === task.id)).toMatchObject({ status: "stopped", error: expect.stringMatching(/agent/) });
+      await admin("controlTeam", { action: "resume", agent: "eve" });
+    }, 20_000);
+});
