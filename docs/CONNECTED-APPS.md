@@ -218,6 +218,8 @@ nothing of MCP. What it gives a resource, the same for every one, so A2A forks n
   and reaching it is an event the apps layer says as a notice.
 - **What is said back.** A resource that answers (`answered`) says so on its consent page, and a task an app asked for there
   says so beside your answer and to its agent (`TeamTaskApp.answered`): what the agent says at the end goes back to the app.
+  Such a task is told nothing of your memory, notes, skills, archive or other work, goes on only on your word naming the
+  app, and is charged each time it runs again (SECURITY.md, "Your agents over A2A").
   The MCP endpoint doesn't: an app there reads how its task ended.
 - **Your control.** Connected apps lists every grant, whatever its resource, and says which (MCP, A2A); revoking,
   approving and the limit are the same for all.

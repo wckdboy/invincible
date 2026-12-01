@@ -119,15 +119,20 @@ off until you turn it on, offers no agent until you choose one, and serves nothi
   agent is given, fenced as every app's, and the primary is held off them while you haven't; the task is called "Asked by
   Connected app “…”", never by their first line. Your yes names the app, as to any ask of an app's, and says, as the consent
   page did, that **what the agent says at the end goes back to the app**; so is the agent told. A
-  message to a task already asked is refused: its agent works from what it was asked, and you alone steer it.
+  message to a task already asked is refused: its agent works from what it was asked, and you alone steer it. Taking it up
+  again, or steering it, names the app each time and says where its answer goes; the primary may do neither. One the app
+  canceled is taken up by nobody; each run after the first is charged to the app's day.
+- **What its run sees of yours**: what the app asked, its agent's own instructions and its agent's repository as it is now,
+  and nothing else: no memory, notes, skills, archive or other work's files, and no word of your rules (SECURITY.md). It runs
+  in a VM of its own.
 - **Where it differs from the protocol**: SendMessage answers at once, whatever `returnImmediately` says, for what it
   asks waits for a person: its caller reads the task, streams it or is pushed to.
 - **What it sees**: its own tasks alone (another grant's is one that doesn't exist, to it: `TaskNotFound`, as for an
   id that never was), as the protocol's states: proposed, queued or cut off is submitted, at work is working, done and
   proven is completed, anything else that ended is failed or canceled, each in the node's own fixed words. Once one
   ended: whether it was proven (how many of its gates passed, and its reviewer's verdict), and of one that was, what its
-  agent said, as artifacts (where that looks like it holds a key a fixed sentence goes in its place, and it is yours alone to read),
-  and the receipt extension's proof and cost at your prices. Never its progress, its errors, its gates'
+  agent said as it ended it, as artifacts (where that looks like it holds a key a fixed sentence goes in its place, and it is
+  yours alone to read), and the receipt extension's proof. Never what it cost, its progress, its errors, its gates'
   commands, its files, its patch, its trail or its VM. It may cancel its own task.
 - **Streams and pushes**: SendStreamingMessage and SubscribeToTask stream the task as it moves (a comment every five
   quiet seconds, ten minutes and four at once for an app at most, 32 in all), and end with its grant or as the node
