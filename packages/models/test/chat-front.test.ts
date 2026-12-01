@@ -65,6 +65,30 @@ const words = (body: any): string => body.messages.map((m: any) => `${m.role}: $
 const toolNames = (body: any): string[] => body.tools.map((t: any) => t.function.name);
 
 describe("a quick model answers first", () => {
+  test("watched, the looks it asks for wait for its round to end, for that may hand over; the one it hands to begins its own at once", async () => {
+    let ended = false;
+    const asks = (second: string) => () => {
+      const enc = new TextEncoder();
+      const call = (index: number, name: string) => enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index, id: `c${index}`, function: { name, arguments: "{}" } }] } }] })}\n\n`);
+      ended = false;
+      return new Response(new ReadableStream<Uint8Array>({
+        async start(c) {
+          c.enqueue(call(0, "recall"));
+          c.enqueue(call(1, second));
+          await Bun.sleep(60);
+          ended = true;
+          c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`));
+          c.close();
+        },
+      }), { headers: { "content-type": "text/event-stream" } });
+    };
+    const before: boolean[] = [];
+    const { ran, kinds } = await answered({ quick: [asks("hand_over")], strong: [asks("remember"), say("It is.")] }, { request: { live: true }, came: (call) => (before.push(!ended), { content: "x", summary: call.name }) });
+    expect(ran).toEqual(["recall", "remember"]);
+    expect(before).toEqual([true, false]);
+    expect(kinds.filter((k) => k.startsWith("tool ") || k.startsWith("model"))).toEqual(["model deepseek/quick", "model deepseek/strong", "tool recall", "tool remember"]);
+  });
+
   test("and where it can, that is the answer: it isn't made to think, it has the same tools and one to hand over, and the strong one is never asked", async () => {
     const { sent, kinds, spent, events } = await answered({ quick: [toCall(["recall", { q: "hours" }]), say("It is, until six.")] });
     expect(sent.map((s) => s.model)).toEqual(["quick", "quick"]);

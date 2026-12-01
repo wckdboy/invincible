@@ -1,6 +1,6 @@
 import { canonical, type ChatMessage, type ChatStreamEvent, endsWithQuestion, handoffPrices, type Json, type Price, priceFor, type Prices, pricesOf, randomId, redact, type Usage } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
-import { type Conversation, type ModelMessage, RefusalError, refusalWords, type ToolCall, type ToolImage, type ToolOutcome, type ToolSpec, ToolsUnsupportedError, type TurnEnd } from "./adapters.ts";
+import { type CompletionInput, type Conversation, type ModelMessage, RefusalError, refusalWords, type ToolCall, type ToolImage, type ToolOutcome, type ToolSpec, ToolsUnsupportedError, type TurnEnd } from "./adapters.ts";
 import { conversationFor } from "./responses.ts";
 import { isEmbeddingModel } from "./embeddings.ts";
 import { FRONT_GUIDE, PRIMARY_SYSTEM, runtimeContext, SHOW_GUIDE, SORT_GUIDE, TOOL_GUIDE } from "./persona.ts";
@@ -102,6 +102,8 @@ export interface ChatRequest {
    * agent's own), has no quick model before it.
    */
   front?: { role: string; words: string; chosen?: boolean };
+  /** Someone watches it: the looks it asks for (ChatTools.together) begin as soon as each is asked for whole, while it goes on asking. */
+  live?: boolean;
   /** Told how the turn goes, in times and counts (turn-meter.ts): each model call's, and each tool's. */
   meter?: TurnMeter;
 }
@@ -358,6 +360,9 @@ const TOO_SLOW = Symbol("too slow");
 /** What a tool's run came to. */
 type Outcome = Awaited<ReturnType<ChatTools["run"]>>;
 
+/** How a call went, as it is said: in a line, never its whole result. */
+const resultOf = (call: ToolCall, outcome: Outcome): ChatStreamEvent => ({ type: "tool_result", id: call.id, name: call.name, ok: !outcome.isError, summary: outcome.summary });
+
 /** What was shown and done before a quick model handed the answer over (`node`: the node's own line of what was done). */
 interface Begun {
   said: string;
@@ -579,13 +584,15 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
     }
     // Whether it reads pictures, where a check has said: then that, not the rule of thumb (adapters.ts seesImages).
     const sees = readsScreens(checkOf(ctx.store, ref));
+    /** The call under way, as it is heard (an answer someone watches): the calls it has asked for. */
+    let live: { called(call: ToolCall): void } | null = null;
     /** The call under way, as the turn's meter counts it, and what this turn has said and been told so far, in characters. */
     let metered: CallMeter | null = null;
     let exchange = 0;
     // A quick model thinks no more than it must, whatever the messages say; the strong one goes on from what it began.
     const given = first ? messages.map(({ effort: _, ...m }: ModelMessage): ModelMessage => m) : goingOn(messages, begun);
     const carried = messageChars(given) - messageChars(messages);
-    const begin = (system: string, messages: ModelMessage[], signal: AbortSignal | undefined, context: string | undefined, effort: CallEffort, heard?: () => void): Conversation =>
+    const begin = (system: string, messages: ModelMessage[], signal: AbortSignal | undefined, context: string | undefined, effort: CallEffort, told: Pick<CompletionInput, "heard" | "called"> = {}): Conversation =>
       conversationFor({
         provider,
         model: parsed.model,
@@ -595,7 +602,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
         messages,
         effort,
         signal,
-        ...(heard ? { heard } : {}),
+        ...told,
         // A call that goes silent is ended as a failed one (QUIET_MS): no turn hangs on a provider that stopped sending.
         // And too many calls at once is waited out and asked again (bursts.ts), except on your own machine's runtime.
         // (A quick model that is slow to answer, or told to wait, is no quick answer: the strong one is asked at once.)
@@ -607,7 +614,10 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
       });
     const start = () => {
       exchange = carried + handed.flat().reduce((sum, text) => sum + text.length, 0);
-      const fresh = begin(system, given, req.signal, context, first ? (pinnedEffort(ctx.store, role) ?? "none") : (pinned ?? effortFor(req.role)), () => metered?.heard());
+      const fresh = begin(system, given, req.signal, context, first ? (pinnedEffort(ctx.store, role) ?? "none") : (pinned ?? effortFor(req.role)), {
+        heard: () => metered?.heard(),
+        ...(req.live ? { called: (call: ToolCall) => live?.called(call) } : {}),
+      });
       for (const texts of handed) fresh.interject(texts, "");
       return fresh;
     };
@@ -673,6 +683,80 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
         const cut = new AbortController();
         const deaf = steering?.onArrive(() => cut.abort());
         let said = "";
+        /** One call, begun: its outcome, counted as it ends. One that can't be run says why instead. */
+        const beginCall = (call: ToolCall, known: boolean, asked: string): Promise<Outcome> => {
+          const ran = req.meter?.tool(call.name, known);
+          exchange += call.name.length + JSON.stringify(call.input ?? null).length;
+          // A tool that is running always finishes and reports. One that hasn't started when a message
+          // arrives isn't run: every call still gets its outcome, and this one's says why.
+          const runs = !steering?.waiting && round < MAX_TOOL_ROUNDS;
+          if (runs && !tools!.readOnly?.(call)) changed = true;
+          const before = repeats.get(asked);
+          const same = !!before && before.times >= SAME_ANSWER_LIMIT;
+          const outcome: Outcome | Promise<Outcome> = steering?.waiting
+            ? NOT_RUN
+            : round >= MAX_TOOL_ROUNDS
+              ? { content: `No more tools for this answer (${MAX_TOOL_ROUNDS} rounds). Answer with what you have.`, isError: true, summary: "no more tools for this answer" }
+              : same
+                ? sameAgain(call.name)
+                : doneAlready.has(asked)
+                  ? DONE_ALREADY
+                  : tools!.run(call, req.signal);
+          return Promise.resolve(outcome).then((outcome) => {
+            if (outcome !== NOT_RUN && !same && round < MAX_TOOL_ROUNDS) {
+              repeats.set(asked, before && before.content === outcome.content ? { content: outcome.content, times: before.times + 1 } : { content: outcome.content, times: 1 });
+            }
+            ran?.(!outcome.isError, outcome.content.length);
+            exchange += outcome.content.length;
+            return outcome;
+          });
+        };
+        /** What each call asked for is, resolved, and how it is told from another. */
+        const asked = (made: ToolCall): { call: ToolCall; known: boolean; asked: string } => {
+          const call = tools!.resolve?.(made) ?? made;
+          return { call, known: made !== call || offered.some((s) => s.name === call.name), asked: `${call.name}\n${canonical((call.input ?? null) as Json)}` };
+        };
+        // An answer someone watches: what is heard of the call as it goes (the looks it has asked for, each begun at once) is
+        // said between its words.
+        const early = new Map<string, { call: ToolCall; asked: string; ended: Promise<Outcome>; reported: boolean }>();
+        const heard: ChatStreamEvent[] = [];
+        let ring: () => void = () => {};
+        let leading = true;
+        live = !req.live
+          ? null
+          : {
+              called: (made) => {
+                // (The looks that lead: one after a call that may change something waits for its place. None of a quick model's:
+                // it may be handing over.)
+                if (first || !leading || !tools || !offered.length) return;
+                const one = asked(made);
+                leading = tools.together?.(one.call) === true && early.size < TOGETHER && !early.has(one.call.id) && ![...early.values()].some((e) => e.asked === one.asked);
+                if (!leading) return;
+                const { title, input } = tools.describe(one.call);
+                heard.push({ type: "tool", id: one.call.id, name: one.call.name, title, input });
+                const begun = { call: one.call, asked: one.asked, ended: beginCall(one.call, one.known, one.asked), reported: false };
+                early.set(one.call.id, begun);
+                ring();
+                // It reports as it ends, where its model is still asking.
+                const now = live;
+                void begun.ended.then((outcome) => {
+                  if (live !== now || begun.reported) return;
+                  begun.reported = true;
+                  heard.push(resultOf(one.call, outcome));
+                  ring();
+                }, () => {});
+              },
+            };
+        /** What is begun and the call it was begun for has come to nothing: it reports all the same. */
+        const settled = async function* (): AsyncGenerator<ChatStreamEvent> {
+          live = null;
+          yield* heard.splice(0);
+          for (const { call, ended, reported } of [...early.values()]) {
+            const outcome = await ended;
+            if (!reported) yield resultOf(call, outcome);
+          }
+          early.clear();
+        };
         metered =
           req.meter?.call(ref, {
             system: system.length,
@@ -694,8 +778,18 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             letGo();
             throw new HandOver();
           };
-          let next = await inTime(turn.next());
-          for (; !next.done; next = await inTime(turn.next())) {
+          for (let coming = turn.next(); ; ) {
+            // (It may fail while what was heard is being said: it is told where it is waited for.)
+            coming.catch(() => {});
+            const rung = new Promise<null>((resolve) => (ring = () => resolve(null)));
+            yield* heard.splice(0);
+            const next = await inTime(Promise.race([coming, rung]));
+            if (next === null) continue;
+            yield* heard.splice(0);
+            if (next.done) {
+              end = next.value;
+              break;
+            }
             if (!said && (await inTime(asksDoing()))) {
               letGo();
               throw new Withheld();
@@ -709,13 +803,16 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             if (first) begun.said += next.value;
             if (said.trim()) metered?.said();
             yield { type: "text", text: next.value };
+            coming = turn.next();
           }
-          end = next.value;
+          live = null;
+          yield* heard.splice(0);
           metered?.ended(end.calls.length ? "calls" : "words", conversation.spent?.());
           exchange += said.length;
           // A call that got through means the key works: a refusal of it (from an earlier call) is forgotten.
           refusedKeysOf(ctx.store).forget(parsed.provider);
         } catch (error) {
+          yield* settled();
           // Its words withheld: asked once more where it has run nothing, a call required of it; else the strong one answers.
           // (Let go, what it cost is counted as it ends.)
           if (error instanceof HandOver) {
@@ -828,53 +925,29 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
           // again waits for the first, so what it said is known.)
           const batch: { at: number; call: ToolCall; known: boolean; asked: string }[] = [];
           while (next < calls.length && batch.length < TOGETHER) {
-            const made = calls[next]!;
-            const call = tools!.resolve?.(made) ?? made;
-            const asked = `${call.name}\n${canonical((call.input ?? null) as Json)}`;
-            const together = tools!.together?.(call) === true;
-            if (batch.length && (!together || batch.some((b) => b.asked === asked))) break;
-            batch.push({ at: next++, call, known: made !== call || offered.some((s) => s.name === call.name), asked });
+            const one = asked(calls[next]!);
+            const together = tools!.together?.(one.call) === true;
+            if (batch.length && (!together || batch.some((b) => b.asked === one.asked))) break;
+            batch.push({ at: next++, ...one });
             if (!together) break;
           }
-          const running = new Map<number, Promise<{ at: number; call: ToolCall; outcome: Outcome }>>();
+          const running = new Map<number, Promise<{ at: number; call: ToolCall; outcome: Outcome; reported: boolean }>>();
           for (const { at, call, known, asked } of batch) {
-            const { title, input } = tools!.describe(call);
-            shown();
-            yield { type: "tool", id: call.id, name: call.name, title, input };
-            const ran = req.meter?.tool(call.name, known);
-            exchange += call.name.length + JSON.stringify(call.input ?? null).length;
-            // A tool that is running always finishes and reports. One that hasn't started when a message
-            // arrives isn't run: every call still gets its outcome, and this one's says why.
-            const runs = !steering?.waiting && round < MAX_TOOL_ROUNDS;
-            if (runs && !tools!.readOnly?.(call)) changed = true;
-            const before = repeats.get(asked);
-            const same = !!before && before.times >= SAME_ANSWER_LIMIT;
-            const outcome: Outcome | Promise<Outcome> = steering?.waiting
-              ? NOT_RUN
-              : round >= MAX_TOOL_ROUNDS
-                ? { content: `No more tools for this answer (${MAX_TOOL_ROUNDS} rounds). Answer with what you have.`, isError: true, summary: "no more tools for this answer" }
-                : same
-                  ? sameAgain(call.name)
-                  : doneAlready.has(asked)
-                    ? DONE_ALREADY
-                    : tools!.run(call, req.signal);
-            running.set(
-              at,
-              Promise.resolve(outcome).then((outcome) => {
-                if (outcome !== NOT_RUN && !same && round < MAX_TOOL_ROUNDS) {
-                  repeats.set(asked, before && before.content === outcome.content ? { content: outcome.content, times: before.times + 1 } : { content: outcome.content, times: 1 });
-                }
-                ran?.(!outcome.isError, outcome.content.length);
-                return { at, call, outcome };
-              }),
-            );
+            // (One begun early is the first of its id: ids are the provider's, and two alike aren't one call.)
+            const begun = early.get(call.id);
+            if (begun) early.delete(call.id);
+            else {
+              const { title, input } = tools!.describe(call);
+              shown();
+              yield { type: "tool", id: call.id, name: call.name, title, input };
+            }
+            running.set(at, (begun?.ended ?? beginCall(call, known, asked)).then((outcome) => ({ at, call, outcome, reported: begun?.reported === true })));
           }
           // Each is said as it ends; the model is given them in the order it asked.
           while (running.size) {
-            const { at, call, outcome } = await Promise.race(running.values());
+            const { at, call, outcome, reported } = await Promise.race(running.values());
             running.delete(at);
-            exchange += outcome.content.length;
-            yield { type: "tool_result", id: call.id, name: call.name, ok: !outcome.isError, summary: outcome.summary };
+            if (!reported) yield resultOf(call, outcome);
             if (first) {
               begun.did.push({ name: call.name, input: call.input, content: outcome.content, isError: outcome.isError === true, ...(outcome.images?.length ? { images: outcome.images } : {}) });
               if (!outcome.isError && tools!.keeps?.(call)) {

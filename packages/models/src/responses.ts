@@ -168,6 +168,8 @@ export function openAIResponsesConversation(input: CompletionInput): Conversatio
                 if (typeof item.arguments === "string") slot.args = item.arguments;
                 slot.done = true;
               }
+              // Done whole, and named: told of as it is.
+              if (event.type === "response.output_item.done" && slot.name) input.called?.({ id: slot.callId || item.id, name: slot.name, input: parsed(slot.args || "{}") });
               calls.set(item.id, slot);
             }
             if (event.type === "response.output_item.done" && item && typeof item === "object" && typeof event.output_index === "number") output.set(event.output_index, item);

@@ -23,6 +23,8 @@ export interface CompletionInput {
   sees?: boolean;
   /** Told as each thing the model streams comes, whatever it is (turn-meter.ts: when its first byte came). */
   heard?: () => void;
+  /** Told of each call as soon as it has been asked for whole, in its order, while the model may go on asking. */
+  called?: (call: ToolCall) => void;
 }
 
 export class RefusalError extends Error {}
@@ -361,8 +363,19 @@ export function anthropicConversation(input: CompletionInput): Conversation {
           },
           { signal: signal ?? input.signal },
         );
+        /** The calls being asked for, by block: each is told of as its block ends. */
+        const asking = new Map<number, { id: string; name: string; json: string }>();
         for await (const event of stream) {
           input.heard?.();
+          if (event.type === "content_block_start") {
+            if (event.content_block.type === "tool_use") asking.set(event.index, { id: event.content_block.id, name: event.content_block.name, json: "" });
+          } else if (event.type === "content_block_delta") {
+            const call = event.delta.type === "input_json_delta" ? asking.get(event.index) : undefined;
+            if (call && event.delta.type === "input_json_delta") call.json += event.delta.partial_json;
+          } else if (event.type === "content_block_stop") {
+            const call = asking.get(event.index);
+            if (call && asking.delete(event.index)) input.called?.({ id: call.id, name: call.name, input: parseArgs(call.json || "{}") });
+          }
           // The model has begun to answer: from here the call is one that cost something, whatever becomes of it.
           if (spent === undefined) spent = null;
           if (event.type === "content_block_delta" && event.delta.type === "text_delta") yield event.delta.text;
@@ -575,6 +588,7 @@ export function openAIConversation(input: CompletionInput): Conversation {
       /** What its deltas carried besides what is read here (a provider's own field for reasoning, a refusal). */
       const carried = new Set<string>();
       const calls = new Map<number, { id: string; name: string; args: string }>();
+      let telling = true;
       // The provider took the request: the call cost something, and what it cost is unknown until the stream says.
       spent = null;
       for await (const data of sseData(response.body)) {
@@ -598,6 +612,10 @@ export function openAIConversation(input: CompletionInput): Conversation {
         if (delta?.reasoning_content) reasoning += delta.reasoning_content;
         for (const part of delta?.tool_calls ?? []) {
           const index = part.index ?? calls.size;
+          // The next one begun, the one before is whole; where it isn't (a provider that sends two at once), it and any
+          // after it are told of with the rest, as the reply ends.
+          const before = telling && !calls.has(index) ? calls.get(index - 1) : undefined;
+          if (before && (telling = wholeArgs(before.args))) input.called?.({ id: before.id || `call_${index - 1}`, name: before.name, input: parseArgs(before.args) });
           const slot = calls.get(index) ?? { id: "", name: "", args: "" };
           if (part.id) slot.id = part.id;
           if (part.function?.name && !slot.name) slot.name = part.function.name;
@@ -715,6 +733,16 @@ function addedUsage(a: Usage | null, b: Usage | null): Usage | null {
   const cached = sum(a.cached, b.cached);
   const reasoning = sum(a.reasoning, b.reasoning);
   return { input: a.input + b.input, output: a.output + b.output, ...(cached !== undefined ? { cached } : {}), ...(reasoning !== undefined ? { reasoning } : {}) };
+}
+
+/** Whether what a call is given has come whole (nothing of it yet may be its name alone, sent first). */
+function wholeArgs(args: string): boolean {
+  try {
+    JSON.parse(args);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The model's arguments; anything that isn't JSON comes back as the raw text, which validation then refuses. */

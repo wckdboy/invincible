@@ -164,6 +164,25 @@ describe("a turn's stream, as the thread on screen", () => {
     expect(running.progress).toBeUndefined();
   });
 
+  test("a tool is under way until its own result comes, whatever begins after it; a turn that ends ends what is left", () => {
+    const thread = fresh();
+    const answer = beginTurn(thread, "Plan it.", "planner", 0);
+    const states = () => answer.steps.filter((s) => s.tool).map((s) => s.state);
+    feed(thread, [
+      { type: "tool", id: "w", name: "worktree", title: "Its own worktree", input: "" },
+      { type: "model", ref: "a/m" },
+      { type: "tool", id: "c1", name: "recall", title: "Recall", input: "" },
+      { type: "tool", id: "c2", name: "team", title: "Team", input: "" },
+    ]);
+    expect(states()).toEqual(["active", "active", "active"]);
+    feed(thread, [{ type: "tool_result", id: "c1", name: "recall", ok: true, summary: "2" }]);
+    expect(states()).toEqual(["active", "done", "active"]);
+    feed(thread, [{ type: "stopped", reason: "you" }]);
+    endTurn(thread, 1);
+    expect(states()).toEqual(["done", "done", "done"]);
+    expect(answer.steps.at(-1)!.state).toBe("warn");
+  });
+
   test("a steer: the answer so far stands, your message follows, and a new answer begins with the same model", () => {
     const thread = fresh();
     beginTurn(thread, "About my bank?", "planner", 0);

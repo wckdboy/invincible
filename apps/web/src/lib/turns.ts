@@ -274,9 +274,19 @@ export function turnOf(m: StoredMessage, role: string, id: number): Turn {
 }
 
 function step(turn: Turn, next: Step): void {
+  // (A tool's step ends with its own result: others may begin before it.)
   const last = turn.steps.at(-1);
-  if (last?.state === "active") last.state = "done";
+  if (last?.state === "active" && !last.tool) ended(last);
   turn.steps.push(next);
+}
+
+function ended(s: Step): void {
+  s.state = "done";
+}
+
+/** Nothing more comes to it: what was still under way is. */
+function endSteps(turn: Turn): void {
+  for (const s of turn.steps) if (s.state === "active") ended(s);
 }
 
 const blank = (thread: Thread, as: string, now: number, model?: string): Turn => {
@@ -369,6 +379,7 @@ export function applyEvent(thread: Thread, event: ChatStreamEvent, now: number):
       else {
         turn.status = "steered";
         turn.endedAt = now;
+        endSteps(turn);
         step(turn, { icon: "arrow-up", text: "Your message reached it here", state: "done" });
       }
       thread.turns.push({ id: thread.nextId++, role: "user", content: event.text, steps: [], status: "done", fallbacks: 0, startedAt: now });
@@ -385,6 +396,7 @@ export function applyEvent(thread: Thread, event: ChatStreamEvent, now: number):
     case "stopped":
       turn.status = "stopped";
       turn.endedAt = now;
+      endSteps(turn);
       step(turn, { icon: "stop", text: STOPPED[event.reason] ?? "Stopped", state: "warn" });
       return turn;
     default:
@@ -401,11 +413,11 @@ export function endTurn(thread: Thread, now: number): Turn | null {
   if (turn.status === "streaming") {
     if (turn.error) {
       turn.status = "error";
+      endSteps(turn);
       step(turn, { icon: "x-circle", text: "Couldn't answer", detail: turn.error, state: "error" });
     } else {
       turn.status = "done";
-      const last = turn.steps.at(-1);
-      if (last?.state === "active") last.state = "done";
+      endSteps(turn);
     }
   }
   turn.endedAt ??= now;
@@ -421,6 +433,7 @@ export function failTurn(thread: Thread, message: string, now: number): Turn | n
   turn.status = "error";
   turn.error = message;
   turn.endedAt = now;
+  endSteps(turn);
   step(turn, { icon: "x-circle", text: "Couldn't answer", detail: message, state: "error" });
   return turn;
 }
