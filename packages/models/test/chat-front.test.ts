@@ -69,7 +69,7 @@ describe("a quick model answers first", () => {
   });
 
   test("it hands over at once: the strong one is asked the same, thinking, with no such tool; you see one answer", async () => {
-    const { sent, kinds, spent, ran } = await answered({ quick: [toCall(["hand_over", { why: "It wants a plan." }])], strong: [say("Here is the plan.")] });
+    const { sent, kinds, spent, ran } = await answered({ quick: [toCall(["hand_over", {}])], strong: [say("Here is the plan.")] });
     expect(sent.map((s) => s.model)).toEqual(["quick", "strong"]);
     expect(kinds).toEqual(["model deepseek/quick", "model deepseek/strong", "text Here is the plan.", "done deepseek/strong"]);
     expect(sent[1]!.body.reasoning_effort).toBe("high");
@@ -81,8 +81,20 @@ describe("a quick model answers first", () => {
     expect(spent.map((s) => s.role)).toEqual(["swift", "planner"]);
   });
 
+  test("what it says it will do is said as it hands over, and only then: in one line, never twice", async () => {
+    const { kinds, sent } = await answered({ quick: [toCall(["hand_over", { say: "I'll work out the steps.\nAnd more that isn't shown." }])], strong: [say("Here they are.")] });
+    expect(kinds).toEqual(["model deepseek/quick", "text I'll work out the steps.", "model deepseek/strong", "text \n\n", "text Here they are.", "done deepseek/strong"]);
+    expect(words(sent[1]!.body)).toContain("assistant: I'll work out the steps.");
+    expect(words(sent[1]!.body)).toContain("don't say it again");
+    // What it had said already is enough.
+    const twice = await answered({ quick: [sayAndCall("Let me see.", "hand_over", { say: "I'll work it out." })], strong: [say("Here it is.")] });
+    expect(twice.kinds.filter((k) => k.startsWith("text"))).toEqual(["text Let me see.", "text \n\n", "text Here it is."]);
+    for (const input of [{}, { say: "" }, { say: 7 }, { say: "  \n " }]) expect((await answered({ quick: [toCall(["hand_over", input])], strong: [say("Here it is.")] })).kinds.filter((k) => k.startsWith("text"))).toEqual(["text Here it is."]);
+    expect((await answered({ quick: [toCall(["hand_over", { say: "x".repeat(900) }])], strong: [say("Here it is.")] })).kinds[1]!.length).toBe("text ".length + 200);
+  });
+
   test("it looks, then hands over: the strong one is told what was looked at and what it came to, and what you were told already; nothing runs twice", async () => {
-    const { sent, kinds, ran } = await answered({ quick: [sayAndCall("Let me look.", "recall", { q: "hours" }), toCall(["hand_over", { why: "It is more than I can say." }])], strong: [say("It depends on the day.")] });
+    const { sent, kinds, ran } = await answered({ quick: [sayAndCall("Let me look.", "recall", { q: "hours" }), toCall(["hand_over", {}])], strong: [say("It depends on the day.")] });
     expect(ran).toEqual(["recall"]);
     expect(kinds).toEqual(["model deepseek/quick", "text Let me look.", "tool recall", "tool_result recall", "model deepseek/strong", "text \n\n", "text It depends on the day.", "done deepseek/strong"]);
     const told = sent[2]!.body.messages.slice(1);
@@ -106,7 +118,7 @@ describe("a quick model answers first", () => {
   });
 
   test("what it kept for you stays kept, and the strong one is told it was", async () => {
-    const { ran, sent } = await answered({ quick: [toCall(["remember", { text: "It opens at nine." }]), toCall(["hand_over", { why: "More to it." }])], strong: [say("Noted; and here is the rest.")] });
+    const { ran, sent } = await answered({ quick: [toCall(["remember", { text: "It opens at nine." }]), toCall(["hand_over", { say: "More to it." }])], strong: [say("Noted; and here is the rest.")] });
     expect(ran).toEqual(["remember"]);
     expect(words(sent[2]!.body)).toContain('remember with {"text":"It opens at nine."}');
   });
@@ -152,7 +164,7 @@ describe("a quick model answers first", () => {
   test("a message of yours that came while it looked reaches whichever answers", async () => {
     const steering = new Steering();
     const { sent, events } = await answered(
-      { quick: [() => (steering.offer("Only Mondays."), toCall(["recall", {}])()), toCall(["hand_over", { why: "More to it." }])], strong: [say("On Mondays it is.")] },
+      { quick: [() => (steering.offer("Only Mondays."), toCall(["recall", {}])()), toCall(["hand_over", { say: "More to it." }])], strong: [say("On Mondays it is.")] },
       { request: { steering } },
     );
     expect(events.some((e) => e.type === "steer" && e.text === "Only Mondays.")).toBe(true);
@@ -165,14 +177,14 @@ describe("a quick model answers first", () => {
 
   test("its calls and the strong one's are the same turn's: what went to whom, and when, is counted", async () => {
     const meter = new TurnMeter("asked", "planner");
-    await answered({ quick: [toCall(["recall", {}]), toCall(["hand_over", { why: "More." }])], strong: [say("It is.")] }, { request: { meter } });
+    await answered({ quick: [toCall(["recall", {}]), toCall(["hand_over", { say: "More." }])], strong: [say("It is.")] }, { request: { meter } });
     const feel = meter.done("done");
     expect(feel.calls.map((c) => [c.model, c.ended])).toEqual([["deepseek/quick", "calls"], ["deepseek/quick", "calls"], ["deepseek/strong", "words"]]);
     expect(feel.tools.map((t) => t.name)).toEqual(["recall"]);
   });
 
   test("with no tools at all it may still hand over; without a front nothing changes", async () => {
-    const none = await answered({ quick: [toCall(["hand_over", { why: "More." }])], strong: [say("It is.")] }, { request: { tools: undefined } });
+    const none = await answered({ quick: [toCall(["hand_over", {}])], strong: [say("It is.")] }, { request: { tools: undefined } });
     expect(none.kinds).toEqual(["model deepseek/quick", "model deepseek/strong", "text It is.", "done deepseek/strong"]);
     const plain = await answered({ strong: [say("It is.")] }, { request: { front: undefined } });
     expect(plain.sent.map((s) => s.model)).toEqual(["strong"]);

@@ -205,7 +205,7 @@ import { awayLines } from "./away.ts";
 import type { RunBoard } from "./runs.ts";
 import { ArtifactError, type ArtifactStore, contentTypeOf } from "./artifacts.ts";
 import { fenceMemories } from "./archive/retrieval.ts";
-import { matchedTerms, queryTerms } from "./archive/search.ts";
+import { matchedTerms, queryTerms, termShare } from "./archive/search.ts";
 import type { ArchiveService } from "./archive/service.ts";
 import { ArchiveError } from "./archive/store.ts";
 import { type GivenSkills, SkillError, type SkillsService, type SkillWriter } from "./skills.ts";
@@ -924,7 +924,14 @@ export function createApp(ctx: AppContext) {
   function memoriesBeside(question: string): string | undefined {
     const terms = queryTerms(question);
     const bar = terms.length > 2 ? 2 : 1;
-    const memories = (terms.length ? ctx.store.recall(terms.join(" "), 12) : []).filter((m) => matchedTerms(m.text, terms) >= bar).slice(0, BESIDE_MEMORIES.most);
+    // Those that say most of it first, and of them the ones it is most of (a short note about it, before a long report
+    // that mentions it): where every memory holds a common word, the index's own order says nothing.
+    const memories = (terms.length ? ctx.store.recall(terms.join(" "), 40) : [])
+      .map((m) => ({ m, matched: matchedTerms(m.text, terms), share: termShare(m.text, terms) }))
+      .filter((x) => x.matched >= bar)
+      .sort((a, b) => b.matched - a.matched || b.share - a.share)
+      .slice(0, BESIDE_MEMORIES.most)
+      .map((x) => x.m);
     if (!memories.length) return undefined;
     return fenceMemories(
       "Relevant memories from your shared mind:",

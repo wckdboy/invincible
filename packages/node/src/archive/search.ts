@@ -26,6 +26,12 @@ export function queryTerms(query: string): string[] {
 /** An FTS5 MATCH expression: each term as a quoted prefix, any of them. Quoting makes every term inert (no FTS syntax from a query). */
 export const ftsQuery = (terms: string[]): string => terms.map((t) => `"${t.replace(/"/g, "")}"*`).join(" OR ");
 
+/** What share of a passage's words are the terms (as a word's beginning): how much of it is about them. */
+export function termShare(text: string, terms: string[]): number {
+  const words = text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [];
+  return words.length ? words.filter((word) => terms.some((term) => word.startsWith(term))).length / words.length : 0;
+}
+
 /** How many of the terms a passage contains (as a word's beginning, as FTS5 matches them). */
 export function matchedTerms(text: string, terms: string[]): number {
   const words = new Set((text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).map((w) => w));

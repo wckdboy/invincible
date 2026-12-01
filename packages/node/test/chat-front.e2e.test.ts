@@ -84,7 +84,7 @@ describe("your message is answered first by a quick model", () => {
   });
 
   test("it hands over: the planner's answers, thinking as it does, in the one answer that is kept", async () => {
-    script = { quick: [toCall("hand_over", { why: "It wants a plan." })], strong: [say("Here is the plan.")] };
+    script = { quick: [toCall("hand_over", {})], strong: [say("Here is the plan.")] };
     const events = await ask("Plan my week.", { save: true });
     expect(asked()).toEqual(["quick", "strong"]);
     expect(bodies[1].reasoning_effort).toBe("high");
@@ -141,7 +141,7 @@ describe("your message is answered first by a quick model", () => {
     expect(asked()).toEqual(["quick"]);
     // How hard the planner's thinks, where you pinned it, is for what is handed over; the swift role's own level, its own.
     await call("setRosterEffort", { role: "planner", effort: "low" });
-    script = { quick: [toCall("hand_over", { why: "More." })] };
+    script = { quick: [toCall("hand_over", {})] };
     await ask("Plan it.");
     expect(bodies.map((b) => [b.model, b.reasoning_effort])).toEqual([["quick", "none"], ["strong", "low"]]);
     await call("setRosterEffort", { role: "planner", effort: "auto" });

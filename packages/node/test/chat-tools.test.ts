@@ -582,6 +582,14 @@ describe("what goes with a message", () => {
       // One word of several isn't about it; the only word of one is.
       expect((await recalled("Which keeper trimmed the beacon at Skagen?")).every((m) => m.text.includes("lighthouse lamp"))).toBe(true);
       expect((await recalled("Maud?")).map((m) => m.text)).toEqual(["The lighthouse keeper is called Maud."]);
+      // What is about it comes before what mentions it, however many do.
+      for (let i = 0; i < 12; i++) await keep(`${"A long report of the day's work, the weather and the visitors at the gate. ".repeat(12)} The anchor was seen, and the winch, number ${i}.`);
+      await keep("The anchor winch was mended on Tuesday.");
+      const [best, ...others] = await recalled("Who mended the anchor winch?");
+      expect(best!.text).toBe("The anchor winch was mended on Tuesday.");
+      expect(others).toHaveLength(4);
+      const about = await recalled("What of the anchor and the winch?");
+      expect(about[0]!.text).toBe("The anchor winch was mended on Tuesday.");
     } finally {
       for (const id of made) await call("forget", { id }, admin);
     }

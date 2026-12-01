@@ -256,7 +256,12 @@ export function paidFor(store: LedgerStore, ref: string, prices: Prices = prices
 const HAND_OVER: ToolSpec = {
   name: "hand_over",
   description: "Hand this answer over, to yourself with time to think: a plan, code, work to give or steer, a decision, exact or long reasoning, or whatever you aren't sure of.",
-  inputSchema: { type: "object", properties: { why: { type: "string", description: "In a few words" } }, required: ["why"], additionalProperties: false },
+  inputSchema: { type: "object", properties: { say: { type: "string", description: "What you will do now, to the owner, in one short sentence: they read it while you think. E.g. “I'll work out the steps and the risks.”" } }, required: ["say"], additionalProperties: false },
+};
+/** What a quick model says as it hands over, as it is shown: its first line, a sentence or two at most. */
+const saidWith = (call: ToolCall): string => {
+  const say = call.name === HAND_OVER.name ? (call.input as { say?: unknown } | null)?.say : undefined;
+  return typeof say === "string" ? (say.trim().split("\n")[0]!.slice(0, 200).trim()) : "";
 };
 /** Rounds of tools a quick model may take before the answer is handed over: past them it is no quick answer. */
 export const MAX_FRONT_ROUNDS = 4;
@@ -629,7 +634,17 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             const call = tools?.resolve?.(made) ?? made;
             return call.name === HAND_OVER.name || !tools || !(tools.light ? tools.light(call) : tools.readOnly?.(call));
           });
-          if (strong || round >= MAX_FRONT_ROUNDS) throw new HandOver();
+          if (strong || round >= MAX_FRONT_ROUNDS) {
+            // What it says it will do now is said as it hands over, and only then: never a promise it didn't keep.
+            const say = wrote ? "" : calls.map(saidWith).find(Boolean);
+            if (say) {
+              metered?.said();
+              emitted = wrote = true;
+              begun.said += say;
+              yield { type: "text", text: say };
+            }
+            throw new HandOver();
+          }
         }
         if (round > MAX_TOOL_ROUNDS) throw new Error(`stopped after ${MAX_TOOL_ROUNDS} rounds of tools without an answer`);
         emitted = true;
