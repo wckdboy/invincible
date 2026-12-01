@@ -396,8 +396,8 @@ export class TeamStore {
   markAppApproved(key: string): void { this.markApp(key, "approved"); }
   /** The app that asked for a task canceled it: nobody takes it up again. */
   markAppCanceled(key: string): void { this.markApp(key, "canceled"); }
-  /** When a connected app's task was first approved, first began, or was canceled by it: kept from the first time. */
-  private markApp(key: string, what: "approved" | "began" | "canceled"): void {
+  /** When a connected app's task was first approved, first began, was canceled by it, or was first taken up having never begun: kept from the first time. */
+  private markApp(key: string, what: "approved" | "began" | "canceled" | "resumed"): void {
     const row = this.jobRow(key);
     const data = row?.kind === "task" ? (JSON.parse(row.data) as { app?: TeamTaskApp }) : null;
     if (data?.app && data.app[what] === undefined) this.db.query("UPDATE team_jobs SET data=? WHERE id=?").run(JSON.stringify({ ...data, app: { ...data.app, [what]: this.now() } }), key);
@@ -1387,8 +1387,8 @@ export class TeamStore {
       for (const row of rows) {
         const data = untaken(JSON.parse(row.data));
         if (data.rest) data.rest = { count: data.rest.count };
-        if (data.app?.answered && data.app.began === undefined) data.app = { ...data.app, resumed: this.now() };
         this.db.query("UPDATE team_jobs SET status='queued',error=NULL,chain_id=?,data=?,updated_at=? WHERE id=?").run(this.anew(row), JSON.stringify(data), this.now(), row.id);
+        if (app(row)?.answered && app(row)?.began === undefined) this.markApp(row.id, "resumed");
       }
     })();
   }
