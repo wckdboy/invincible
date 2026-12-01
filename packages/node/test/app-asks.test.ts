@@ -428,6 +428,22 @@ describe("work whose answer goes back to the app (answered)", () => {
     }
   });
 
+  test("one a planned restart cut off, taken up by itself after it, is charged as any run after the first", async () => {
+    const { service, store, ask, clock } = answering({ restartWaitMs: 1, shutdownGraceMs: 50, executeTask: async (_a, _t, context) => { await new Promise<void>((resolve) => context.signal.addEventListener("abort", () => resolve())); return { verified: false, output: "" }; } });
+    const task = ask("Cut off");
+    service.control({ task: task.id, action: "approve", app: NAMED.id });
+    service.start();
+    for (let i = 0; i < 200 && store.task(task.id)!.status !== "running"; i++) await Bun.sleep(1);
+    await service.stop();
+    expect([store.task(task.id)!.status, charged]).toEqual(["interrupted", []]);
+    clock.now += 60_000;
+    const after = new TeamService({ store, respond: async () => "", executeTask: async () => ({ verified: true, output: "Verified" }), ranAgain: (one) => void charged.push(one.id) });
+    after.start();
+    await after.settled();
+    expect([store.task(task.id)!.status, charged]).toEqual(["done", [task.id]]);
+    await after.stop();
+  });
+
   test("a run that can't be charged isn't run", async () => {
     let runs = 0;
     const { service, store, ask } = answering({ ranAgain: () => { throw new Error("the books are closed"); }, executeTask: async () => (runs++, { verified: false, output: "Not proven." }) });

@@ -391,7 +391,7 @@ export class TeamService {
    */
   private yesToApp(task: TeamTask, named: string | undefined, doing: keyof typeof YES_TO | null): void {
     const { app } = task;
-    if (!app || !doing || (doing !== "approve" && !app.answered && (doing === "steer" || app.approved !== undefined))) {
+    if (!app || !doing || (doing !== "approve" && !app.answered && app.approved !== undefined)) {
       if (named !== undefined && named !== app?.id) throw new TeamError(400, "That isn't an app's task, or it is another app's.");
       return;
     }
@@ -591,7 +591,7 @@ export class TeamService {
       id = running.id;
     }
     const steered = this.store.task(id);
-    const theirs = steered && by !== TEAM_OWNER && steered.app?.answered ? this.whyAppsYours(steered, "steering it") : null;
+    const theirs = steered && by !== TEAM_OWNER ? this.whyAppsYours(steered, "steering it") : null;
     if (theirs) throw new TeamError(403, theirs);
     if (steered && by === TEAM_OWNER) this.yesToApp(steered, input.app, "steer");
     const steer = this.store.steer(id, by, input.text);
