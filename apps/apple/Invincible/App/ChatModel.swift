@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Synchronization
 
 /// What `POST /api/chat` takes, as far as this app asks: a role, and either a new kept chat or the one it continues.
 struct ChatRequest: Encodable, Sendable {
@@ -292,7 +293,19 @@ struct ChatRequest: Encodable, Sendable {
         let watch = UUID()
         watching = watch
         watchedFrom = client
-        let events = events({ [weak self] in Task { @MainActor in self?.heard(watch) } })
+        // (Told of every line, some hundred a second while it writes: the watch's silence is seconds, and hears of four.)
+        let last = Mutex(ContinuousClock.now)
+        let events = events({ [weak self] in
+            let now = ContinuousClock.now
+            guard last.withLock({ last in
+                guard now - last >= .milliseconds(250) else { return false }
+                last = now
+                return true
+            }) else { return }
+            Task { @MainActor in self?.heard(watch) }
+        })
+        silence?.cancel()
+        (silence, words) = (nil, "")
         heard(watch)
         live = Task {
             do {
@@ -315,15 +328,20 @@ struct ChatRequest: Encodable, Sendable {
                         if !queued { typed = ([draft] + texts).filter { !$0.isEmpty }.joined(separator: "\n\n") }
                     default: break
                     }
-                    thread.apply(event)
+                    if case .text(let text) = event { say(text, watch) } else {
+                        drawWords()
+                        thread.apply(event)
+                    }
                 }
                 guard watching == watch, !Task.isCancelled else { return }
+                drawWords()
                 thread.end()
             } catch {
                 // Leaving the chat ends the watching, never the turn: what it has said so far stays as it stands.
                 guard watching == watch, !Task.isCancelled, !(error is CancellationError) else { return }
                 // The watching was cut (the app was away, the network dropped), not the turn: coming back finds it again. Your
                 // message lost before a word of its answer came may have gone through, and Retry sends it as it went.
+                drawWords()
                 if mine, let asked, !asked.taken, asked.one.lostWhere({ _ in true }) != nil { lostAnswer = asked.answer }
                 thread.fail(error.localizedDescription)
             }
@@ -335,6 +353,36 @@ struct ChatRequest: Encodable, Sendable {
             // How it ended may have held what's queued, or sent the next of it: the queue as the node holds it now.
             await rereadQueue(with: client)
         }
+    }
+
+    /// Its answer's words that have come and aren't drawn yet, and when the last were: at most thirty times a second, each
+    /// time all that came meanwhile (a model's words come one by one, faster than a screen is worth drawing for). The first
+    /// are drawn at once, and whatever else comes (a tool, its end) after all the words before it.
+    private var words = ""
+    private var drawnAt: ContinuousClock.Instant?
+    private var drawing: Task<Void, Never>?
+    static let together = Duration.milliseconds(33)
+
+    private func say(_ text: String, _ watch: UUID) {
+        words += text
+        let since = drawnAt.map { ContinuousClock.now - $0 } ?? Self.together
+        guard since < Self.together else { return drawWords() }
+        guard drawing == nil else { return }
+        drawing = Task { [weak self] in
+            try? await Task.sleep(for: Self.together - since)
+            guard !Task.isCancelled, let self else { return }
+            self.drawing = nil
+            if self.watching == watch { self.drawWords() }
+        }
+    }
+
+    private func drawWords() {
+        drawing?.cancel()
+        drawing = nil
+        guard !words.isEmpty else { return }
+        drawnAt = .now
+        thread.apply(.text(words))
+        words = ""
     }
 
     /// The queue behind the chat on screen, as the node holds it now (its next may have begun: attached to then).
@@ -462,15 +510,23 @@ struct ChatRequest: Encodable, Sendable {
     /// Something came on the watch (a beat at least): it is alive for three more of the node's beats.
     private func heard(_ watch: UUID) {
         guard watching == watch else { return }
-        silence?.cancel()
-        let quiet = 3 * beat
+        heardAt = .now
+        guard silence == nil else { return }
         silence = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(quiet))
-            guard !Task.isCancelled, let self, self.watching == watch else { return }
-            // Dead without a word (a half-open connection): found again where the node holds it.
-            self.linkLost()
+            while !Task.isCancelled, let left = self?.quietLeft(watch) {
+                // Dead without a word (a half-open connection): found again where the node holds it.
+                guard left > .zero else { return self?.linkLost() ?? () }
+                try? await Task.sleep(for: left)
+            }
         }
     }
+
+    /// How much longer this watch may be silent before it is dead (nil: it is watched no more).
+    private func quietLeft(_ watch: UUID) -> Duration? {
+        watching == watch ? .milliseconds(3 * beat) - (ContinuousClock.now - heardAt) : nil
+    }
+
+    private var heardAt = ContinuousClock.now
 
     /// The link to the node went (silent, cut, or the network changed under it): the watch is dropped without a word in
     /// the thread, and the chat on screen is found again as the node holds it, its turn attached to again while it runs
@@ -552,6 +608,7 @@ struct ChatRequest: Encodable, Sendable {
     }
 
     private func leave() {
+        drawWords()
         live?.cancel()
         silence?.cancel()
         (live, watching, silence) = (nil, nil, nil)

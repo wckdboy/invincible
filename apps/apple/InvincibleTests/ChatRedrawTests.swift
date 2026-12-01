@@ -1,4 +1,5 @@
 #if os(iOS)
+import CryptoKit
 import Foundation
 import SwiftUI
 import Testing
@@ -89,6 +90,77 @@ import UIKit
         #expect(quiet, "Earlier answers were drawn again for every word: \(askedAt.sorted { $0.key < $1.key }.suffix(12))")
         // Its own words aren't kept while they come; nothing that was said before is read again.
         #expect(MarkdownKept.shared.parsed == read, "\(MarkdownKept.shared.parsed - read) texts were read again")
+    }
+
+    private func node(_ parts: [(afterMs: Int, String)], kept: String = "null", held: Bool) async throws -> TestNode {
+        let head = Data("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n".utf8) + TestNode.Answer.chunk("data: {\"type\":\"turn\",\"id\":\"tn_1\",\"conversation\":\(kept),\"answer\":null,\"role\":\"planner\",\"replay\":false}\n\n")
+        return try await TestNode(TestNode.Answer(parts: [(0, head)] + parts.map { ($0.afterMs, TestNode.Answer.chunk($0.1)) } + (held ? [] : [(0, Data("0\r\n\r\n".utf8))]), held: held))
+    }
+
+    private func client(_ node: TestNode) -> NodeClient { NodeClient(origin: node.origin, signer: FakeSigner(key: P256.Signing.PrivateKey()), pin: NodePin("n", proven: true)) }
+    private func text(_ words: String) -> String { "data: {\"type\":\"text\",\"text\":\"\(words)\"}\n\n" }
+
+    private func until(_ seconds: Double = 10, _ done: () -> Bool) async -> Bool {
+        let end = Date.now.addingTimeInterval(seconds)
+        while !done() {
+            if Date.now > end { return false }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        return true
+    }
+
+    /// Words that come faster than a screen is worth drawing for are drawn together, all of them, thirty times a second at most.
+    @Test func wordsAreDrawnTogetherThirtyTimesASecondAtMost() async throws {
+        let words = (0..<200).map { "w\($0) " }
+        let node = try await node(words.map { (5, text($0)) }, held: false)
+        defer { node.stop() }
+        let chat = ChatModel(), client = client(node)
+        var lengths: [Int] = []
+        chat.draft = "Tell me."
+        let began = Date.now
+        chat.send(with: client)
+        #expect(await until {
+            let length = chat.thread.turns.last?.content.utf16.count ?? 0
+            if length != lengths.last { lengths.append(length) }
+            return chat.thread.turns.last?.status == .done
+        })
+        let seconds = Date.now.timeIntervalSince(began)
+        #expect(chat.thread.turns.last?.content == words.joined())
+        print("TOGETHER drawn \(lengths.count) times in \(seconds) s for 200 words")
+        #expect(Double(lengths.count) <= seconds * 31 + 3, "Drawn \(lengths.count) times in \(seconds) s")
+        #expect(lengths.count >= 8, "Drawn \(lengths.count) times: held back")
+    }
+
+    /// The first words are drawn as they come, and what comes after words (a tool, its end) after all of them.
+    @Test func theFirstWordsComeAtOnceAndWhatFollowsWordsFollowsThemAll() async throws {
+        let node = try await node([(50, text("One ")), (0, text("two ")), (0, "data: {\"type\":\"tool\",\"id\":\"t1\",\"name\":\"look\",\"title\":\"Looking\",\"input\":\"\"}\n\n"), (400, text("three."))], held: true)
+        defer { node.stop() }
+        let chat = ChatModel(), client = client(node)
+        chat.draft = "Tell me."
+        chat.send(with: client)
+        #expect(await until(2) { chat.thread.turns.last?.content.hasPrefix("One ") == true })
+        #expect(await until(2) { chat.thread.turns.last?.steps.contains { $0.text == "Looking" } == true })
+        #expect(chat.thread.turns.last?.content == "One two ")
+        #expect(await until(2) { chat.thread.turns.last?.content == "One two three." })
+        let steps = chat.thread.turns.last?.steps.map(\.text) ?? []
+        let looked = try #require(steps.firstIndex(of: "Looking"))
+        #expect(steps[..<looked].contains("Answering") && steps[looked...].contains("Answering"), "\(steps)")
+        // Left, what came is drawn.
+        chat.linkLost()
+        #expect(chat.thread.turns.last?.content == "One two three.")
+    }
+
+    /// A watch gone silent for three of the node's beats is dropped; one that goes on saying something isn't.
+    @Test func aWatchIsDeadOnlyOnceItIsSilent() async throws {
+        let beating = try await node((0..<14).map { _ in (100, ": beat\n\n") }, kept: #""cv_1""#, held: true)
+        defer { beating.stop() }
+        let chat = ChatModel(), client = client(beating)
+        chat.beat = 200
+        chat.draft = "Tell me."
+        chat.send(with: client)
+        try await Task.sleep(for: .milliseconds(1_200))
+        #expect(chat.answering, "Dropped though it beat")
+        #expect(await until(4) { !chat.answering }, "Silent, it was watched on")
     }
 }
 #endif
