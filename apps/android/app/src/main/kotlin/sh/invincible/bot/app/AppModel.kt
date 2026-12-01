@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import sh.invincible.bot.core.AgentMark
+import sh.invincible.bot.core.AppAsk
 import sh.invincible.bot.core.Glass
 import sh.invincible.bot.core.After
 import sh.invincible.bot.core.Ask
@@ -872,9 +873,10 @@ class AppModel(context: Context) {
         Result.failure(e)
     }
 
-    /** Your answer to an approval: the first decision stands, and no answer before it expires means no. */
-    suspend fun decide(action: String, approve: Boolean, note: String? = null) {
-        client?.post("/api/actions/decide", Json.obj("id" to action, "approve" to approve, "note" to note?.ifBlank { null }))
+    /** Your answer to an approval, a yes to a connected app's saying the app back: the first decision stands, and no answer
+     * before it expires means no. */
+    suspend fun decide(action: Json, approve: Boolean, note: String? = null) {
+        client?.post("/api/actions/decide", AppAsk.decision(action, approve, note))
         refresh()
     }
 

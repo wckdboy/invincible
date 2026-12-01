@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.app.Inbox
+import sh.invincible.bot.core.AppAsk
+import sh.invincible.bot.core.Before
 import sh.invincible.bot.core.Handed
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeError
@@ -82,7 +84,7 @@ import sh.invincible.bot.core.Primary
  * is), its one answer in place (null: none you can give here), the rest, and what a tap on it opens. [chat]: the chat it
  * waits in (an agent's id, or your agent's handle), as the counts have it (Roster.homeRows, primaryNeeds); null where
  * its agent's chat says it as the task it is. */
-private class Decision(val key: String, val lead: Lead, val who: String, val what: String, val code: String? = null, val answer: Answer?, val rest: List<Answer>, val open: () -> Unit, val chat: String? = Primary.HANDLE)
+internal class Decision(val key: String, val lead: Lead, val who: String, val what: String, val code: String? = null, val answer: Answer?, val rest: List<Answer>, val open: () -> Unit, val chat: String? = Primary.HANDLE)
 
 /**
  * What needs you, decisions only, as the one count counts them (AppModel.needsYou): each approval once (an agent's under
@@ -133,22 +135,27 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
     // (An approval waits in the chat of the agent of yours that asked for it; one no agent of yours asked for, in your agent's.)
     val agents = table.snapshot?.agents?.map { it.id } ?: emptyList()
     fun chatOf(a: Json): String = Roster.chatOf(a["by"].string ?: "", agents)
+    // (A connected app's, by the service's own name.)
+    fun appAsk(a: Json): AppAsk.Said? = a["connector"].string.let { AppAsk.of(a, labels[it] ?: it ?: "") }
     fun card(a: Json) {
-        sheet = "${a["connector"].string}.${a["tool"].string}" to @Composable { Approval(a, asker(a["by"].string ?: "")) { approve -> act("a:${a["id"].string}") { app.decide(a["id"].string!!, approve) }; sheet = null } }
+        val ask = appAsk(a)
+        // (An app's card says the app before anything: no title over it.)
+        sheet = (if (ask != null) "" else "${a["connector"].string}.${a["tool"].string}") to @Composable { Approval(a, asker(a["by"].string ?: ""), ask) { approve -> act("a:${a["id"].string}") { app.decide(a, approve) }; sheet = null } }
     }
     fun approval(a: Json, row: Work.Row?): Decision {
-        val kind = a["class"].string
         val key = "a:${a["id"].string}"
+        val ask = appAsk(a)
+        val whole = AppAsk.wholeFirst(a)
         return Decision(
             key,
-            if (row != null) Lead.Agent(row) else Lead.Icon(ShieldIcon),
-            if (row != null) "${row.agentName} · ${row.title}" else "${asker(a["by"].string ?: "")} asks",
+            if (ask != null) Lead.App else if (row != null) Lead.Agent(row) else Lead.Icon(ShieldIcon),
+            ask?.line ?: if (row != null) "${row.agentName} · ${row.title}" else "${asker(a["by"].string ?: "")} asks",
             // (In plain words, "Post to Forge: “…”" (Asks.plain, the PWA's askPlain); the call itself, its class, connector,
             // tool and target, is in its whole card, behind More.)
             sh.invincible.bot.core.Asks.plain(a["connector"].string ?: "", a["tool"].string ?: "", a["args"], labels[a["connector"].string]),
-            // A delete is answered only in its whole card; anything else asks once before it is sent.
-            answer = Answer(if (kind == "delete") "Review…" else "Allow once") { if (kind == "delete") card(a) else confirming = a },
-            rest = listOf(Answer("Deny", danger = true) { act(key) { app.decide(a["id"].string!!, false) } }, Answer("More") { card(a) }),
+            // A delete, and a connected app's, is answered only in its whole card; anything else asks once before it is sent.
+            answer = Answer(if (whole) "Review…" else "Allow once") { if (whole) card(a) else confirming = a },
+            rest = listOf(Answer("Deny", danger = true) { act(key) { app.decide(a, false) } }, Answer("More") { card(a) }),
             open = { card(a) },
             chat = chatOf(a),
         )
@@ -408,15 +415,20 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
         AlertDialog(
             onDismissRequest = { confirming = null },
             title = { Text("Approve and send?") },
-            text = { Text("${a["connector"].string}.${a["tool"].string} on ${a["target"].string ?: "its target"}, once, as soon as you approve. It can't be called back, and if it fails it isn't retried.") },
-            confirmButton = { TextButton(onClick = { confirming = null; act("a:${a["id"].string}") { app.decide(a["id"].string!!, true) } }) { Text("Approve and send") } },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+                    Before.line(a)?.let { Text(it, color = brand.needs) }
+                    Text("${a["connector"].string}.${a["tool"].string} on ${a["target"].string ?: "its target"}, once, as soon as you approve. It can't be called back, and if it fails it isn't retried.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { confirming = null; act("a:${a["id"].string}") { app.decide(a, true) } }) { Text("Approve and send") } },
             dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } },
         )
     }
     sheet?.let { (title, body) ->
         ModalBottomSheet(onDismissRequest = { sheet = null }, sheetState = rememberFullSheet(), containerColor = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = Space.s4)) {
-                Text(title, style = Type.title, modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.s2).semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (title.isNotEmpty()) Text(title, style = Type.title, modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.s2).semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 body()
             }
         }
@@ -426,7 +438,8 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
 /**
  * An ask in its chat's flow, as Grok Bot's (I10's phone-gaps): a message of its own beside who asks (its agent's face; your
  * agent's I-beam for what is no agent's), who and what in a quiet grey bubble (a tap opens the whole of it), and its
- * answers under it, each a tap: its one answer as a grey pill, the rest in words (Deny in red).
+ * answers under it, each a tap: its one answer as a grey pill, the rest in words (Deny in red). A connected app's is beside
+ * nobody's face.
  */
 @Composable
 private fun AskMessage(d: Decision, busy: Boolean, more: Pair<String, () -> Unit>? = null) {
@@ -435,6 +448,7 @@ private fun AskMessage(d: Decision, busy: Boolean, more: Pair<String, () -> Unit
         face = {
             when (val lead = d.lead) {
                 is Lead.Agent -> AgentMarkView(lead.row.agent, lead.row.avatar, 28.dp, dot = false)
+                is Lead.App -> AppFace(28.dp)
                 is Lead.Icon -> PrimaryMark(28.dp)
             }
         },
@@ -459,16 +473,22 @@ private fun AskMessage(d: Decision, busy: Boolean, more: Pair<String, () -> Unit
             }
         },
     ) {
-        Column(Modifier.clickable(onClick = d.open).semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(d.who, style = Type.meta, color = brand.quiet, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                androidx.compose.ui.text.buildAnnotatedString {
-                    d.code?.let { withStyle(Type.monoInline) { append(it) }; if (d.what.isNotEmpty()) append(" · ") }
-                    append(d.what)
-                },
-                style = Type.body,
-            )
-        }
+        AskWords(d)
+    }
+}
+
+/** An ask's words in its bubble: who asks (a connected app's line whole, any other's two lines at most) and what. */
+@Composable
+internal fun AskWords(d: Decision) {
+    Column(Modifier.clickable(onClick = d.open).semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(d.who, style = Type.meta, color = LocalBrand.current.quiet, maxLines = if (d.lead is Lead.App) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+        Text(
+            androidx.compose.ui.text.buildAnnotatedString {
+                d.code?.let { withStyle(Type.monoInline) { append(it) }; if (d.what.isNotEmpty()) append(" · ") }
+                append(d.what)
+            },
+            style = Type.body,
+        )
     }
 }
 
@@ -488,14 +508,18 @@ private fun PageNote(text: String) {
 }
 
 /**
- * A decision as a row: what leads it, who asks (quiet) and what (in weight, two lines at most), and its one answer as a
- * grey pill. A tap opens the whole of it; a long press, or a screen reader's actions, the rest (Deny, Decline, More).
+ * A decision as a row: what leads it, who asks (quiet; a connected app's line whole) and what (in weight, two lines at most),
+ * and its one answer as a grey pill (a connected app's under them). A tap opens the whole of it; a long press, or a screen
+ * reader's actions, the rest (Deny, Decline, More).
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun DecisionRow(d: Decision, busy: Boolean) {
+internal fun DecisionRow(d: Decision, busy: Boolean) {
     val brand = LocalBrand.current
     var menu by remember { mutableStateOf(false) }
+    // (A connected app's answer is under its line, which is whole: beside it, a name as long as one can be was broken inside its
+    // words on a small phone.)
+    val under = d.lead is Lead.App
     Box {
         Row(
             Modifier
@@ -513,13 +537,14 @@ private fun DecisionRow(d: Decision, busy: Boolean) {
             Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
                 when (val lead = d.lead) {
                     is Lead.Agent -> AgentMarkView(lead.row.agent, lead.row.avatar, 28.dp)
+                    is Lead.App -> AppFace(32.dp)
                     is Lead.Icon -> Box(Modifier.size(32.dp).clip(CircleShape).background(brand.ink.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
                         Icon(lead.icon, null, Modifier.size(16.dp), tint = brand.quiet)
                     }
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(d.who, style = Type.meta, color = brand.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(d.who, style = Type.meta, color = brand.quiet, maxLines = if (d.lead is Lead.App) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     androidx.compose.ui.text.buildAnnotatedString {
                         d.code?.let { withStyle(Type.monoInline) { append(it) }; if (d.what.isNotEmpty()) append(" · ") }
@@ -529,8 +554,9 @@ private fun DecisionRow(d: Decision, busy: Boolean) {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (under) d.answer?.let { a -> AnswerPill(a.label, a.onClick, enabled = !busy) }
             }
-            d.answer?.let { a -> AnswerPill(a.label, a.onClick, enabled = !busy) }
+            if (!under) d.answer?.let { a -> AnswerPill(a.label, a.onClick, enabled = !busy) }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             for (r in d.rest) DropdownMenuItem(text = { Text(r.label, color = if (r.danger) brand.danger else brand.ink) }, onClick = { menu = false; r.onClick() })
@@ -555,42 +581,47 @@ internal fun AnswerPill(label: String, onClick: () -> Unit, enabled: Boolean = t
     ) { Text(label, style = Type.word.copy(fontSize = 15.sp), maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
 }
 
-/** What leads an item: its agent's mark (still), or an icon for what is no task's. */
-private sealed interface Lead {
+/** What leads an item: its agent's mark (still), a connected app's plug (never a face), or an icon for what is no task's. */
+internal sealed interface Lead {
     class Agent(val row: Work.Row) : Lead
+    data object App : Lead
     class Icon(val icon: ImageVector) : Lead
 }
 
 /** An answer: its words, whether it says no to something (in red where it is listed), and what it does. */
-private class Answer(val label: String, val danger: Boolean = false, val onClick: () -> Unit)
+internal class Answer(val label: String, val danger: Boolean = false, val onClick: () -> Unit)
 
 @Composable
 private fun Who(lead: Lead, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
         when (lead) {
             is Lead.Agent -> AgentMarkView(lead.row.agent, lead.row.avatar, 20.dp)
+            is Lead.App -> AppFace(22.dp)
             is Lead.Icon -> Box(Modifier.size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
                 Icon(lead.icon, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Text(text, style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = if (lead is Lead.App) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 /**
  * An approval, compact: who asks and what (its task, where an agent asks as it works), what it would call and on what, in
  * mono, what it means (a delete can't be brought back, a post is seen by others) and when no answer becomes no; then
- * Allow once (a delete asks once more), Deny, and More: the whole card, with the request itself.
+ * Allow once (a delete asks once more), Deny, and More: the whole card, with the request itself. A connected app's is allowed
+ * there alone. What Invincible says of a call like it is over what it means.
  */
 @Composable
 internal fun AskItem(a: Json, row: Work.Row?, who: String, decide: (Boolean) -> Unit, more: () -> Unit, lead: Boolean = true) {
     val brand = LocalBrand.current
+    val ask = AppAsk.of(a, a["connector"].string ?: "")
     val kind = a["class"].string
     var confirming by remember { mutableStateOf(false) }
     val left = (a["expires"].long ?: 0) - System.currentTimeMillis()
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.s4, vertical = Space.s3), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
-        Who(if (row != null) Lead.Agent(row) else Lead.Icon(ShieldIcon), if (row != null) "${row.agentName} · ${row.title}" else "$who asks")
+        Who(if (ask != null) Lead.App else if (row != null) Lead.Agent(row) else Lead.Icon(ShieldIcon), ask?.line ?: if (row != null) "${row.agentName} · ${row.title}" else "$who asks")
         Text("${a["connector"].string}.${a["tool"].string}  ${a["target"].string ?: ""}".trim(), style = Type.mono.copy(fontSize = Type.body.fontSize), color = MaterialTheme.colorScheme.onSurface)
+        for (said in listOfNotNull(ask?.note, Before.line(a))) Text(said, style = Type.meta, color = brand.needs)
         val warn = when (kind) { "delete" -> "It can't be brought back once deleted."; "outward" -> "Others can see it once it's sent."; else -> null }
         Text(
             listOfNotNull(warn, if (left > 60_000) "No answer within ${within(left)} is a no." else "It expires now: no answer is a no.").joinToString(" "),
@@ -598,7 +629,7 @@ internal fun AskItem(a: Json, row: Work.Row?, who: String, decide: (Boolean) -> 
             color = if (warn != null) brand.needs else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s2), verticalAlignment = Alignment.CenterVertically) {
-            ActionButton(if (kind == "delete") "Allow delete…" else "Allow once", { if (kind == "delete") confirming = true else decide(true) }, primary = lead)
+            ActionButton(if (ask != null) "Review…" else if (kind == "delete") "Allow delete…" else "Allow once", { if (ask != null) more() else if (kind == "delete") confirming = true else decide(true) }, primary = lead)
             ActionButton("Deny", { decide(false) }, primary = false)
             TextButton(onClick = more) { Text("More", style = Type.word.copy(fontSize = 14.sp)) }
         }

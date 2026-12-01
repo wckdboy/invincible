@@ -254,7 +254,7 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                     // rest outlined, the next taking the ink as the first is answered and goes.)
                     itemsIndexed(asks, key = { _, a -> "a:${a["id"].string}" }) { i, a ->
                         Box(Modifier.reading(Space.reading - Space.margin * 2).clip(MaterialTheme.shapes.large).border(BorderStroke(1.dp, LocalBrand.current.needs.copy(alpha = 0.45f)), MaterialTheme.shapes.large)) {
-                            AskItem(a, null, name, decide = { approve -> scope.launch { runCatching { app.decide(a["id"].string!!, approve) } } }, more = { nav.go("inbox") }, lead = i == 0)
+                            AskItem(a, null, name, decide = { approve -> scope.launch { runCatching { app.decide(a, approve) } } }, more = { nav.go("inbox") }, lead = i == 0)
                         }
                     }
                     part("asks") { InPlace(app, task, TaskWords.ask(task, name, node, proposer), answer = ::answer, give = { giving = true }, lead = asks.isEmpty()) }

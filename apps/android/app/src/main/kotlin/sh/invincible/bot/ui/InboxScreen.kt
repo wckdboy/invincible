@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.app.Inbox
 import sh.invincible.bot.app.Table
+import sh.invincible.bot.core.AppAsk
+import sh.invincible.bot.core.Before
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.Loops
 import sh.invincible.bot.core.Roster
@@ -175,29 +177,37 @@ internal fun SignedInAsk(p: Json, w: SignInAsk.Ask, answer: (Boolean) -> Unit) {
 internal fun askerIn(table: Table): (String) -> String {
     val agents = table.snapshot?.agents ?: emptyList()
     return { by ->
+        // (A connected app's caller is never your agent's, though most of the others that begin so are.)
         Roster.agentOfCaller(by)?.let { id -> agents.firstOrNull { it.id == id }?.name ?: id }
-            ?: if (by.startsWith("loop:")) "The loop ${by.removePrefix("loop:")}" else if (by == "primary" || by.startsWith("arm:") || by.startsWith("n_")) Primary.name else by
+            ?: if (AppAsk.asking(Json.obj("by" to by)) != null) "A connected app" else if (by.startsWith("loop:")) "The loop ${by.removePrefix("loop:")}" else if (by == "primary" || by.startsWith("arm:") || by.startsWith("n_")) Primary.name else by
     }
 }
 
-/** An approval as you read it before you answer: who asks, what it would do and to what, why, and the request itself. */
+/**
+ * An approval as you read it before you answer: who asks, what it would do and to what, what Invincible says of a call like it,
+ * why, and the request itself. A connected app's ([ask]) says that it is one before anything, and why in its own words; every
+ * argument of its call is on the card, and its answers under all of it.
+ */
 @Composable
-internal fun Approval(a: Json, who: String, answer: (Boolean) -> Unit) {
+internal fun Approval(a: Json, who: String, ask: AppAsk.Said? = null, answer: (Boolean) -> Unit) {
     val brand = LocalBrand.current
     var shown by remember { mutableStateOf(false) }
     val kind = a["class"].string
     val left = (a["expires"].long ?: 0) - System.currentTimeMillis()
     Panel {
-        Text("$who asks", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (ask != null) AppSays(ask.line, ask.note)
+        else Text("$who asks", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("${a["connector"].string}.${a["tool"].string}", style = MaterialTheme.typography.titleMediumEmphasized)
         Text(a["target"].string ?: "", style = MaterialTheme.typography.bodyMedium)
         when (kind) {
             "delete" -> Text("It deletes something.", color = brand.failed, style = MaterialTheme.typography.bodyMedium)
             "outward" -> Text("It sends something out of your fleet.", color = brand.needs, style = MaterialTheme.typography.bodyMedium)
         }
-        a["why"].string?.let { Text("Why: $it", style = MaterialTheme.typography.bodyMedium) }
-        TextButton(onClick = { shown = !shown }) { Text(if (shown) "Hide the request" else "Read the request") }
-        if (shown) Text(a["args"]?.let(::pretty) ?: "{}", style = Type.mono)
+        // (Invincible's own words, over theirs: an agent's or an app's are never in them.)
+        Before.line(a)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = brand.needs) }
+        Before.why(a)?.let { Text(if (ask != null) "${ask.app} says: $it" else "Why: $it", style = MaterialTheme.typography.bodyMedium) }
+        if (ask == null) TextButton(onClick = { shown = !shown }) { Text(if (shown) "Hide the request" else "Read the request") }
+        if (shown || ask != null) Text(a["args"]?.let(::pretty) ?: "{}", style = Type.mono)
         Text(if (left > 60_000) "No answer within ${within(left)} is a no." else "It expires now: no answer is a no.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Decision(no = "Decline", yes = "Approve", onNo = { answer(false) }, onYes = { answer(true) })
     }

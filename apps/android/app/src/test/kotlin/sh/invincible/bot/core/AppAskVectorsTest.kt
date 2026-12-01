@@ -135,6 +135,24 @@ class AppAskVectorsTest {
         assertEquals("Connected app “an app” asks to use GitHub" to grant, unnamed.line to unnamed.echo)
     }
 
+    /** A yes to an app's names the app; a no, or a yes to anyone else's, names none. */
+    @Test fun aYesToAnApprovalSaysTheAppBackAndNothingElseDoes() {
+        for (a in listOf(Json.obj("id" to "a_1", "by" to "arm:app.$grant", "app" to Json.obj("id" to grant, "name" to "Claude")), Json.obj("id" to "a_1", "by" to "arm:app.$grant"))) {
+            assertEquals(Json.obj("id" to "a_1", "approve" to true, "app" to grant).canonical(), AppAsk.decision(a, true).canonical())
+            assertEquals(Json.obj("id" to "a_1", "approve" to true, "note" to "Go on.", "app" to grant).canonical(), AppAsk.decision(a, true, "Go on.").canonical())
+            assertEquals(Json.obj("id" to "a_1", "approve" to false).canonical(), AppAsk.decision(a, false, " ").canonical())
+        }
+        // (The node refuses a yes that names an app where none asked.)
+        for (by in listOf("primary", "arm:team.primary.ada", "arm:claude-code", "loop:mail")) assertEquals(Json.obj("id" to "a_2", "approve" to true).canonical(), AppAsk.decision(Json.obj("id" to "a_2", "by" to by), true).canonical())
+    }
+
+    /** It opens whole first, as a delete's does: no row's button alone is a yes to either. */
+    @Test fun anAppsApprovalOpensWholeFirst() {
+        assertTrue(AppAsk.wholeFirst(Json.obj("by" to "arm:app.$grant", "class" to "outward")))
+        assertTrue(AppAsk.wholeFirst(Json.obj("by" to "primary", "class" to "delete")))
+        assertFalse(AppAsk.wholeFirst(Json.obj("by" to "primary", "class" to "outward")))
+    }
+
     @Test fun itsReceiptSaysTheAppAsked() {
         val a = Json.obj("id" to "a_1", "by" to "arm:app.$grant", "connector" to "github", "tool" to "issues.create", "state" to "done", "target" to "POST /repos", "app" to Json.obj("id" to grant, "name" to "Claude"), "decidedVia" to "c_1", "receipt" to "201 Created")
         val receipt = Receipts.actionReceipt(a, { null }, { null })!!

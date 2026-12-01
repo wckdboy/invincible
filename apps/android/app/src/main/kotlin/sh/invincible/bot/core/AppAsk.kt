@@ -99,6 +99,13 @@ object AppAsk {
     /** Whether a yes ("approve", "resume") opens the whole of what it asks first: an app's you never approved. */
     fun wholeFirst(task: TeamTask?, yes: String): Boolean = task?.app != null && (yes == "approve" || (yes == "resume" && task.app.approved == null))
 
+    /** The same of an approval: an app's, and a delete's, whoever's. Anything else asks once more before it is sent. */
+    fun wholeFirst(action: Json): Boolean = asking(action) != null || action["class"].string == "delete"
+
+    /** An answer to an approval as it is sent (POST /api/actions/decide): a yes to an app's says the app back. */
+    fun decision(action: Json, approve: Boolean, note: String? = null): Json.Obj =
+        Json.obj("id" to action["id"].string, "approve" to approve, "note" to note?.ifBlank { null }, "app" to asking(action)?.id?.takeIf { approve })
+
     /** A yes as its button says it: "Review…" where the whole of it opens first. */
     fun yesLabel(task: TeamTask?, yes: String): String = if (wholeFirst(task, yes)) "Review…" else if (yes == "approve") "Approve" else "Resume"
 
