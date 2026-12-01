@@ -80,6 +80,10 @@ export const statusProof = (secret: Bytes, invite: string, device: string): stri
 export const approvalProof = (secret: Bytes, invite: string, device: string, fleet: string): string =>
   b64u(mac(pairKey(secret), `approved|${invite}|${device}|${fleet}`));
 
+/** Which node approved it: the one that holds the invite's secret. A device that reaches its node through another server pins that one by it. */
+export const pairedNodeProof = (secret: Bytes, invite: string, device: string, node: string): string =>
+  b64u(mac(pairKey(secret), `node|${invite}|${device}|${node}`));
+
 export function proofMatches(expected: string, given: string): boolean {
   try {
     return equalBytes(fromB64u(expected), fromB64u(given));

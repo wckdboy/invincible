@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ActionView, approvalProof, askShown, AUTH, b64u, clientIdentity, decodeInvite, fromB64u, judgeNodeProof, newClientSecret, nodeChallenge, pairProof, type RouteName, routes, sasCode, signRequest, statusProof, utf8 } from "@invincible/core";
+import { type ActionView, approvalProof, pairedNodeProof, askShown, AUTH, b64u, clientIdentity, decodeInvite, fromB64u, judgeNodeProof, newClientSecret, nodeChallenge, pairProof, type RouteName, routes, sasCode, signRequest, statusProof, utf8 } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../../src/daemon.ts";
@@ -135,6 +135,7 @@ test("a phone pairs through it: its invite's secret never passes, and the node i
   expect((await server.pass(await mine.signed("actions"))).status).toBe(401);
   await api("approvePairing", { invite: invite.i, device: mine.identity.id });
   const status = await server.pass({ to: "pairStatus", body: JSON.stringify({ invite: invite.i, device: mine.identity.id, proof: statusProof(secret, invite.i, mine.identity.id) }) });
+  expect(status.body).toMatchObject({ node: daemon.identity.id, nodeProof: pairedNodeProof(secret, invite.i, mine.identity.id, daemon.identity.id) });
   expect(status.body).toMatchObject({ status: "approved", approval: approvalProof(secret, invite.i, mine.identity.id, invite.f) });
 
   const challenge = nodeChallenge();

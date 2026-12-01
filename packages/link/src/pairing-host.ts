@@ -1,5 +1,6 @@
 import {
   approvalProof,
+  pairedNodeProof,
   b64u,
   encodeInvite,
   INVITE_TTL_MS,
@@ -157,6 +158,8 @@ export class PairingHost {
       status: "approved" as const,
       fleet: record.invite.f,
       approval: approvalProof(record.secret, inviteId, device, record.invite.f),
+      node: this.identity.id,
+      nodeProof: pairedNodeProof(record.secret, inviteId, device, this.identity.id),
     };
   }
 

@@ -1186,6 +1186,8 @@ It reaches you by Web Push, to your own paired devices only. No messaging gatewa
   what they ask; it passes on five requests and no others, with a signature's own headers and nothing of its own.
   - A yes it could make is refused by the node: unsigned, signed by its own device, changed on the way, made for another
     ask, another node, another path, an older minute, or passed on twice.
+  - Which node a device joined through it is the invite's to say: an approval carries the node that gave it, proven with the
+    invite's own secret, so a server that has another node answer for itself is taken for nobody's.
   - What it shows is bound too: a device's answer carries a digest of the whole ask it was shown (`askShown`), and the node
     refuses an answer to anything that isn't exactly what waits. What it can still do is keep an ask from you, or a yes from
     the node; an unanswered ask is a no.
