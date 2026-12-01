@@ -62,11 +62,12 @@ test("every listener of the product's is http-listener.ts's, or one named here w
   expect(found).toEqual([]);
 });
 
-test("the one that serves calls Bun.serve once, told it isn't in development and what it answers where it failed", () => {
+test("the one that serves calls Bun.serve once, told it isn't in development, that its port is its own, and what it answers where it failed", () => {
   const text = readFileSync(join(root, SERVES), "utf8");
   expect(listens(text)).toHaveLength(1);
   const call = text.slice(text.indexOf("Bun.serve({"));
   expect(call).toMatch(/^ {4}\.\.\.\(listener [^\n]*\n {4}development: false,$/m);
+  expect(call).toMatch(/^ {4}reusePort: false,$/m);
   expect(call).toMatch(/^ {4}error\(error\) \{$/m);
 });
 

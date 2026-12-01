@@ -36,6 +36,9 @@ export function serveHttp(listener: HttpListener, said: (line: string) => void):
   const server: HttpServer = Bun.serve({
     ...(listener as { hostname: string; port: number }),
     development: false,
+    // (Out of development Bun lets any listener that asks to share the port share it, unless told not to: the port is this
+    // listener's alone, or it doesn't listen.)
+    reusePort: false,
     fetch: (req, server) =>
       URL.canParse(req.url)
         ? listener.fetch(req, server)

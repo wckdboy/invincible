@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import type { NetConnectOpts } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { hasV6Loopback } from "../src/daemon.ts";
 import { type HttpListener, type HttpServer, serveHttp } from "../src/http-listener.ts";
 import { hosted, NO_ADDRESS, raw } from "./raw-http.ts";
 
@@ -25,6 +26,42 @@ function at(fetch: () => unknown, said: (line: string) => void = () => {}): NetC
   return { host: "127.0.0.1", port: server.port! };
 }
 const INSIDE = "FAKE-inside /Users/nobody/secret.ts";
+
+/** How another program listens: as a node does, as Bun does of itself, and as one that asks to share the port. */
+const OTHERS = ["a node's", "Bun's own", "sharing"];
+const LOOPBACK = hasV6Loopback() ? ["127.0.0.1", "::1"] : ["127.0.0.1"];
+const others: Bun.Subprocess[] = [];
+afterAll(() => {
+  for (const child of others) child.kill();
+});
+/** Another process that listens so, its port, or that it was refused it. (It ends with its input, so with this process.) */
+async function other(hostname: string, port: number, how: string): Promise<string> {
+  const code = `
+    const { serveHttp } = await import(${JSON.stringify(join(import.meta.dir, "../src/http-listener.ts"))});
+    const how = ${JSON.stringify(how)};
+    const at = { hostname: ${JSON.stringify(hostname)}, port: ${port}, fetch: () => new Response(how) };
+    try {
+      const server = how === "a node's" ? serveHttp(at, () => {}) : Bun.serve(how === "sharing" ? { ...at, reusePort: true } : at);
+      console.log(String(server.port));
+    } catch {
+      console.log("refused");
+      process.exit(0);
+    }
+    await new Response(Bun.stdin.stream()).text();
+    process.exit(0);`;
+  const child = Bun.spawn([process.execPath, "-e", code], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  others.push(child);
+  const reader = child.stdout.getReader();
+  let said = "";
+  while (!said.includes("\n")) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    said += new TextDecoder().decode(value);
+  }
+  reader.releaseLock();
+  if (said.trim() === "refused") await child.exited;
+  return said.trim();
+}
 
 const FAILS: [string, () => unknown][] = [
   ["it throws", () => { throw new Error(INSIDE); }],
@@ -67,6 +104,28 @@ describe("an HTTP listener", () => {
     expect([asked, said]).toEqual([0, []]);
     expect([(await raw(where, hosted("127.0.0.1"))).body, asked]).toEqual(["served", 1]);
   });
+
+  // (Told `development: false` alone, Bun shares the port of a listener with any other that asks to share it: 17b10e805,
+  // 30 November 2026, until 1 December. Two processes, as two nodes are.)
+  test.each(LOOPBACK)("%s: a port it holds is its own, and one another holds isn't taken: in another process, and one that asks to share it", async (hostname) => {
+    const mine = serveHttp({ hostname, port: 0, fetch: () => new Response("mine") }, () => {});
+    served.push(mine);
+    for (const how of OTHERS) expect([how, await other(hostname, mine.port!, how)]).toEqual([how, "refused"]);
+    for (const how of OTHERS) {
+      const theirs = await other(hostname, 0, how);
+      const port = Number(theirs);
+      expect([how, port > 0]).toEqual([how, true]);
+      let taken: HttpServer | null = null;
+      try {
+        taken = serveHttp({ hostname, port, fetch: () => new Response("mine") }, () => {});
+      } catch {
+        /* held: as it should be */
+      }
+      taken?.stop(true);
+      expect([how, taken]).toEqual([how, null]);
+      expect([how, await (await fetch(`http://${hostname === "::1" ? "[::1]" : hostname}:${port}`)).text()]).toEqual([how, how]);
+    }
+  }, 30_000);
 
   test("a Unix socket's is the same, by its path", async () => {
     const unix = join(root, "a.sock");
