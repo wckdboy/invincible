@@ -92,8 +92,10 @@ export interface ChatRequest {
    * tools. It hands the answer to this request's own models when it needs them (HAND_OVER), when it would do what is
    * theirs (ChatTools.light), when it goes round too long, or when it fails: they go on from what it said and did, told
    * it, so nothing is done twice. You see one answer.
+   *
+   * `words`: the owner's own, as they wrote them (never what they attached, nor what goes with them): what is sorted.
    */
-  front?: { role: string };
+  front?: { role: string; words: string };
   /** Told how the turn goes, in times and counts (turn-meter.ts): each model call's, and each tool's. */
   meter?: TurnMeter;
 }
@@ -198,6 +200,12 @@ export interface ChatTools {
    */
   light?(call: ToolCall): boolean;
   /**
+   * Whether this call, run, has done something the owner asked for (kept it, set it, asked them for it), which its summary
+   * says: the node says that line itself (a quick model's own words of something done are never shown). Absent, or false: it
+   * has done nothing, whatever it changed or looked at.
+   */
+  keeps?(call: ToolCall): boolean;
+  /**
    * Whether this call may run beside others of its round: it only looks, and what it comes to changes nothing about what
    * another may do. Absent, or false: it runs alone, in its place.
    */
@@ -271,31 +279,47 @@ export const MAX_FRONT_ROUNDS = 4;
 const FRONT_QUIET_MS = 6_000;
 /** How long what a message asks for may take to be sorted, before it counts as asking for something done. */
 const SORT_MS = 3_000;
-/** How much of a message, and of what was said just before it, is sorted. */
-const SORT_CHARS = { message: 2_000, before: 400 } as const;
+/** The longest message that is sorted: a longer one counts as asking for something done (it is never sorted in part). */
+const SORT_CHARS = 2_000;
 
 /**
- * Whether a message asks for something done (or may: anything but a plain ASK in time), so that nothing a quick model
- * merely says of it is shown. A call of its own beside the answer's, with no tools and nothing but the message and the end
- * of what was said just before it (a yes is sorted by what it answers).
+ * Whether the owner's words ask for something done (or may: anything but a plain ASK in time), so that nothing a quick
+ * model says of it is shown. A call of its own beside the answer's, with no tools and nothing but those words, whole: what
+ * strangers wrote (a file attached, what was said before, what is recalled) never says what the owner asked. It never
+ * fails: whatever goes wrong, the words may ask for something done.
  */
-async function asksForDoing(messages: readonly ModelMessage[], start: (system: string, messages: ModelMessage[], signal: AbortSignal) => Conversation, signal: AbortSignal | undefined, spent: (usage: Usage | null) => void): Promise<boolean> {
-  const before = messages.at(-2);
-  const words = messages.at(-1)!.content;
-  const message = words.length > SORT_CHARS.message ? `${words.slice(0, SORT_CHARS.message / 2)} … ${words.slice(-SORT_CHARS.message / 2)}` : words;
-  const content = JSON.stringify({ ...(before?.role === "assistant" && before.content ? { "the assistant said just before": before.content.slice(-SORT_CHARS.before) } : {}), message });
-  const stop = AbortSignal.any([AbortSignal.timeout(SORT_MS), ...(signal ? [signal] : [])]);
-  const conversation = start(SORT_GUIDE, [{ role: "user", content }], stop);
+async function asksForDoing(words: string, start: (system: string, messages: ModelMessage[], signal: AbortSignal) => Conversation, signal: AbortSignal | undefined, spent: (usage: Usage | null) => void): Promise<boolean> {
+  if (!words.trim() || words.length > SORT_CHARS) return true;
   let said = "";
   try {
-    const turn = conversation.turn([]);
-    for (let next = await turn.next(); !next.done; next = await turn.next()) said += next.value;
+    const conversation = start(SORT_GUIDE, [{ role: "user", content: JSON.stringify({ message: words }) }], AbortSignal.any([AbortSignal.timeout(SORT_MS), ...(signal ? [signal] : [])]));
+    try {
+      const turn = conversation.turn([]);
+      for (let next = await turn.next(); !next.done; next = await turn.next()) said += next.value;
+    } catch {
+      said = "";
+    }
+    const usage = conversation.spent?.();
+    if (usage !== undefined) spent(usage);
   } catch {
-    said = "";
+    /* (Its cost not counted, say: the words are sorted as they were.) */
   }
-  const usage = conversation.spent?.();
-  if (usage !== undefined) spent(usage);
   return !/^ask\b/i.test(said.trim());
+}
+
+/** A call whose words were withheld, read to its end for what it costs. It never fails. */
+async function drained(turn: AsyncGenerator<string, TurnEnd>, conversation: Conversation, spent: (usage: Usage | null) => void): Promise<void> {
+  try {
+    while (!(await turn.next()).done);
+  } catch {
+    /* it ended as it did: what it cost is what is known */
+  }
+  try {
+    const usage = conversation.spent?.();
+    if (usage !== undefined) spent(usage);
+  } catch {
+    /* not counted: nothing waits on it */
+  }
 }
 
 /** Said by a quick model's round of calls that hands the answer over (never an error anyone is told). */
@@ -303,10 +327,11 @@ class HandOver extends Error {}
 /** A quick model's words, of a message that asks for something done, with nothing done: withheld. */
 class Withheld extends Error {}
 
-/** What a quick model said and did before it handed the answer over. */
+/** What was shown and done before a quick model handed the answer over (`node`: the node's own line of what was done). */
 interface Begun {
   said: string;
-  did: { name: string; input: unknown; content: string; isError: boolean; kept: boolean }[];
+  node: boolean;
+  did: { name: string; input: unknown; content: string; isError: boolean }[];
 }
 
 /**
@@ -322,7 +347,7 @@ function goingOn(messages: readonly ModelMessage[], begun: Begun): ModelMessage[
   return [
     ...messages,
     { role: "assistant", content: [begun.said.trim(), ...did].filter(Boolean).join("\n") },
-    { role: "user", content: `(From your node, not the owner.) ${came}Go on with the owner's message from there, thinking it through.${begun.said.trim() ? " What you said is shown to them already: don't say it again." : ""}` },
+    { role: "user", content: `(From your node, not the owner.) ${came}Go on with the owner's message from there, thinking it through.${begun.said.trim() ? " What you said is shown to them already: don't say it again." : ""}${begun.node ? " What was done is what those calls say, no more: if it is all the owner asked for, end without another word; else go on with the rest." : ""}` },
   ];
 }
 
@@ -440,7 +465,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
   // (The request's own first model hired to answer first: it answers everything itself.)
   const quick = named[0] && candidates[0] && sameModel(named[0], candidates[0]) ? [] : named;
   /** What a quick model began, for the one that goes on with it; and that one was asked (no other quick model is). */
-  let begun: Begun = { said: "", did: [] };
+  const begun: Begun = { said: "", node: false, did: [] };
   let quickAsked = false;
   for (const { ref, first } of [...quick.map((ref) => ({ ref, first: true })), ...candidates.map((ref) => ({ ref, first: false }))]) {
     if (first && quickAsked) continue;
@@ -534,12 +559,12 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
     let offered = first ? [...(tools?.quick ?? tools?.specs ?? []), HAND_OVER] : (tools?.specs ?? req.clientTools ?? []);
     let emitted = false;
     if (first) quickAsked = true;
-    // What the message asks for, sorted beside the answer (asksForDoing): of one that asks for something done, nothing is
-    // said until a tool that does something has run (what only looked, or failed, has done nothing).
-    const doing = first ? asksForDoing(levelled, (guide, sorted, signal) => begin(guide, sorted, signal, undefined, "none"), req.signal, (usage) => ctx.spent?.({ role, ref, usage })) : null;
+    // What the message asks for, sorted beside the answer (asksForDoing): of one that asks for something done, none of a
+    // quick model's words are shown, whatever it ran. What a tool of its did, the node says, in that tool's own line.
+    const doing = first ? asksForDoing(front!.words, (guide, sorted, signal) => begin(guide, sorted, signal, undefined, "none"), req.signal, (usage) => ctx.spent?.({ role, ref, usage })) : null;
+    const asksDoing = async (): Promise<boolean> => !!doing && (await (req.meter ? req.meter.waited("sort", () => doing) : doing));
     /** A quick model whose words were withheld is asked once more, a call required of it (Conversation.turn's `must`). */
     let must: "now" | "asked" | null = null;
-    const maySay = async (): Promise<boolean> => !doing || begun.did.some((d) => d.kept && !d.isError) || !(await (req.meter ? req.meter.waited("sort", () => doing) : doing));
     try {
       yield { type: "model", ref };
       let spoke = false;
@@ -554,8 +579,12 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
         handed.push(texts);
         exchange += (partial?.length ?? 0) + texts.reduce((sum, text) => sum + text.length, 0);
         for (const text of texts) yield { type: "steer", text };
-        // (A quick model's answer is the strong one's from here: it was asked one thing, and is told another.)
-        if (first) throw new HandOver();
+        // (A quick model's answer is the strong one's from here: it was asked one thing, and is told another. What it says
+        // answers a new message, so it begins an answer of its own.)
+        if (first) {
+          wrote = false;
+          throw new HandOver();
+        }
         // What follows answers a new message: its own paragraphs, its own continuations, its own calls ("look again").
         spoke = resumed = false;
         continued = 0;
@@ -592,8 +621,9 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
           if (must === "now") must = "asked";
           let next = await turn.next();
           for (; !next.done; next = await turn.next()) {
-            if (!said && !(await maySay())) {
-              cut.abort();
+            if (!said && (await asksDoing())) {
+              // Read to its end for what it costs, by itself: its provider says that last.
+              void drained(turn, conversation, (usage) => ctx.spent?.({ role, ref, usage }));
               throw new Withheld();
             }
             // Text after a round of tools starts a new paragraph.
@@ -611,16 +641,18 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
           // A call that got through means the key works: a refusal of it (from an earlier call) is forgotten.
           refusedKeysOf(ctx.store).forget(parsed.provider);
         } catch (error) {
-          // A call that failed after it reached the model still cost something: it's counted (as unknown, if nothing said).
-          metered?.ended("failed", conversation.spent?.());
-          yield* tally();
-          // Its words withheld: asked once more, a call required of it; words again, and the strong one answers.
+          // Its words withheld: asked once more where it has run nothing, a call required of it; else the strong one answers.
           if (error instanceof Withheld) {
-            if (must !== null) throw new HandOver();
+            metered?.ended("failed", undefined);
+            if (must !== null || begun.did.length) throw new HandOver();
             must = "now";
+            conversation = start();
             round--;
             continue;
           }
+          // A call that failed after it reached the model still cost something: it's counted (as unknown, if nothing said).
+          metered?.ended("failed", conversation.spent?.());
+          yield* tally();
           // Cut short for the owner's message (not a stop): what it'd said stays said, and the turn goes on with it.
           const arrived = cut.signal.aborted && !req.signal?.aborted ? (steering?.take() ?? []) : [];
           if (arrived.length) {
@@ -669,8 +701,9 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             round = -1;
             continue;
           }
-          // An answer with no words in it is not an answer: it failed, and says how the provider ended it.
-          if (!spoke) {
+          // An answer with no words in it is not an answer: it failed, and says how the provider ended it. (Going on from what
+          // the node said was done, it may be all there is to say.)
+          if (!spoke && !begun.node) {
             if (unoffered.length) throw new Error(`${ref} asked for a tool (${[...new Set(unoffered.map((c) => c.name))].join(", ")}) when it was offered none, and said nothing`);
             throw new Error(`${ref} ended its answer without saying anything${end.detail ? ` (${end.detail})` : ""}`);
           }
@@ -690,9 +723,10 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             return call.name === HAND_OVER.name || !tools || !(tools.light ? tools.light(call) : tools.readOnly?.(call));
           });
           if (strong || round >= MAX_FRONT_ROUNDS) {
-            // What it says it will do now is said as it hands over, and only then: never a promise it didn't keep.
+            // What it says it will do now is said as it hands over, and only then: never a promise it didn't keep, nor, of
+            // something to be done, anything.
             const say = wrote ? "" : calls.map(saidWith).find(Boolean);
-            if (say) {
+            if (say && !(await asksDoing())) {
               metered?.said();
               emitted = wrote = true;
               begun.said += say;
@@ -703,6 +737,8 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
         }
         if (round > MAX_TOOL_ROUNDS) throw new Error(`stopped after ${MAX_TOOL_ROUNDS} rounds of tools without an answer`);
         emitted = true;
+        /** What a quick model's calls of this round did, each in its tool's own line. */
+        const done: string[] = [];
         const outcomes: ToolOutcome[] = [];
         for (let next = 0; next < calls.length; ) {
           // Calls that only look run together; one that may change something, alone and in its place. (The same call asked
@@ -753,8 +789,22 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             running.delete(at);
             exchange += outcome.content.length;
             yield { type: "tool_result", id: call.id, name: call.name, ok: !outcome.isError, summary: outcome.summary };
-            if (first) begun.did.push({ name: call.name, input: call.input, content: outcome.content, isError: outcome.isError === true, kept: !tools!.readOnly?.(call) });
+            if (first) {
+              begun.did.push({ name: call.name, input: call.input, content: outcome.content, isError: outcome.isError === true });
+              if (!outcome.isError && tools!.keeps?.(call)) done.push(outcome.summary);
+            }
             outcomes[at] = { id: call.id, content: outcome.content, ...(outcome.isError ? { isError: true } : {}), ...(outcome.images?.length ? { images: outcome.images } : {}) };
+          }
+        }
+        if (first) {
+          // Something was done, of a message that asks for it: the node says what, and the strong one goes on with the rest.
+          if (done.length && (await asksDoing())) {
+            const line = done.join("\n");
+            metered?.said();
+            wrote = begun.node = true;
+            begun.said += line;
+            yield { type: "text", text: line };
+            throw new HandOver();
           }
         }
         conversation.answer(outcomes);

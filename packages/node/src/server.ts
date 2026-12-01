@@ -2483,7 +2483,7 @@ export function createApp(ctx: AppContext) {
             }
           }
           // What your messages carry is read now, as the model is given them (uploads.ts).
-          for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(messages, ctx.uploads), tools, context, beside, signal, steering, meter, ...(quickFirst ? { front: { role: choreRole(ctx.store, "chat") } } : {}) }))) {
+          for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(messages, ctx.uploads), tools, context, beside, signal, steering, meter, ...(quickFirst ? { front: { role: choreRole(ctx.store, "chat"), words: asked.content } } : {}) }))) {
             keepStep(shown, event);
             if (event.type === "done") state = "done";
             else if (event.type === "error" && !signal.aborted) state = "error";

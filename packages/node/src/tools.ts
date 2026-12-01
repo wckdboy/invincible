@@ -1482,6 +1482,7 @@ export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: u
       const t = byName.get(call.name);
       return t !== undefined && looks(t);
     },
+    keeps: (asked: ToolCall) => LIGHT.has(resolve(asked).name),
     // Beside others of its round: only looks, and can put nothing private in the answer (callConnector's alone can), so it
     // changes nothing about what another may carry out.
     together: (asked: ToolCall) => {
