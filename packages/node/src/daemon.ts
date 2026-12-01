@@ -1416,8 +1416,9 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       await ciWatch.stop();
       // (A call waiting on your answer goes on without one: the node is stopping.)
       questions.drain();
-      await connectors.drain();
-      await Promise.race([Promise.all([finished, turnsEnded]), Bun.sleep(opts.shutdownGraceMs ?? SHUTDOWN_GRACE_MS)]);
+      // (What you approved and is being sent has that grace too, and nothing more is begun: cut off, it is said to be
+      // unknown once the node is back.)
+      await Promise.race([Promise.all([finished, turnsEnded, connectors.close()]), Bun.sleep(opts.shutdownGraceMs ?? SHUTDOWN_GRACE_MS)]);
       // A turn still going after that is stopped: its answer kept as stopped, what's queued behind it held until you resume.
       await turns.close();
       await teamEnded;

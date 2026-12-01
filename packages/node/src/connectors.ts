@@ -291,7 +291,9 @@ const isHis = primaryCaller;
 
 export class ConnectorService {
   private readonly now: () => number;
-  private draining: Promise<void> | null = null;
+  /** What is being sent of each connector's, and whether the node stops (nothing more is begun then). */
+  private readonly lanes = new Map<string, Promise<void>>();
+  private closed = false;
   /** Sends under way in this process; an outbox row marked "sending" that isn't here is a crash. */
   private readonly inFlight = new Set<string>();
   /** Said once in the log while this node's clock reads behind what it holds (clockGoneBack). */
@@ -1377,38 +1379,67 @@ export class ConnectorService {
     return this.actions(10_000).find((a) => a.id === id)!;
   }
 
-  /** Send every approved action this node filed that hasn't been sent. Safe to call any time. */
-  drain(): Promise<void> {
-    if (!this.draining) {
-      this.draining = this.drainOnce().finally(() => {
-        this.draining = null;
-      });
+  /**
+   * Send every approved action this node filed that hasn't been sent, each connector's on a lane of its own: one call that
+   * takes long (an MCP server's task, up to half an hour) holds back its own connector's alone. Over once each lane under
+   * way is. Safe to call any time.
+   */
+  async drain(): Promise<void> {
+    if (!this.closed) {
+      const all = this.actions(10_000);
+      // (What was kept of an action that waits for nothing any more: declined, over, or sent.)
+      const open = new Set(all.flatMap((a) => (a.state === "approved" || a.state === "waiting" ? [a.id] : [])));
+      for (const { id } of this.o.local.query<{ id: string }, []>("SELECT id FROM action_packages").all()) if (!open.has(id)) this.o.local.query("DELETE FROM action_packages WHERE id = ?").run(id);
+      for (const connector of new Set(this.unsent(all).map((a) => a.connector))) void this.lane(connector);
     }
-    return this.draining;
+    await Promise.all(this.lanes.values());
+  }
+
+  /** The node stops: nothing more is begun, and what is being sent may come to its end while the node waits for it. */
+  async close(): Promise<void> {
+    this.closed = true;
+    await Promise.all(this.lanes.values());
+  }
+
+  /** What this node filed and may have to send, or to say something of. */
+  private unsent(all: readonly ActionView[]): ActionView[] {
+    return all.filter((a) => a.node === this.o.identity.id && (a.state === "approved" || a.state === "lapsed"));
+  }
+
+  /** A connector's own, sent one after the other: the lane under way, or one begun now. */
+  private lane(connector: string): Promise<void> {
+    const going = this.lanes.get(connector);
+    if (going) return going;
+    const lane = this.laneOnce(connector)
+      .catch((error) => this.o.log(`outbox: ${connector}: ${(error as Error).message}`))
+      .finally(() => this.lanes.delete(connector));
+    this.lanes.set(connector, lane);
+    return lane;
   }
 
   /**
-   * An approved action, sent: its view once it has been (your tap on Ship waits for it). A drain under way took the
-   * approved actions as they stood when it began, perhaps before this one was approved: it is joined, and if this one
-   * wasn't among them, one more drain, begun after the approval and so holding it, sends it. Two at most; one still
-   * approved after them couldn't be sent now (this node's clock behind its events), and its view says so.
+   * An approved action, sent: its view once it has been (your tap on Ship waits for it, and for nothing but its own
+   * connector's lane). A lane under way is joined, and if it had looked for its last before this one was approved, one
+   * more, begun after the approval, sends it. Two at most; one still approved after them couldn't be sent now (this node's
+   * clock behind its events, or the node stopping), and its view says so.
    */
   async drainFor(id: string): Promise<ActionView | undefined> {
-    for (let drains = 0; drains < 2; drains++) {
-      await this.drain();
-      const action = this.actions(10_000).find((a) => a.id === id);
-      if (action?.state !== "approved") return action;
+    const now = () => this.actions(10_000).find((a) => a.id === id);
+    for (let lanes = 0; lanes < 2; lanes++) {
+      const action = now();
+      if (action?.state !== "approved" || this.closed) return action;
+      await this.lane(action.connector);
     }
-    return this.actions(10_000).find((a) => a.id === id);
+    return now();
   }
 
-  private async drainOnce(): Promise<void> {
-    const all = this.actions(10_000);
-    const mine = all.filter((a) => a.node === this.o.identity.id && (a.state === "approved" || a.state === "lapsed"));
-    // (What was kept of an action that waits for nothing any more: declined, over, or sent.)
-    const open = new Set(all.flatMap((a) => (a.state === "approved" || a.state === "waiting" ? [a.id] : [])));
-    for (const { id } of this.o.local.query<{ id: string }, []>("SELECT id FROM action_packages").all()) if (!open.has(id)) this.o.local.query("DELETE FROM action_packages WHERE id = ?").run(id);
-    for (const action of mine) {
+  /** The oldest asked first, until none is left: what you approve as it goes on is in it too. */
+  private async laneOnce(connector: string): Promise<void> {
+    const taken = new Set<string>();
+    for (;;) {
+      const action = this.unsent(this.actions(10_000)).findLast((a) => a.connector === connector && !taken.has(a.id));
+      if (!action || this.closed) return;
+      taken.add(action.id);
       if (this.inFlight.has(action.id)) continue;
       const row = this.o.local.query<{ state: string }, [string]>("SELECT state FROM outbox WHERE id = ?").get(action.id);
       if (row) {
