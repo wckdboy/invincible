@@ -106,7 +106,7 @@ const manifest = (path = "/mcp") => ({ id: "slow", label: "Slow", origin: `http:
 const call = (remote: string): BuiltMcpCall => ({ kind: "mcp", remote, args: {}, class: "read" }) as unknown as BuiltMcpCall;
 const vault = {} as Vault;
 
-describe("a call that may ask you", () => {
+describe.concurrent("a call that may ask you", () => {
   test("a server that hangs is cut off at the call's own time, as one that can't ask is", async () => {
     const started = performance.now();
     const result = await callMcpTool({ vault, timeoutMs: 400, elicit: async () => ({ action: "decline" }) }, manifest(), call("hang"));
@@ -124,7 +124,7 @@ describe("a call that may ask you", () => {
   });
 });
 
-describe("a server that says how it's going as its question waits on you", () => {
+describe.concurrent("a server that says how it's going as its question waits on you", () => {
   test("and one that hangs once you have answered is cut off at the call's own time", async () => {
     const started = performance.now();
     const result = await callMcpTool({ vault, timeoutMs: 400, elicit: async () => (await Bun.sleep(600), { action: "accept", content: { where: "here" } }) }, manifest(), call("hangs-after"));
@@ -144,7 +144,7 @@ describe("a server that says how it's going as its question waits on you", () =>
   }, 15_000);
 });
 
-describe("asked mid-call: a page to open (URL mode), and a 2026 server's input_required", () => {
+describe.concurrent("asked mid-call: a page to open (URL mode), and a 2026 server's input_required", () => {
   test("2025-11-25: what it asks at once is asked of you one at a time, in the order it asked", async () => {
     let waiting = 0;
     const most: number[] = [];
