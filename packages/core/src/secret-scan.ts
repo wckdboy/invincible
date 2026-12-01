@@ -110,6 +110,7 @@ function keysThroughMarks(text: string): SecretFinding[] {
  * after neither a name without its value nor a line that ends in a backslash.
  */
 export const SCAN_LIMIT = 4 * 1024 * 1024;
+const TOO_LONG = "text too long to scan";
 
 /**
  * How far references are read past (literalAfter), in all, for each character of the text, and besides: past it a
@@ -508,7 +509,7 @@ export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFindin
     const marked = withMarks(text);
     findings = both(findings, placed(keysThroughMarks(marked.text), marked.from));
   }
-  if (rest < whole.length) findings.push({ kind: "text too long to scan", index: rest, length: whole.length - rest });
+  if (rest < whole.length) findings.push({ kind: TOO_LONG, index: rest, length: whole.length - rest });
   return rest < cut ? findings.sort((a, b) => a.index - b.index) : findings;
 }
 
@@ -534,9 +535,18 @@ export function marked(text: string, findings: readonly SecretFinding[]): { text
 
 /** Replace known secret values and anything secret-shaped with a marker (what `opts` says is public aside). */
 export function redact(text: string, knownValues: (string | null | undefined)[] = [], opts: ScanOptions = {}): string {
-  let out = text;
+  // (Past the limit nothing is shown, so past twice it nothing is read for a known value either: however much is taken out
+  // before it, what is left of it isn't shown, nor the last of what was read, where a value may begin that goes on past it.)
+  const read = text.slice(0, 2 * SCAN_LIMIT);
+  let out = read;
   for (const value of knownValues) if (value && value.length >= 6) out = without(out, value);
-  return marked(out, findSecrets(out, opts)).text;
+  const findings = findSecrets(out, opts);
+  if (read.length < text.length) {
+    const from = out.lastIndexOf("\n", Math.max(0, out.length - SCAN_LIMIT / 4)) + 1;
+    findings.push({ kind: TOO_LONG, index: from, length: out.length - from });
+    findings.sort((a, b) => a.index - b.index);
+  }
+  return marked(out, findings).text;
 }
 
 /** A text with a known value taken out, as either is written and as it is shown: where two of what is found lie over one another, all that either is. */

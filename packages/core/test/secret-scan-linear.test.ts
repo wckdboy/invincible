@@ -318,6 +318,32 @@ describe("past its bounds it finds more, never less", () => {
     expect(findSecrets("token:\n".repeat(SCAN_LIMIT / 7 + 1))[0]).toMatchObject({ kind: "text too long to scan", index: 0 });
   });
 
+  test("what is past twice the limit isn't read for a known value either, whatever was taken out before it, and is never shown", async () => {
+    const small = await boundedAt(200, 4, 64 * 1024);
+    const longest: number[] = [];
+    const known = "known-value";
+    const spelled = (n: number) => `${Array.from({ length: n }, () => [...known].join("\u200b")).join(" ")} and\u200b more\n`;
+    const matchAll = String.prototype.matchAll;
+    const indexOf = String.prototype.indexOf;
+    try {
+      // (Each text that is looked through, by its length.)
+      String.prototype.matchAll = function (this: string, pattern: RegExp) { longest.push(this.length); return matchAll.call(this, pattern); } as typeof matchAll;
+      String.prototype.indexOf = function (this: string, what: string, from?: number) { longest.push(this.length); return indexOf.call(this, what, from); };
+      for (const it of [spelled(400), `${"words of it\u200b\n".repeat(900)}the last`, `${spelled(10)}${"x".repeat(5_000)}`, `${"a\n".repeat(150)}${spelled(400)}`, `${`${[...known].join("\u200b")}\n`.repeat(17)}${[...known].join("\n\u200b").slice(0, 20)}${"x".repeat(5_000)}`]) {
+        longest.length = 0;
+        const left = small.redact(it, [known, "another-known-value"]);
+        expect([longest.length > 0, Math.max(...longest) <= 400, left.endsWith("[redacted text too long to scan]"), left.replace(/\u200b/g, "").includes(known), left.includes(it.slice(-9)), left.includes("k\n")]).toEqual([true, true, true, false, false, false]);
+      }
+    } finally {
+      String.prototype.matchAll = matchAll;
+      String.prototype.indexOf = indexOf;
+    }
+    // Between the two, as ever: what is taken out makes room for what is after it.
+    const it = `${Array.from({ length: 12 }, () => `${[...known].join("\u200b")}\n`).join("")}and more\n`;
+    expect([it.length > 200, it.length < 400, small.redact(it, [known])]).toEqual([true, true, `${"[redacted]\n".repeat(12)}and more\n`]);
+    expect(small.redact("", [known])).toBe("");
+  });
+
   test("a text read as it is written and as it is shown is read past its references as far as one is, for both", async () => {
     const small = await boundedAt(1 << 20, 0, 60);
     const it = "token=process.env.A\ntoken=process.env.B\ntoken=process.env.C\n";
