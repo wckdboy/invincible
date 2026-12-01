@@ -10,6 +10,7 @@ import {
   type TeamWorkspace,
   THREAD_HEADER,
   threadNamed,
+  askShown,
   ZONE_HEADER,
   CHANGE_KEYS_READ,
   isKeyed,
@@ -6005,6 +6006,10 @@ export function createApp(ctx: AppContext) {
       // Only you decide: never another node, never an agent (arms can't hold fleet:admin anyway).
       if (p.kind !== "admin" && p.kind !== "client") throw new HttpError(403, "only you can answer an action request");
       return connectorErrors(() => {
+        if (input.shown !== undefined) {
+          const now = ctx.connectors.befores(ctx.connectors.actions(10_000).filter((one) => one.id === input.id && one.state === "waiting")).map(withItsApp)[0];
+          if (now && askShown(now) !== input.shown) throw new HttpError(409, "what you were shown isn't what waits now: look at it again");
+        }
         const action = ctx.connectors.decide(input.id, input.approve, p.kind === "client" ? p.device : null, input.note, input.edits, input.app);
         // An approve card an agent's work raised, answered: stepping in on the task it is running (#28), once, edited or not.
         const agent = agentOfLabel(action.by);

@@ -35,6 +35,7 @@ export * from "./mcp-library.ts";
 export * from "./mcp-packages.ts";
 export * from "./crypto.ts";
 export * from "./decisions.ts";
+export * from "./ask-shown.ts";
 export * from "./events.ts";
 export * from "./eval-index.ts";
 export * from "./hlc.ts";

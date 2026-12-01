@@ -1399,6 +1399,11 @@ export const routes = {
         note: z.string().max(500).optional(),
         /** The connected app that asked, by its grant, said back with a yes to what one asked (app-ask.ts): what you were shown named it. */
         app: z.string().min(1).max(64).optional(),
+        /** What you were shown of it, in one digest (askShown): an answer to anything else is refused, and it is shown again. */
+        shown: z
+          .string()
+          .regex(/^[A-Za-z0-9_-]{43}$/)
+          .optional(),
         /**
          * Your own words in it, with a yes: text it already has (a message's, a pull request's), replaced, its other
          * arguments as they were. Your version is filed anew under the same asker and approved in the same step, and
