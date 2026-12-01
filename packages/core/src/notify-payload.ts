@@ -66,7 +66,8 @@ const KINDS = new Set<string>([...NOTIFY_KINDS, "summary", "limit", "test"]);
 /** Text as a notification may carry it: one line, nothing hidden (core's plain.ts), cut to `max`. */
 export function notifyClean(text: string, max: number): string {
   const line = spacedLine(text);
-  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+  // (Cleaned again once cut: a keycap cut off from its box is its digit, and what made it one hides there.)
+  return line.length > max ? `${spacedLine(line.slice(0, max - 1))}…` : line;
 }
 
 /**

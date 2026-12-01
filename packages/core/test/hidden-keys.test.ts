@@ -168,4 +168,15 @@ describe("at core's doors", () => {
     // (An emoji is drawn with its own selector.)
     expect(notifyClean("done ❤\ufe0f 1\ufe0f\u20e3", 60)).toBe("done ❤\ufe0f 1\ufe0f\u20e3");
   });
+
+  test("a notification's words, cleaned and cut wherever, are clean: cut inside a keycap, its digit is left without what made it one (C5)", () => {
+    for (const text of ["step 1\ufe0f\u20e3 of 2\ufe0f\u20e3, done ❤\ufe0f now", "\u{1f468}\ufe0f\u200d\u{1f469} and #\ufe0f\u20e3#\ufe0f\u20e3#\ufe0f\u20e3", "*\ufe0f\u20e3 *\ufe0f\u20e3 a b"]) {
+      for (let max = 2; max <= text.length + 1; max++) {
+        const line = notifyClean(text, max);
+        expect([max, line.length <= max, notifyClean(line, max)]).toEqual([max, true, line]);
+        if (line) expect([max, readNotifyPayload({ ...GENERIC_NOTIFICATION, body: notifyClean(text, Math.min(max, 140)) }) !== null]).toEqual([max, true]);
+      }
+    }
+    expect([notifyClean("step 1\ufe0f\u20e3 of", 8), notifyClean("step 1\ufe0f\u20e3 of", 9), notifyClean("step 1\ufe0f\u20e3 of", 10)]).toEqual(["step 1…", "step 1\ufe0f\u20e3…", "step 1\ufe0f\u20e3…"]);
+  });
 });
