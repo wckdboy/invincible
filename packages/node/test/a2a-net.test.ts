@@ -60,8 +60,8 @@ describe("a call", () => {
     await open("https://agent.example.test:8443/rpc?x=1", { method: "POST" }, { fetch: fetched, resolve, yours: false, timeoutMs: 1000 });
     expect(went).toEqual([{ url: "https://203.0.113.9:8443/rpc?x=1", host: "agent.example.test:8443", name: "agent.example.test" }]);
     expect(asked).toBe(1);
-    await open("https://v6.example.test/", {}, { fetch: fetched, resolve: async () => ["2001:db8::7"], yours: false, timeoutMs: 1000 });
-    expect(went[1]).toEqual({ url: "https://[2001:db8::7]/", host: "v6.example.test", name: "v6.example.test" });
+    await open("https://v6.example.test/", {}, { fetch: fetched, resolve: async () => ["2000::7"], yours: false, timeoutMs: 1000 });
+    expect(went[1]).toEqual({ url: "https://[2000::7]/", host: "v6.example.test", name: "v6.example.test" });
     expect(atAddress(new URL("http://127.0.0.1:80/x"), "127.0.0.1", {}).init).not.toHaveProperty("tls");
   });
 
@@ -79,12 +79,16 @@ describe("a call", () => {
     let went = 0;
     const fetched = (async () => (went++, new Response("ok"))) as unknown as typeof fetch;
     // (A LAN's hosts have global addresses in IPv6; a server's neighbours, in IPv4.)
-    const links = () => ["2001:db8:1:2:aaaa::1/64", "203.0.113.5/29", "127.0.0.1/8"];
+    const links = () => ["2000:0:1:2:aaaa::1/64", "203.0.113.5/29", "127.0.0.1/8"];
     const call = (addresses: string[], yours = false) => open("https://agent.example.test/", {}, { fetch: fetched, resolve: async () => addresses, yours, links, connects: async () => true, timeoutMs: 1000 }).then(() => "went", (e: Error) => e.message);
-    for (const address of ["2001:db8:1:2::99", "2001:db8:1:2:aaaa::1", "203.0.113.5", "203.0.113.6", "::ffff:203.0.113.6", "64:ff9b::203.0.113.6", "::203.0.113.6", "::ffff:0:203.0.113.6", "2002:cb00:7106::1"]) expect([address, await call([address])]).toEqual([address, expect.stringContaining("a network this computer is on")]);
+    for (const address of ["2000:0:1:2::99", "2000:0:1:2:aaaa::1", "203.0.113.5", "203.0.113.6"]) expect([address, await call([address])]).toEqual([address, expect.stringContaining("a network this computer is on")]);
+    // (Carried in an IPv6 one, it is never called, on a network of yours or not, whatever you said: L4.)
+    for (const address of ["::ffff:203.0.113.6", "64:ff9b::203.0.113.6", "::203.0.113.6", "::ffff:0:203.0.113.6", "2002:cb00:7106::1", "64:ff9b::203.0.113.9", "2001:db8::1", "3fff::1", "192.88.99.1", "100::1"]) {
+      for (const yours of [false, true]) expect([address, yours, await call([address], yours)]).toEqual([address, yours, expect.stringContaining("a reserved address")]);
+    }
     expect(await call(["198.51.100.7", "203.0.113.6"])).toContain("a network this computer is on");
     expect(went).toBe(0);
-    expect([await call(["2001:db8:1:2::99"], true), await call(["203.0.113.6"], true), await call(["203.0.113.9"]), await call(["2001:db8:1:3::99"]), await call(["64:ff9b::203.0.113.9"]), await call(["64:ff9b::203.0.113.6"], true)]).toEqual(["went", "went", "went", "went", "went", "went"]);
+    expect([await call(["2000:0:1:2::99"], true), await call(["203.0.113.6"], true), await call(["203.0.113.9"]), await call(["2000:0:1:3::99"])]).toEqual(["went", "went", "went", "went"]);
     // (And what this computer's own interfaces say is read, where a test says nothing.)
     const own = ownLinks();
     expect(own.length).toBeGreaterThan(0);
@@ -135,9 +139,9 @@ describe("a call", () => {
       const connects = async (address: string, port: number) => (asked.push(`${address} ${port}`), takes === "all" || takes.includes(address));
       return open("https://agent.example.test:8443/", { method: "POST", body: "once" }, { fetch: failing(code), connects, resolve: async () => addresses, yours: false, links: () => [], timeoutMs: 1000 }).then((r) => r.text(), (e: Error) => e.message);
     };
-    const many = ["2001:db8::1", "203.0.113.1", "203.0.113.2", "2001:db8::2"];
+    const many = ["2000::1", "203.0.113.1", "203.0.113.2", "2000::2"];
     expect([await call(null, many), [...went], [...asked]]).toEqual(["ok", ["203.0.113.1"], ["203.0.113.1 8443"]]);
-    expect([await call(null, many, ["2001:db8::2", "2001:db8::1"]), [...went], asked.length]).toEqual(["ok", ["[2001:db8::1]"], 3]);
+    expect([await call(null, many, ["2000::2", "2000::1"]), [...went], asked.length]).toEqual(["ok", ["[2000::1]"], 3]);
     expect([await call(null, many, ["203.0.113.2"]), [...went]]).toEqual(["ok", ["203.0.113.2"]]);
     // (None takes one: it is made to the first all the same, as where a proxy is the only way out.)
     expect([await call(null, many, []), [...went], asked.length]).toEqual(["ok", ["203.0.113.1"], 4]);
@@ -174,10 +178,11 @@ describe("a call", () => {
   test("never goes to the name: an address the call can't be made to as it is written refuses it (F2)", async () => {
     const went: string[] = [];
     const fetched = (async (input: string) => (went.push(new URL(input).hostname), new Response("ok"))) as unknown as typeof fetch;
-    const call = (address: string) => open("https://agent.example.test/", {}, { fetch: fetched, resolve: async () => [address], yours: false, timeoutMs: 1000 }).then(() => "went", (e: Error) => e.message);
-    for (const address of ["2001:db8::1%en0", "2001:db8::1%25en0"]) expect([address, await call(address)]).toEqual([address, expect.stringContaining("can't be called")]);
+    const call = (address: string) => open("https://agent.example.test/", {}, { fetch: fetched, resolve: async () => [address], yours: true, links: () => [], connects: async () => true, timeoutMs: 1000 }).then(() => "went", (e: Error) => e.message);
+    for (const address of ["fd00::1%en0", "fd00::1%25en0"]) expect([address, await call(address)]).toEqual([address, expect.stringContaining("can't be called")]);
+    for (const address of ["2000::1%en0", "2000::1%25en0"]) expect([address, await call(address)]).toEqual([address, expect.stringContaining("a reserved address")]);
     expect(went).toEqual([]);
-    expect([await call("2001:db8::1"), await call("203.0.113.9"), went]).toEqual(["went", "went", ["[2001:db8::1]", "203.0.113.9"]]);
+    expect([await call("fd00::1"), await call("2000::1"), await call("203.0.113.9"), went]).toEqual(["went", "went", "went", ["[fd00::1]", "[2000::1]", "203.0.113.9"]]);
   });
 
   test("over plain http is refused while a proxy would take it, with whatever it carries; over https a proxy is asked for the address that was checked (F6)", async () => {

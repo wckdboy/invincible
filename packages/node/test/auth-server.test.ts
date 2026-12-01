@@ -2,7 +2,8 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { onTailnetOrLoopback } from "@invincible/core";
-import { AuthServer, type AuthEvent, privateAddress, SHARED_RANGE } from "../src/auth-server.ts";
+import { SHARED_RANGE } from "@invincible/core/a2a";
+import { AuthServer, type AuthEvent, privateAddress } from "../src/auth-server.ts";
 
 /*
  * The node's OAuth 2.1 authorization server, rule by rule (docs/CONNECTED-APPS.md): each test names the rule it holds,

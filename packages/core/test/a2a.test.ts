@@ -85,11 +85,28 @@ describe("where an outside agent may be", () => {
       ["2002:a9fe:a9fe::1", "link-local"],
       ["::", "unspecified"],
       ["203.0.113.7", "public"],
-      ["2001:db8::1", "public"],
+      ["2606:4700::1", "public"],
+      ["2a00:1450::1", "public"],
       ["nonsense", "invalid"],
     ] as const) {
       expect([ip, addressKind(ip)]).toEqual([ip, kind]);
     }
+    // The final review of A2A's server, L4: what either of the node's two lists refused, one for a metadata document's host
+    // and one for an outside agent, is refused for both (they are one list now).
+    for (const ip of [
+      "192.88.99.1", // 6to4's relays
+      "100::1", "100::ffff:ffff:ffff:ffff", // discarded
+      "2001::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", // Teredo
+      "2001:2::1", "2001:2:0:ffff::1", "2001:10::1", "2001:20::1", "2001:1ff::1", // the protocol's own: benchmarking, ORCHID
+      "2001:db8::1", "2001:db8:ffff::1", "3fff::1", "3fff:fff::1", // documentation
+      "5f00::1", "5f00:ffff::1", // segment routing's
+      "2002:cb00:7109::1", "64:ff9b::cb00:7109", "64:ff9b:2::1", "::ffff:203.0.113.9", "::ffff:0:203.0.113.9", "::203.0.113.9", // an IPv4 address carried, however public it is
+      "1::1", "4000::1", "8000::1", "e000::1", "fb00::1", // no unicast anybody has
+      "2606:4700::1%en0", // an interface's
+    ]) expect([ip, addressKind(ip)]).toEqual([ip, "reserved"]);
+    for (const ip of ["2000::1", "2001:200::1", "2001:db7:ffff::1", "2001:db9::1", "2003::1", "3ffe::1", "192.88.98.255", "192.88.100.0"]) expect([ip, addressKind(ip)]).toEqual([ip, "public"]);
+    // (A number written with a zero before it is another number to some that read it: no address here.)
+    for (const ip of ["010.0.0.1", "203.0.113.07", "::ffff:010.0.0.1"]) expect([ip, addressKind(ip)]).toEqual([ip, "invalid"]);
     expect(localName("printer.local")).toBe(true);
     expect(localName("nas.home.arpa")).toBe(true);
     expect(localName("agent.example.test")).toBe(false);
@@ -206,10 +223,11 @@ describe("words for an outside agent (H1)", () => {
 
 describe("an address that carries another, or is on a network this computer is on (S10)", () => {
   test("an IPv4 address translated into IPv6 is judged as that address; the local NAT64 prefix is never called", () => {
-    expect(["::ffff:0:10.0.0.5", "::ffff:0:a00:5", "::ffff:0:127.0.0.1", "::ffff:0:169.254.169.254", "::ffff:0:203.0.113.9"].map(addressKind)).toEqual(["private", "private", "loopback", "link-local", "public"]);
+    expect(["::ffff:0:10.0.0.5", "::ffff:0:a00:5", "::ffff:0:127.0.0.1", "::ffff:0:169.254.169.254", "::ffff:0:203.0.113.9"].map(addressKind)).toEqual(["private", "private", "loopback", "link-local", "reserved"]);
     expect(["64:ff9b:1::a00:5", "64:ff9b:1:fffe::1", "64:ff9b:1:ffff:ffff:ffff:ffff:ffff"].map(addressKind)).toEqual(["reserved", "reserved", "reserved"]);
-    // (Beside them: the well-known NAT64 prefix carries one, and the next prefix is nobody's.)
-    expect(["64:ff9b::a00:5", "64:ff9b::cb00:7109", "64:ff9b:2::1"].map(addressKind)).toEqual(["private", "public", "public"]);
+    // (Beside them: the well-known NAT64 prefix carries one, and the next prefix is nobody's. One that is public goes where
+    // something translates it, not where it says: never called either, as a metadata document's host never was.)
+    expect(["64:ff9b::a00:5", "64:ff9b::cb00:7109", "64:ff9b:2::1"].map(addressKind)).toEqual(["private", "reserved", "reserved"]);
   });
 
   test("a prefix holds the addresses that share its bits, in either family, however each is written", () => {

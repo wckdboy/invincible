@@ -303,10 +303,15 @@ export function a2aRpcError(name: A2AErrorName, message?: string): { code: numbe
 
 // ---- where an outside agent may be ------------------------------------------------------------------------------------
 
+/** RFC 6598's shared range (100.64/10), which Tailscale gives its machines: its first number, and where its second runs. */
+export const SHARED_RANGE = { a: 100, from: 64, to: 127 } as const;
+
 /**
- * What an IP address is, for whether a call may go there: `public` is anywhere on the internet (the documentation ranges
- * among them: they lead nowhere, so they reach nothing of yours); every other kind is this machine or a network of yours.
- * An IPv4 address carried in IPv6 (mapped, NAT64, 6to4) is judged as that IPv4 address.
+ * What an IP address is, for whether the node may call there (an outside agent, a push, an app's metadata document: one
+ * list for them all): `public` is a unicast address of the internet's (IPv4's documentation ranges among them: they lead
+ * nowhere, so they reach nothing of yours); every other kind is this machine's, a network of yours, or nobody's to call.
+ * An IPv4 address carried in IPv6 is what that IPv4 address is, and `reserved` where that is public: it goes where
+ * something translates it, not where it says.
  */
 export type AddressKind = "public" | "loopback" | "private" | "link-local" | "shared" | "unspecified" | "multicast" | "reserved" | "invalid";
 
@@ -317,16 +322,17 @@ function v4Kind(parts: number[]): AddressKind {
   if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return "private";
   if (a === 169 && b === 254) return "link-local";
   // (100.64/10 is carrier-grade NAT, and a tailnet's addresses: yours.)
-  if (a === 100 && b >= 64 && b <= 127) return "shared";
+  if (a === SHARED_RANGE.a && b >= SHARED_RANGE.from && b <= SHARED_RANGE.to) return "shared";
   if (a >= 224 && a <= 239) return "multicast";
   if (a >= 240) return "reserved";
-  // (192.0.0/24: the protocol assignments; 198.18/15: benchmarking networks, inside a lab.)
-  if ((a === 192 && b === 0 && c === 0) || (a === 198 && (b === 18 || b === 19))) return "reserved";
+  // (192.0.0/24: the protocol assignments; 192.88.99/24: 6to4's relays; 198.18/15: benchmarking networks, inside a lab.)
+  if ((a === 192 && b === 0 && c === 0) || (a === 192 && b === 88 && c === 99) || (a === 198 && (b === 18 || b === 19))) return "reserved";
   return "public";
 }
 
 function v4Of(text: string): number[] | null {
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text);
+  // (A number with a zero before it is an octal one to some that read it: no address here.)
+  const m = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/.exec(text);
   if (!m) return null;
   const parts = m.slice(1).map(Number);
   return parts.every((n) => n >= 0 && n <= 255) ? parts : null;
@@ -383,15 +389,23 @@ export function addressKind(address: string): AddressKind {
   if (zero(0, 16)) return "unspecified";
   if (zero(0, 15) && b[15] === 1) return "loopback";
   const carried = carriedV4(b);
-  if (carried) return v4Kind(carried);
-  // 64:ff9b:1::/48 (RFC 8215) is translation within a network, to whatever that network says: never called.
-  if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && b[4] === 0x00 && b[5] === 0x01) return "reserved";
+  if (carried) {
+    const kind = v4Kind(carried);
+    return kind === "public" ? "reserved" : kind;
+  }
   if (b[0] === 0xff) return "multicast";
   if ((b[0]! & 0xfe) === 0xfc) return "private";
   if (b[0] === 0xfe && (b[1]! & 0xc0) === 0x80) return "link-local";
-  // (fec0::/10, the old site-local; 2001:db8::/32 is documentation, which leads nowhere: public, as above.)
+  // (fec0::/10, the old site-local.)
   if (b[0] === 0xfe && (b[1]! & 0xc0) === 0xc0) return "private";
-  return "public";
+  // Global unicast (2000::/3), and of it none that is the protocol's own: 2001::/23 (Teredo, benchmarking, ORCHID), and the
+  // documentation's 2001:db8::/32 and 3fff::/20 (its /16). Anything else is nobody's: discarded (100::/64), segment
+  // routing's (5f00::/16), a network's own translation (64:ff9b:1::/48, RFC 8215), or given to none.
+  if ((b[0]! & 0xe0) !== 0x20) return "reserved";
+  if (b[0] === 0x20 && b[1] === 0x01 && (b[2]! < 0x02 || (b[2] === 0x0d && b[3] === 0xb8))) return "reserved";
+  if (b[0] === 0x3f && b[1] === 0xff) return "reserved";
+  // (With a zone it is one interface's: no address of the internet's.)
+  return text.includes("%") ? "reserved" : "public";
 }
 
 /** An address's bytes: four of IPv4, sixteen of IPv6; null where it is none. */
