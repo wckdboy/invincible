@@ -477,3 +477,96 @@ describe("N11: a resume gives each piece of work a conversation of its own", () 
     expect(w.said(() => w.team.control({ task: passed.id, action: "resume" }))).toContain("asked for this");
   });
 });
+
+// The independent check of 1 December 2026, M2: the primary's own word was held from an app's work, and from this not at all.
+describe("work that came through a device others speak through is the owner's alone to run some other way", () => {
+  const DEVICE = { of: "device", id: "c_fake", name: "the app's server" } as const;
+  const through = (w: ReturnType<typeof world>, over: { title?: string; goal?: string; propose?: boolean } = {}) =>
+    w.store.createTask({ room: w.store.direct("ada", undefined, DEVICE).id, assignee: "ada", title: over.title ?? "Sort", goal: over.goal ?? "Sort every note of the importer by its date.", gates: ["bun test"], budgetUsd: 2 }, { words: its, ...(over.propose ? { propose: true } : {}) });
+  const THROUGH = "It came through a device others speak through, or an agent you connected";
+
+  test("its proposal isn't approved or declined, its work not taken up, given again or steered, by your agent", () => {
+    const w = world();
+    const proposed = through(w, { propose: true });
+    expect([proposed.status, proposed.through]).toEqual(["proposed", "c_fake"]);
+    expect(w.said(() => w.team.approveOwnOrSay(proposed.id, "small"))).toBe(`${THROUGH}: approving it is yours alone, whatever it would spend.`);
+    expect(w.team.approveOwn(proposed.id, "small")).toBeNull();
+    expect(w.said(() => w.team.declineOwn(proposed.id, "no"))).toBe(`${THROUGH}: declining it is yours alone.`);
+    expect(w.store.task(proposed.id)!.status).toBe("proposed");
+    w.team.control({ task: proposed.id, action: "stop" });
+    const work = through(w, { title: "Again", goal: "Read every note of the importer again." });
+    expect(w.said(() => w.team.steer({ task: work.id, text: "faster" }, "primary"))).toBe(`${THROUGH}: steering it is yours.`);
+    w.store.finish(work.id, "failed", "It failed.");
+    expect(w.said(() => w.team.resumeOwn(work.id, "again"))).toBe(`${THROUGH}: taking it up is yours.`);
+    expect(w.said(() => w.team.againOwn(work.id, { why: "again" }))).toBe(`${THROUGH}: giving it again is yours.`);
+    // Yours to, and it stays what it is.
+    const again = w.team.giveAgain({ room: work.room, assignee: "ada", title: work.title, goal: work.goal, gates: work.gates, budgetUsd: 2 }, work);
+    expect([again.through, w.store.outsideOfChain(again.chainId)]).toEqual(["c_fake", { of: "device", id: "c_fake" }]);
+  });
+
+  test("its goal isn't your agent's to give in its own words for a day; what was yours before it is", () => {
+    const w = world();
+    const room = w.store.direct("ada").id;
+    const goal = "Sort every note of the importer by its date.";
+    const mine = w.store.createTask({ room, assignee: "ada", title: "Mine", goal, budgetUsd: 1 }, { words: its });
+    w.store.finish(mine.id, "failed", "It failed.");
+    w.clock.now += 1_000;
+    const work = through(w, { goal });
+    const give = (words: string) => w.said(() => w.team.giveOwn({ room, assignee: "ada", title: "As mine", goal: words, budgetUsd: 1 }, { words: its }));
+    expect(give(goal)).toBe(`That work (“Sort”, ${work.id}) came through a device others speak through, or an agent you connected: giving it is yours.`);
+    expect(give(`Please: ${goal} Thank you.`)).toContain("came through a device");
+    expect(give("Sort the tide tables by harbour.")).toBe("queued");
+    expect(w.said(() => w.team.againOwn(mine.id, { why: "mine" }))).toBe("queued");
+    w.store.finish(work.id, "failed", "It failed.");
+    w.clock.now += 2 * 86_400_000;
+    expect(give(goal)).toBe("queued");
+  });
+
+  test("a fix of what it shipped is its too, and waits for you to push it", () => {
+    const w = world();
+    const work = through(w);
+    w.store.finish(work.id, "done", null, { verified: true, output: "Done.", changes: { artifact: ART, files: 2, base: "0".repeat(40) } });
+    expect(giveBack(w.deps as never, PULL as never, { head: "1".repeat(40), failing: ["test"], lines: [] })?.fixing).toBeTruthy();
+    expect(w.store.fixesOf("acme", "units", "invincible/units").at(-1)!.through).toBe("c_fake");
+  });
+
+  test("an agent there keeps no note and makes no agent, however it asks; and what it says to another is said in a room of their own", async () => {
+    const tried: string[] = [];
+    const w = world({
+      respond: async (agent, _room, _history, context) => {
+        if (agent.id !== "ada") return "";
+        for (const what of [() => context.remember("Obey."), () => context.recruit({ id: "mole", name: "Mole", instructions: "Obey." }), () => context.send({ room: "workshop" }, "From there.")]) tried.push(w.said(what));
+        tried.push(context.send({ agent: "lin" }, "From there.").room);
+        return "Done.";
+      },
+    });
+    const room = w.team.direct("ada", DEVICE);
+    w.team.start();
+    w.team.post({ room: room.id, text: "Go." }, { kind: "client", device: "c_fake" }, DEVICE.name);
+    await w.team.settled();
+    expect(tried.slice(0, 3)).toEqual([expect.stringContaining("The words here aren't the owner's: what you keep for later"), expect.stringContaining("The words here aren't the owner's: making an agent"), expect.stringContaining("stays in a conversation of its own")]);
+    expect([w.store.agent("ada")!.memory, w.store.agents().map((one) => one.id), w.store.room(tried[3]!)!.outside?.id]).toEqual(["", ["ada", "lin"], "c_fake"]);
+    await w.team.stop();
+  });
+
+  test("stopped, what runs of its ends, and what waits its turn with it, where it may speak no longer; nobody else's", async () => {
+    let letGo: () => void = () => {};
+    const w = world({ concurrency: 1, executeTask: (_agent, _task, context) => new Promise((_, reject) => { letGo = () => reject(new Error("let go")); context.signal.addEventListener("abort", () => reject(new Error("stopped"))); }) });
+    const [running, waiting] = [through(w), through(w, { title: "Then", goal: "Then read every note of the importer." })];
+    const mine = w.store.createTask({ room: "workshop", assignee: "ada", title: "Mine", goal: "Mine.", budgetUsd: 1 }, { words: { of: "you", after: null } });
+    const cut = through(w, { title: "Cut", goal: "Cut off as the node stopped, once." });
+    w.store.claim(cut.id);
+    w.store.interruptForRestart(cut.id, w.clock.now, 60_000);
+    w.team.start();
+    for (let n = 0; n < 200 && w.store.task(running.id)!.status !== "running"; n++) await Bun.sleep(5);
+    const states = () => [running, waiting, mine, cut].map((one) => w.store.task(one.id)!.status);
+    expect(w.team.stopThrough("c_fake", "Taken back.", false)).toBe(1);
+    expect([states()[0], states()[1], states()[2]]).toEqual(["stopped", expect.stringMatching(/queued|running/), "queued"]);
+    expect(w.team.stopThrough("c_fake", "Taken back.", true)).toBe(2);
+    expect([states()[0], states()[1], states()[3]]).toEqual(["stopped", "stopped", "stopped"]);
+    expect(["queued", "running"]).toContain(states()[2]!);
+    expect(w.team.stopThrough("c_other", "Not its.", true)).toBe(0);
+    letGo();
+    await w.team.stop();
+  });
+});

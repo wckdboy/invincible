@@ -4258,10 +4258,10 @@ describe("a task a connected app asked for", () => {
   const APP = { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Example App" };
   const keyed: Agent = { ...member, keys: [{ secret: "stripe", header: "authorization", write: true }] };
   const done = () => [say("1. Make the change and test it."), say("```sh\necho built\n```"), say("DONE\nBuilt and checked."), say("PASS\nThe evidence supports it.")];
-  async function run(over: Partial<TeamTask>) {
+  async function run(over: Partial<TeamTask>, more: Overrides = {}) {
     const prepared: unknown[] = [];
     const learned: string[] = [];
-    const f = fixture(done(), { agent: () => keyed, prepare: async (_m, _s, _models, opts) => void prepared.push(opts ?? null), learned: (_m, t) => void learned.push(t.id) });
+    const f = fixture(done(), { agent: () => keyed, prepare: async (_m, _s, _models, opts) => void prepared.push(opts ?? null), learned: (_m, t) => void learned.push(t.id), ...more });
     const outcome = await f.runtime.executeTask(keyed, { ...task, ...over }, f.context);
     return { prompts: f.bodies.map((b) => JSON.stringify(b.messages)), prepared, learned, outcome };
   }
@@ -4466,6 +4466,14 @@ describe("a task a connected app asked for", () => {
     const its = await run({ app: APP });
     expect([its.prepared, its.learned]).toEqual([[{ outside: true }], []]);
     expect(its.prompts.some((p) => p.includes("INVINCIBLE_KEYS"))).toBe(false);
+    // Nor has what came through a device others speak through; on your word about it, it works as yours does, and teaches none.
+    const theirs = await run({ through: "c_fake" });
+    expect([theirs.prepared, theirs.learned]).toEqual([[{ outside: true }], []]);
+    expect(theirs.prompts.some((p) => p.includes("INVINCIBLE_KEYS"))).toBe(false);
+    const onWord = await run({ through: "c_fake" }, { given: (words) => words.of === "device" && words.id === "c_fake" });
+    expect([onWord.prepared, onWord.learned]).toEqual([[null], []]);
+    expect(onWord.prompts.some((p) => p.includes("INVINCIBLE_KEYS"))).toBe(true);
+    expect((await run({ app: APP }, { given: () => false })).prepared).toEqual([{ outside: true }]);
   });
 
   test("in a conversation it began, an agent's tools are asked for as the app's, and it is told of no key of yours", async () => {

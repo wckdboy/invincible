@@ -268,11 +268,21 @@ test("a task that came through a device others speak through runs apart as an ap
   const her = (await api<TeamSnapshot>("team")).agents.find((one) => one.id === "ada")!.workspace!.id;
   const ada = `invincible-sbx-${her}`;
   const wrote = (tag: string) => docker.execs.filter((e) => e.cmd.join(" ").includes(`write-${tag}`)).map((e) => e.container === ada);
+  // (She may use a key of yours: what her VM is leased as the task begins says so, or doesn't.)
+  await api("setSecret", { name: "shelf", value: "fake-shelf-key-for-apps-task", baseUrl: "https://shelf.example.test" });
+  await api("saveAgent", { id: "ada", name: "Ada", role: "engineer", keys: [{ secret: "shelf", header: "authorization", write: true }] });
+  const held: boolean[] = [];
   const run = async (tag: string) => {
     asked.length = 0;
+    await Bun.sleep(5);
+    const begun = Date.now();
     const { task: given } = await its<{ task: TeamTask }>("giveTeamTask", { goal: `TASK_${tag}: run the ferry timetable's importer gannet.`, agent: "ada", budgetUsd: 2 });
     await ended(given.id);
     expect([tag, (await task(given.id)).status]).toEqual([tag, "done"]);
+    const local = new Database(join(home.dir, "local.db"), { readonly: true });
+    const since = local.query<{ providers: string | null }, [number]>("SELECT providers FROM gw_tokens WHERE created_at >= ?").all(begun);
+    local.close();
+    held.push(since.some((one) => (one.providers ?? "").includes("key:shelf")));
     return given.id;
   };
   const apart = await run("APART");
@@ -293,4 +303,5 @@ test("a task that came through a device others speak through runs apart as an ap
   await api("allowTeam", { device: keys.id, allow: true, answers: false });
   await run("AFTER");
   expect([wrote("after").length > 0, wrote("after").includes(true)]).toEqual([true, false]);
+  expect(held).toEqual([false, true, false]);
 });

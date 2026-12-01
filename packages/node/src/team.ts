@@ -638,7 +638,8 @@ export class TeamService {
     const its = (made: { id?: string; chainId: string }): boolean => this.store.wentThrough(made) === device;
     let stopped = 0;
     for (const { job } of [...this.active.values()]) {
-      if (!its(job)) continue;
+      // (One that is winding down already has ended.)
+      if (!its(job) || this.store.job(job.id)?.status !== "running") continue;
       this.cancel({ task: job.id }, "stopped", why);
       stopped += 1;
     }

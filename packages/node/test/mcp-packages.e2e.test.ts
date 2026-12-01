@@ -1374,6 +1374,17 @@ describe("a connected app", () => {
     await remove("ours");
   });
 
+  test("nor does anything in words that came through a device others speak through, or from an agent the owner connected", async () => {
+    await approved("ours", { classes: { "*": "read" } });
+    const THROUGH = { kind: "agent", by: "arm:primary", through: "the app's server" } as const;
+    const before = spawned.length;
+    const theirs = { status: 403, message: "The words came through the app's server: the MCP servers you run from packages are never theirs to use." };
+    expect(await daemon.connectors.call({ connector: "ours", tool: "echo", args: { text: "a" } }, THROUGH).catch((error: unknown) => error)).toMatchObject(theirs);
+    expect(await daemon.connectors.describe({ connector: "ours", tool: "echo" }, THROUGH).catch((error: unknown) => error)).toMatchObject(theirs);
+    expect(spawned.length).toBe(before);
+    await remove("ours");
+  });
+
   test("whose call waits for a connector that becomes a package's is never sent, though you approve it", async () => {
     const tools = { echo: { description: "Echo.", method: "POST", path: "/echo", params: { text: { type: "string" } }, class: "outward" } };
     expect((await admin("setConnector", { id: "swapped", manifest: { id: "swapped", label: "Swapped", origin: "https://swapped.example.test", tools } })).status).toBe(200);

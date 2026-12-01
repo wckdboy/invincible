@@ -409,6 +409,8 @@ describe("what is kept of them is nobody's word the owner can trust", () => {
     const kept = (await admin<{ memories: { text: string; trust: string }[] }>("recall", { q: "sail sails note" })).memories.filter((one) => /sail/i.test(one.text));
     expect(kept.map((one) => one.trust)).toEqual(kept.map(() => "untrusted"));
     expect(kept.length).toBe(2);
+    const idea = (await admin<{ hits: { title: string; trust: string; meta?: { by?: string } }[] }>("archiveSearch", { q: "Sails", kinds: ["idea"] })).hits.find((one) => one.title === "Sails")!;
+    expect(idea.trust).toBe("untrusted");
     await answers(false);
   }, 20_000);
 
@@ -451,8 +453,7 @@ describe("whose words they are is said where they are read", () => {
       respond = (a) => (a.said.includes(mark) && !a.done ? call(tool, input) : { content: "Done." });
       await chat(server, `${mark}: do it`);
     }
-    const said = JSON.stringify([await admin("loops"), await admin("secretRequests" as RouteName).catch(() => null), await admin("vaultRequests" as RouteName).catch(() => null), await admin("connectorRequests" as RouteName).catch(() => null), await admin("loopDrafts").catch(() => null)]);
-    expect(said.match(/The words came through the app's server/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    for (const name of ["loopDrafts", "secretRequests", "connectorRequests"] as const) expect([name, JSON.stringify(await admin(name)).includes("The words came through the app's server.")]).toEqual([name, true]);
     await answers(false);
   }, 20_000);
 
@@ -535,12 +536,34 @@ describe("what their work comes to asks, whichever way it is asked for", () => {
     }
     expect(order).toEqual(["tool archive_search", "tool_result archive_search", "tool connector_call", "tool_result connector_call"]);
     expect([came.includes("markearly"), came.includes("said quietly"), (await action("Early"))?.state]).toEqual([true, false, "waiting"]);
+    // A device of the owner's that may only chat, going on there, is given no more by the word about the other.
+    const tablet = await pair("a tablet", ["chat"]);
+    const there = await chat(server, "Good evening");
+    fresh();
+    await chat(tablet, "marktablet: what is my door code?", { conversation: there });
+    expect(turnOf("marktablet").tools.filter((tool) => ["recall", "remember", "connector_call", "archive_search", "sandbox_exec"].includes(tool))).toEqual([]);
+    // Nor is a private connector, or a server run from a package, any such words' to use, whoever asks in them.
+    await admin("setConnector", { id: "diary", manifest: { id: "diary", label: "Diary", origin: "https://diary.example.test", private: true, tools: { read: { description: "Read it.", method: "GET", path: "/day", params: {}, class: "read" } } } });
+    let diary = "";
+    respond = (a) => (a.said.includes("markdiary") && !a.done ? call("connector_call", { connector: "diary", tool: "read", args: {}, why: "x" }) : (a.done && (diary = a.last), { content: "Done." }));
+    await chat(server, "markdiary: read it");
+    expect(diary).toContain("your private connectors are never theirs to use");
     // On no word of the owner's there is nothing it may look at, early or not.
     await answers(false);
     fresh();
     respond = (a) => (a.said.includes("markbare") && !a.done ? { first: call("archive_search", { query: "lighthouse" }), then: call("recall", { q: "door" }), hold: undefined } : { content: "Done." });
     const bare = await (await server.call("chat", { messages: [{ role: "user", content: "markbare: look" }], save: true })).text();
     expect([bare.includes("said quietly"), bare.includes("4417"), asks.some((a) => a.said.includes("said quietly") || a.said.includes("4417"))]).toEqual([false, false, false]);
+  }, 20_000);
+
+  test("on no word of the owner's, work that couldn't run apart here isn't taken; on it, it is", async () => {
+    await answers(false);
+    const refused = await server.call("giveTeamTask", { goal: "Sort the sails by size.", agent: "ada" });
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([409, expect.stringMatching(/^a task that came through a device others speak through needs a Linux node with Docker/)]);
+    await answers(true);
+    const { task } = await server.api<{ task: TeamTask }>("giveTeamTask", { goal: "Sort the sails by size.", agent: "ada" });
+    await admin("controlTeam", { action: "stop", task: task.id }).catch(() => {});
+    await answers(false);
   }, 20_000);
 
   test("S3: nothing of an agent's is destroyed on them unasked", async () => {

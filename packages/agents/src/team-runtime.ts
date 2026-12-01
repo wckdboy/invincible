@@ -1278,7 +1278,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       }
       // Nor does one whose answer goes back to an app start from anything but your repository as it is now: its agent's VM's
       // clone, where it couldn't be fetched, holds what other work left there.
-      if (agent.repository && answered && fetched !== "fetched") throw new Error(`Workspace not ready: what this task says goes back to the app that asked for it, so it starts only from ${agent.repository} as it is now, and that couldn't be fetched; take it up again once it can be`);
+      if (agent.repository && answered && fetched !== "fetched") throw new Error(`Workspace not ready: what this task says goes back to ${words?.of === "app" ? "the app that asked for it" : "whoever asked for it"}, so it starts only from ${agent.repository} as it is now, and that couldn't be fetched; take it up again once it can be`);
       if (ownName && !startedWith) await inRepo(ownName, 30, ctx.signal);
       // Another node's task's own clone, of the task's worktree as it stands (R5-3): made in its VM at the same place,
       // from what its agent's side gives it through the node, with its changes so far for a task taken up again.
