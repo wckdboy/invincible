@@ -167,7 +167,7 @@ test("a task whose answer goes back to the app is given no memory, note, skill, 
   team.close();
   await api("controlTeam", { task: theirs.id, action: "approve", app: GRANT.id });
   await ended(theirs.id);
-  expect(await task(theirs.id)).toMatchObject({ status: "done", verified: true, error: null });
+  expect(await task(theirs.id)).toMatchObject({ status: "done", verified: true, error: null, record: { said: "agent" } });
   expect(asked.length).toBeGreaterThan(2);
   expect([...new Set(asked.flatMap((body) => body.match(/PLANTED[a-z]+/g) ?? []))]).toEqual([]);
   // The same words, given by you, are given all of it.

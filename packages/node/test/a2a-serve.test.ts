@@ -140,7 +140,7 @@ function world(opts: Options = {}) {
   const call = async (token: string, method: string, params: unknown) => (await (await rpc(token, method, params)).json()) as any;
   return { fail: (at: string, error: Error) => void failing.set(at, error), unhandled: () => unhandled, grants, lines, failures: () => new Database(opts.path!, { readonly: true }).query<{ failures: number }, []>("SELECT failures FROM served_push").all().map((r) => r.failures), rows: (table: string) => new Database(opts.path!, { readonly: true }).query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n, server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, origins: () => origins, logged, lasting, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
 }
-const done: Partial<TeamTask> = { status: "done", verified: true, progress: "", output: "Fixed the import of ISO dates; four tests cover it.\n\nReview: PASS", record: { startedAt: 0, endedAt: 42_000, ended: "done", commands: 3, revisions: 0, spent: [], proof: { before: [1], after: [0], review: "pass", sameModel: false } } };
+const done: Partial<TeamTask> = { status: "done", verified: true, progress: "", output: "Fixed the import of ISO dates; four tests cover it.\n\nReview: PASS", record: { startedAt: 0, endedAt: 42_000, ended: "done", said: "agent", commands: 3, revisions: 0, spent: [], proof: { before: [1], after: [0], review: "pass", sameModel: false } } };
 
 describe("the node's card", () => {
   test("nothing is served while it is off, or anything it needs is missing", async () => {
@@ -530,6 +530,20 @@ describe("what a caller's message becomes", () => {
       else if (end === "gone") delete w.agents.ada;
       else w.agents.ada![end] = true;
       expect([end, w.server.mayStart(task), ...others.map((one) => w.server.mayStart(one))]).toEqual([end, expect.stringContaining("no longer offered"), null, null, null]);
+    }
+  });
+
+  test("what this node says of how it ended isn't its agent's to say, and isn't given, though it was proven; nor is what nothing says whose it is (L3)", async () => {
+    for (const said of ["node", undefined] as const) {
+      const w = world();
+      const task = await w.send("good", "Fix it");
+      w.move(w.last(), { ...done, output: "Its budget ($0.50) was spent before it said it was done. /work/tasks/secret-place\n\nReview: PASS", record: { ...done.record!, said } });
+      for (const got of [(await w.call("good", "GetTask", { id: task.id })).result, (await w.call("good", "ListTasks", { includeArtifacts: true })).result.tasks[0]]) {
+        expect([said, got.status.state, got.artifacts.map((a: { artifactId: string }) => a.artifactId)]).toEqual([said, "TASK_STATE_COMPLETED", ["proof"]]);
+        expect(JSON.stringify(got)).not.toMatch(/budget|secret-place/);
+      }
+      w.move(w.last(), { record: { ...done.record!, said: "agent" } });
+      expect((await w.call("good", "GetTask", { id: task.id })).result.artifacts.map((a: { artifactId: string }) => a.artifactId)).toEqual(["result", "proof"]);
     }
   });
 

@@ -1037,8 +1037,10 @@ const STATUS: Record<TeamTask["status"], string> = {
   stopped: "Stopped.",
 };
 
-/** What its agent said once it ended (its output, its review's line taken off). */
+/** What its agent said once it ended (its output, its review's line taken off); null where what is kept is this node's own
+ * words of how it ended, or nothing says whose they are. */
 function said_(task: TeamTask): string | null {
+  if (task.record?.said !== "agent") return null;
   const summary = plainText(task.output.split("\n\nReview:")[0]!).trim();
   return !summary || summary.startsWith("Review:") ? null : summary;
 }

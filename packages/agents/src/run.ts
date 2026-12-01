@@ -323,6 +323,8 @@ export type RunStatus = "done" | "unverified" | "gave-up" | "stopped";
 export interface RunOutcome {
   status: RunStatus;
   summary: string;
+  /** Its summary is what whoever did the work said of it as they ended it. Absent: this node's words, of how it ended. */
+  own?: true;
   steps: number;
   revisions: number;
   plan: string;
@@ -571,6 +573,8 @@ function fenceClosedByATag(reply: string): { command: string; thought: string } 
   return command ? { command, thought: reply.slice(0, opens[0]!.index!).trim() } : null;
 }
 
+/** What a DONE that says nothing more is kept as having said. */
+const NO_SUMMARY = "(no summary)";
 /**
  * Read the engineer's reply: one fenced shell command, or DONE / GIVE UP on the first line. With
  * `parallel` above 1, up to that many command blocks are several commands to run at once.
@@ -578,7 +582,7 @@ function fenceClosedByATag(reply: string): { command: string; thought: string } 
 export function parseAction(reply: string, parallel = 1): Action {
   const firstLine = reply.trim().split(/\r?\n/, 1)[0]?.trim() ?? "";
   const rest = reply.trim().slice(firstLine.length).trim();
-  if (/^DONE\b/i.test(firstLine)) return { kind: "done", summary: rest || firstLine.replace(/^DONE\W*/i, "") || "(no summary)" };
+  if (/^DONE\b/i.test(firstLine)) return { kind: "done", summary: rest || firstLine.replace(/^DONE\W*/i, "") || NO_SUMMARY };
   if (/^GIVE UP\b/i.test(firstLine)) return { kind: "give-up", reason: rest || firstLine.replace(/^GIVE UP\W*/i, "") || "(no reason given)" };
   const fenced = fences(reply);
   const { commands: found, thought } = fenced.blocks.length ? { commands: fenced.blocks, thought: fenced.thought } : taggedCommands(reply);
@@ -2052,7 +2056,7 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
       const over = verdict.verdict !== "pass" && (await spentNow());
       const late = !over ? await takeSteers(steps) : [];
       if (verdict.verdict === "pass") {
-        if (!late.length) return finish({ status: "done", summary: run.summary, review: verdict.notes || undefined });
+        if (!late.length) return finish({ status: "done", summary: run.summary, ...(run.summary ? { own: true } : {}), review: verdict.notes || undefined });
         carried = `${passedBut(late)} end with a short summary and the evidence: the work is judged again.`;
         prompt = told(carried);
         continue;
@@ -2714,7 +2718,7 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
           messages.push({ role: "user", content: `${passedBut(late)} reply DONE again: the work is judged again.${cut}`, effort: STEP_EFFORT.hard });
           continue;
         }
-        return finish({ status: "done", summary: action.summary, review: verdict.notes || undefined, ...(verdict.conclusion ? { conclusion: verdict.conclusion } : {}) });
+        return finish({ status: "done", summary: action.summary, ...(action.summary !== NO_SUMMARY ? { own: true } : {}), review: verdict.notes || undefined, ...(verdict.conclusion ? { conclusion: verdict.conclusion } : {}) });
       }
       if (revisions >= o.maxRevisions) {
         if (!late.length) return finish({ status: "unverified", summary: action.summary, review: verdict.notes });

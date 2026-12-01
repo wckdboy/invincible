@@ -601,6 +601,11 @@ export const TeamTaskRecord = z.strictObject({
    * own-gates-3's OG3-6). Absent: it had rounds, its setting isn't `on`, or a record from before.
    */
   roundsNone: z.string().max(300).optional(),
+  /**
+   * Of a task whose answer goes back to an app (TeamTaskApp.answered): whose words are kept of it as said, its agent's, as
+   * it ended its work, or this node's of how it ended, which go to nobody. Absent: no such task's.
+   */
+  said: z.enum(["agent", "node"]).optional(),
   /** What its gates' rounds found beside them, its agent's in shadow (TeamTaskShadow). Absent: not in shadow, no gate ran, or a record from before. */
   shadow: TeamTaskShadow.optional(),
 });

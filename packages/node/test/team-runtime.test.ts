@@ -4414,6 +4414,25 @@ describe("a task a connected app asked for", () => {
     });
   });
 
+  // The final review of A2A's server, L3: work that passed its gates and its review as its budget ended, before it ever said
+  // it was done, is done and proven, and what is kept of it as said is this node's words: its budget among them.
+  test("where what it says goes back to the app, its record says whose words they are: its own, or this node's of how it ended", async () => {
+    const usage = { prompt_tokens: 100_000, completion_tokens: 10_000 };
+    const ran = async (script: object[], over: Partial<TeamTask> = {}, dear = false) => {
+      const f = fixture(script, { prices: () => ({ "local/fake": { input: 1, output: 10 } }), countable: () => true }, dear ? usage : undefined);
+      f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 10 } });
+      const { verified, output, record } = await f.runtime.executeTask(member, { ...task, app: { ...APP, answered: true }, budgetUsd: 0.5, ...over }, f.context);
+      return [verified, output.split("\n\nReview:")[0], record?.said];
+    };
+    expect(await ran([say("1. Do it."), say("```sh\necho one\n```"), say("DONE\nBuilt, and checked."), say("PASS\nFine.")])).toEqual([true, "Built, and checked.", "agent"]);
+    expect(await ran([say("1. Do it."), say("```sh\necho one\n```"), say("```sh\necho two\n```"), say("PASS\nFine.")], {}, true)).toEqual([true, expect.stringMatching(/^Its budget \(\$0\.50\) was spent before it said it was done\./), "node"]);
+    expect(await ran([say("1. Do it."), say("GIVE UP\nNo way to do it.")])).toEqual([false, "No way to do it.", "node"]);
+    // (A DONE with nothing said: the words kept are this node's.)
+    expect(await ran([say("1. Do it."), say("```sh\necho one\n```"), say("DONE"), say("PASS\nFine.")])).toEqual([true, "(no summary)", "node"]);
+    // An app's that reads no answer, and yours, keep the record they had.
+    for (const app of [APP, undefined]) expect((await ran([say("1. Do it."), say("DONE\nBuilt."), say("PASS\nFine.")], { app }))[2]).toBeUndefined();
+  });
+
   test("its lease has no key of yours, and it is told of none; nor does it teach a skill", async () => {
     const yours = await run({});
     expect([yours.prepared, yours.learned]).toEqual([[null], [task.id]]);
