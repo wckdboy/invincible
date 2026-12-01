@@ -274,14 +274,18 @@ describe("a pipe's end in its VMs (the seventh fabric review's I-c)", () => {
   test("broken twenty times over: no write to a receiving side that is gone is left for nothing to wait for, so none fails later", async () => {
     // (A write the pipe didn't wait for rejected with EPIPE once its receiving side was gone, outside what the pipe
     // catches: in a node, "a failure nothing waited for" in its log; here, whichever test was running then failed.)
-    for (let i = 0; i < 20; i++) {
-      const { piped, child } = await brokenPipe();
-      try {
-        expect([i, piped.cut, piped.to.exitCode, piped.from.exitCode]).toEqual([i, false, 0, 137]);
-      } finally {
-        tidy([child]);
-      }
-    }
+    // (Four at a time: each is a pipe of its own.)
+    for (let i = 0; i < 20; i += 4)
+      await Promise.all(
+        [i, i + 1, i + 2, i + 3].map(async (n) => {
+          const { piped, child } = await brokenPipe();
+          try {
+            expect([n, piped.cut, piped.to.exitCode, piped.from.exitCode]).toEqual([n, false, 0, 137]);
+          } finally {
+            tidy([child]);
+          }
+        }),
+      );
     // (One that comes late gets its turn to show here, not in the next test.)
     await Bun.sleep(200);
   }, 60_000);
