@@ -286,11 +286,12 @@ export interface RunOptions {
   /** The VM's own HOME, where a coding agent's config and notes are written (/work in layout 1, its own tree in layout 2). */
   home?: string;
   /**
-   * Your rules hold it and your checks run as ever, but no model of it is told their names, their words or what a check
-   * printed: what the work says at the end goes to somebody else (a connected app's answered task). The events and the
-   * ledger have them whole. Default off.
+   * What is yours alone to read is told to no model of it: your rules' names and words and what a check of yours printed
+   * (they hold it, and run, as ever), and what it has spent or may spend (past four fifths of its budget it is told to wrap
+   * up). What the work says at the end goes to somebody else (a connected app's answered task). The events and the ledger
+   * have it all. Default off.
    */
-  rulesUnsaid?: boolean;
+  yoursUnsaid?: boolean;
 }
 
 /** A gate, and who set it. */
@@ -1098,7 +1099,7 @@ const outOfRoomNote =
 /** What the engineer is told of a command a tripwire of yours refused (a refused gate's excerpt too, and the reviewer's trail). */
 const refusal = (trip: Trip): string => `Not run: the owner's tripwire "${trip.rule}" refuses this command (${trip.why}). Do the work another way, without what it refuses.`;
 
-/** The same two, where the rule is yours alone to read (RunOptions.rulesUnsaid). */
+/** The same two, where the rule is yours alone to read (RunOptions.yoursUnsaid). */
 const REFUSED_UNSAID = "Not run: a rule of the owner's refuses this command. Do the work another way.";
 const checkUnsaid = (exitCode: number): string => (exitCode === 0 ? "\n\n(A check of the owner's ran after this, and passed.)" : "\n\nA check of the owner's ran after this, and failed. Look again at what that command changed before you go on.");
 
@@ -1334,7 +1335,7 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
     computer: Boolean(options.tools) && Boolean(options.computer),
     audit: Boolean(options.audit),
     unreviewed: Boolean(options.unreviewed),
-    rulesUnsaid: Boolean(options.rulesUnsaid),
+    yoursUnsaid: Boolean(options.yoursUnsaid),
     ...(options.plan !== undefined ? { plan: options.plan } : {}),
     ...(options.review ? { review: options.review } : {}),
     ...(options.agent ? { agent: options.agent } : {}),
@@ -1546,7 +1547,7 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
     }
   };
   /** What a refused command's engineer is told (and its reviewer, where it is a gate). */
-  const refused = (found: Trip): string => (o.rulesUnsaid ? REFUSED_UNSAID : refusal(found));
+  const refused = (found: Trip): string => (o.yoursUnsaid ? REFUSED_UNSAID : refusal(found));
   /** A command your rules tell you of, run: handed on to tell you, never held up for it. */
   const tell = (rules: readonly NamedRule[], command: string, exitCode: number): void => {
     for (const rule of tellsAfter(rules, command)) {
@@ -1584,9 +1585,9 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
       }
       const seen = observation(result);
       emit({ type: "checked", step, rule: c.name, command: c.run, exitCode: result.exitCode, durationMs: result.durationMs, output: seen });
-      if (o.rulesUnsaid) trail.push({ command: "(a check of the owner's, after the command before it)", exitCode: result.exitCode, excerpt: "" });
+      if (o.yoursUnsaid) trail.push({ command: "(a check of the owner's, after the command before it)", exitCode: result.exitCode, excerpt: "" });
       else trail.push({ command: trailCommand(c.run), exitCode: result.exitCode, excerpt: `(the owner's check "${c.name}", after the command before it)\n${clip(seen.split("\n").slice(1).join("\n"), 600, 300)}` });
-      said += o.rulesUnsaid ? checkUnsaid(result.exitCode) : checkSaid(c.name, c.run, result.exitCode, seen);
+      said += o.yoursUnsaid ? checkUnsaid(result.exitCode) : checkSaid(c.name, c.run, result.exitCode, seen);
     }
     return said;
   };
@@ -2282,8 +2283,10 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
           warned = true;
           emit({ type: "budget", spentUsd: now.usd, budgetUsd: now.budget, out: false });
         }
+        if (o.yoursUnsaid) return "\n\n(More than four fifths of this task's budget is spent: wrap up. When the work is done and verified, reply DONE, or GIVE UP and say why: the work stops when the budget is spent.)";
         return `\n\n(Spent ${spent}: wrap up. When the work is done and verified, reply DONE, or GIVE UP and say why: the work stops when the budget is spent.)`;
       }
+      if (o.yoursUnsaid) return "";
       return `\n\n(Spent ${spent}${now.complete ? (now.atMost ? ": some calls were counted at their most" : "") : ": some calls have no price"}.)`;
     };
     /** Spent: the work stops (said once, as an event). */

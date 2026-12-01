@@ -176,6 +176,8 @@ test("a task whose answer goes back to the app is given no memory, note, skill, 
   expect(await task(theirs.id)).toMatchObject({ status: "done", verified: true, error: null, record: { said: "agent" } });
   expect(asked.length).toBeGreaterThan(2);
   expect([...new Set(asked.flatMap((body) => body.match(/PLANTED[a-z]+/g) ?? []))]).toEqual([]);
+  // (Nor a figure of yours: what it spent, or may. F2.)
+  expect(asked.filter((body) => /\$\d/.test(body))).toEqual([]);
   // The same words, given by you, are given all of it.
   asked.length = 0;
   const { task: yours } = await api<{ task: TeamTask }>("createTeamTask", { room: before.room, assignee: "ada", title: "Yours", goal, dependsOn: [before.id], budgetUsd: 2 });

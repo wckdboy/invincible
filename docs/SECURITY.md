@@ -1007,7 +1007,7 @@ test; 182 of them (connected apps' own that hold A2A's asks among them) were tak
   workspace, gates and steps, its reviewer's notes, and your steers. Its runtime builds that list apart
   (`answeredTold`, team-runtime.ts), and a test holds what its run asks the node for to a list that was read: no memory, no
   notes of its agent's, no skill, no other work's result, no archive, no word of another agent's or of the primary's. Your tripwires hold it and your checks
-  run, and neither's name, words or output is told (`rulesUnsaid`, run.ts). It has no tool but its VM's. In its agent's
+  run, and neither's name, words or output is told (`yoursUnsaid`, run.ts). It has no tool but its VM's. In its agent's
   repository it starts only from that as it is now, never from a clone other work left. Tested with a fact planted in each:
   in its plan, its work with a shell and with tools, its gates, its steers, its review and what that sends back, its audit,
   the planner's models taking it, and its repository; and over a real node, with your memory, notes, skills and archive, its agent's earlier work and its workspace, against

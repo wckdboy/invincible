@@ -4403,6 +4403,32 @@ describe("a task a connected app asked for", () => {
       expect(JSON.parse(yours.bodies[1]!).messages.at(-1).content).toEndWith("Keep your contributions attributable to your own name.\n\nKeep changes small.");
     });
 
+    test("is told nothing of what it costs or may spend, only, past four fifths of its budget, to wrap up: no figure of yours is in any of its prompts (F2)", async () => {
+      const usage = { prompt_tokens: 100_000, completion_tokens: 10_000 };
+      const FIGURE = /\$\d/;
+      for (const tools of [false, true]) {
+        const run = async (app: TeamTask["app"]) => {
+          const its: TeamTask = { ...task, app, budgetUsd: 0.7 };
+          const script = tools
+            ? [call("bash", { command: "echo one" }), call("bash", { command: "echo two" }), call("bash", { command: "echo three" }), say("PASS\nFine.")]
+            : [say("1. Make the change."), say("```sh\necho one\n```"), say("```sh\necho two\n```"), say("PASS\nFine.")];
+          const f = fixture(script, { ...told(its), exec: async () => result(), toolsLoop: tools, prices: () => ({ "local/fake": { input: 1, output: 10 } }), countable: () => true }, usage);
+          f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 10 } });
+          const trail: string[] = [];
+          const outcome = await f.runtime.executeTask(planted, its, { ...f.context, emit: (line) => trail.push(String(line)) });
+          return { bodies: f.bodies.map((body) => JSON.stringify(body.messages)), trail, outcome };
+        };
+        const its = await run(ANSWERED);
+        expect([tools, its.bodies.filter((body) => FIGURE.test(body))]).toEqual([tools, []]);
+        const wrap = its.bodies.filter((body) => body.includes("(More than four fifths of this task's budget is spent: wrap up."));
+        expect([tools, wrap.length > 0, its.bodies.some((body) => /Spent \$|\(Spent/.test(body))]).toEqual([tools, true, false]);
+        // (Its trail, which is yours, and what stopped it, say what it spent as ever.)
+        expect(its.trail.some((line) => /^Budget · \$0\.\d+ of \$0\.70 spent: wrapping up$/.test(line))).toBe(true);
+        // An app's that reads no answer is told, as before.
+        expect((await run(APP)).bodies.some((body) => FIGURE.test(body) && body.includes("(Spent $"))).toBe(true);
+      }
+    });
+
     test("nothing that isn't listed is even asked for: what its runtime asks its node is these, and a new one fails here until it is read", async () => {
       const asked = new Set<string>();
       const its: TeamTask = { ...task, app: ANSWERED, budgetUsd: 2 };
