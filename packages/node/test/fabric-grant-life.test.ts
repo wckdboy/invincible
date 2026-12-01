@@ -109,7 +109,7 @@ function setup(extra: { handCallMs?: number } = {}) {
 
 const accepted = (i: number) => ({ kind: "accepted", task: "task-aaaaaaaaaaaa", agent: { id: "ada", name: "Ada" }, run: RUN(i) });
 
-describe("a run's grant follows its task, not its call", () => {
+describe.concurrent("a run's grant follows its task, not its call", () => {
   test("the runner says its task is done but keeps the call open: its grant is renewed no more, and revoked at once", async () => {
     const { h, ctl, renewed, revoked } = setup();
     const view = await h.hand({ node: "beta", goal: "Look at the fleet", tools: ["fleet"] }, beta);
