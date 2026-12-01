@@ -483,8 +483,10 @@ Tripwires and checks (your rules on the commands its work runs: data, never a mo
                                   Needs you and a notification, once for each task (rule add pushes --tell git --contains push)
 
 Agents (MCP, ACP)
-  mcp install claude|opencode|codex|hermes [--label name] [--apply]
-                                  give a coding agent your agent's memory and sandboxes (least privilege)
+  mcp install claude|opencode|codex|hermes|stdio [--label name] [--scopes a,b] [--tools a,b] [--into folder] [--apply]
+                                  give a coding agent your agent's memory and sandboxes (least privilege); stdio: the
+                                  command, for any app that starts MCP servers; --scopes: what it may do and nothing
+                                  else; --into: its token in a folder of its own, for an app that runs as another user
   mcp --arm <label> [--tools a,b] the MCP server itself (stdio; started by the agent, not by you); --tools: those
                                   tools alone, of what the arm may use
   acp install [--label name]      a credential for an ACP client that may only chat (nothing of yours in its answers
@@ -717,6 +719,8 @@ async function main(): Promise<void> {
       mem: { type: "string" },
       disk: { type: "string" },
       tools: { type: "string" },
+      // (A folder of its own for an MCP server's token: mcp install --into.)
+      into: { type: "string" },
       long: { type: "boolean" },
       untrusted: { type: "boolean" },
       interactive: { type: "boolean" },
@@ -2158,13 +2162,21 @@ Evidence: invincible artifact ${i!.artifact}`));
         return;
       }
       const target = rest[0];
-      const targets = ["claude", "opencode", "codex", "hermes"];
-      if (!target || !targets.includes(target)) fail(`usage: invincible mcp install ${targets.join("|")} [--label name] [--apply]`);
+      const targets = ["claude", "opencode", "codex", "hermes", "stdio"];
+      if (!target || !targets.includes(target)) fail(`usage: invincible mcp install ${targets.join("|")} [--label name] [--scopes a,b] [--tools a,b] [--into folder] [--apply]`);
       const label = str("label") ?? (target === "claude" ? "claude-code" : target);
-      const minted = await new Admin(home).call<{ token: string; info: { scopes: string[] } }>("mintArm", { label });
-      const tokenPath = home.writeArmToken(label, minted.token);
+      const listed = (name: string): string[] | undefined => str(name)?.split(",").map((one) => one.trim()).filter(Boolean);
+      // --scopes: what the agent may do, and nothing else (--tools only hides tools; its token does what its scopes say).
+      const scopes = listed("scopes");
+      const tools = listed("tools");
+      // --into: a folder that holds where the node is and the token, for an app that runs as a user with no business in
+      // the node's home.
+      const folder = str("into") ? Home.resolve(str("into")) : null;
+      folder?.refuseNodeHome();
+      const minted = await new Admin(home).call<{ token: string; info: { scopes: string[] } }>("mintArm", { label, ...(scopes ? { scopes } : {}) });
+      const tokenPath = folder ? folder.writeArmHome(label, minted.token, loadEnv().INVINCIBLE_PORT ?? home.readConfig().port) : home.writeArmToken(label, minted.token);
       const cli = fileURLToPath(import.meta.url);
-      const args = [cli, "mcp", "--arm", label, ...(flags.home ? ["--home", home.dir] : [])];
+      const args = [cli, "mcp", "--arm", label, ...(folder ? ["--home", folder.dir] : flags.home ? ["--home", home.dir] : []), ...(tools ? ["--tools", tools.join(",")] : [])];
       const bunPath = process.execPath;
       console.log(`${bold(`Arm "${label}" ready`)} · scopes: ${minted.info.scopes.join(", ")}\n  token: ${tokenPath} (0600; never shown, never in chat)\n`);
       if (target === "claude") {
@@ -2180,6 +2192,8 @@ Evidence: invincible artifact ${i!.artifact}`));
         console.log(
           `Add to opencode.json (project) or ~/.config/opencode/opencode.json:\n\n${JSON.stringify({ mcp: { invincible: { type: "local", command: [bunPath, ...args], enabled: true } } }, null, 2)}\n`,
         );
+      } else if (target === "stdio") {
+        console.log(`The app starts it on this machine with this command:\n\n${JSON.stringify({ invincible: { command: [bunPath, ...args] } }, null, 2)}\n`);
       } else if (target === "codex") {
         console.log(`Add to ~/.codex/config.toml:\n\n[mcp_servers.invincible]\ncommand = ${JSON.stringify(bunPath)}\nargs = ${JSON.stringify(args)}\n`);
       } else {

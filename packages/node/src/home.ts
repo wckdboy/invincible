@@ -254,6 +254,21 @@ export class Home {
     return path;
   }
 
+  /**
+   * This folder as one an app's MCP server runs on (`invincible mcp install --into`): where the node is, and the arm's token.
+   * It holds nothing else of a node, and is never written over one's home.
+   */
+  writeArmHome(label: string, token: string, port: number): string {
+    this.refuseNodeHome();
+    this.writeConfig({ v: 1, name: label, fleet: null, port, keystore: "file", advertise: null });
+    return this.writeArmToken(label, token);
+  }
+
+  refuseNodeHome(): void {
+    const kept = this.exists() ? this.readConfig() : null;
+    if (kept?.fleet || existsSync(this.ledgerPath) || existsSync(this.keyFilePath) || existsSync(this.adminTokenPath)) throw new Error(`${this.dir} is a node's home: name another folder`);
+  }
+
   readArmToken(label: string): string {
     const path = this.armTokenPath(label);
     if (!existsSync(path)) throw new Error(`no arm token for "${label}" — run \`invincible mcp install <target> --label ${label}\``);
