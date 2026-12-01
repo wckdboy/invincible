@@ -6,7 +6,7 @@ import { isMarkProfile, joinOrder, readMarkProfile, snapColor } from "@invincibl
 import { assignGlass, backfillGlass, type Glass, glassOf, glassProfile, type GlassProfile, isGlassProfile, readGlassProfile } from "@invincible/core/glass";
 import { z } from "zod";
 import {
-  TEAM_PRIMARY, TEAM_LIMITS, TEAM_OUTSIDE, TEAM_OWNER, type MadeOfWords, type OutsideRoom, type OutsideWords, madeOfRoom, outsideMark, outsideWords, AgentId, AgentInput, TeamRecruitInput, TeamRoomInput, TeamPostInput, TeamSayInput, TeamTaskChanges, TeamTaskInput, TeamTaskRecord, type TeamTrailEntry, TeamWorkspace,
+  TEAM_PRIMARY, TEAM_LIMITS, TEAM_OUTSIDE, TEAM_OWNER, type MadeOfWords, type OutsideRoom, type OutsideWords, madeOfRoom, outsideMark, outsideWords, shownIn, AgentId, AgentInput, TeamRecruitInput, TeamRoomInput, TeamPostInput, TeamSayInput, TeamTaskChanges, TeamTaskInput, TeamTaskRecord, type TeamTrailEntry, TeamWorkspace,
   type Agent, type TeamRoom, type TeamMessage, type TeamTask, type TeamDelivery, type TeamSnapshot, type TeamRoomView, type TeamWorkStatus, type TeamOverview,
   mergingOf, TeamMergeInput, TeamOutcomeInput, TeamOwnDailyInput, type TeamOutcomeStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamCheckpoint, type TeamSteer, heldModels, SENSITIVE_WORK,
 } from "../../core/src/team.ts";
@@ -43,8 +43,12 @@ export class TeamError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+/** Why work, or a reply, that you stopped ended. */
+export const STOPPED_BY_YOU = "Stopped by you.";
+/** Why a reply ended, where nothing more is said of it. */
+export const ENDED_UNSAID = "It ended before it had finished.";
 /** How work reads that you stopped, paused or declined: your word, which only you take back (TeamService.resumeOwn). */
-export const YOURS_STOPPED: ReadonlyMap<string, string> = new Map([["Stopped by you.", "You stopped it"], ["Paused by you.", "You paused it"], ["Declined by you.", "You declined it"]]);
+export const YOURS_STOPPED: ReadonlyMap<string, string> = new Map([[STOPPED_BY_YOU, "You stopped it"], ["Paused by you.", "You paused it"], ["Declined by you.", "You declined it"]]);
 /** How work a crash cut off reads: what it had done is yours to review before it runs again. */
 /** How a task the app that asked for it canceled is said to have ended, and why nobody takes it up again. */
 export const APP_CANCELED = "Canceled by the connected app that asked for it.";
@@ -1091,20 +1095,21 @@ export class TeamStore {
     this.db.query("INSERT INTO team_seen (key, at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET at = MAX(at, excluded.at)").run(key, this.now());
   }
   /** The team as the primary itself reads it: bounded, and without anyone's working notes. `room`: that room's latest words too. */
+  /** (It reads it in your conversations alone: of rooms and work, what is of your own words (shownIn).) */
   overview(room?: string): TeamOverview {
     const all = this.agents();
     const active = this.db.query<{ agent: string; status: TeamWorkStatus }, []>("SELECT agent,status FROM team_jobs WHERE status IN ('running','queued')").all();
     const state = (t: Agent): TeamOverview["workers"][number]["state"] =>
       active.some((job) => job.agent === t.id && job.status === "running") ? "working" : !t.enabled ? "paused" : t.turnsToday >= t.dailyTurns ? "allowance spent" : active.some((job) => job.agent === t.id) ? "queued" : "ready";
     const asked = room === undefined ? null : this.requireRoom(room);
+    if (asked && !shownIn(asked.outside, null)) throw new TeamError(403, OUTSIDE_STAYS);
     return {
       workers: all.map((t) => ({ id: t.id, name: t.name, role: t.role, harness: t.harness, job: clipped(t.instructions, OVERVIEW.job), madeBy: t.createdBy ?? TEAM_OWNER, state: state(t), turnsToday: t.turnsToday, dailyTurns: t.dailyTurns, repository: t.repository, workspace: Boolean(t.workspace) })),
-      rooms: this.openRooms().map(({ id, name, members, direct, paused, turnBudget }) => ({ id, name, members, direct, paused, turnBudget })),
+      rooms: this.openRooms().filter((one) => shownIn(one.outside, null)).map(({ id, name, members, direct, paused, turnBudget }) => ({ id, name, members, direct, paused, turnBudget })),
       ...(asked ? { room: {
         id: asked.id, name: asked.name, members: asked.members, direct: asked.direct, paused: asked.paused,
         messages: this.messages(asked.id, OVERVIEW.messages).map(({ speaker, speakerName, text, createdAt }) => ({ speaker, speakerName, text: clipped(text, OVERVIEW.message), createdAt })),
-        ...(asked.outside ? { outside: asked.outside.name } : {}),
-        tasks: this.tasks(asked.id).slice(0, 32).map(({ id, title, assignee, status, verified, app, through }) => ({ id, title, assignee, status, verified, ...(through === undefined ? {} : { through: true as const }), ...(app ? { app: { name: appName(app.name), approved: app.approved !== undefined } } : {}) })),
+        tasks: this.tasks(asked.id).filter((task) => shownIn(outsideWords(task), null)).slice(0, 32).map(({ id, title, assignee, status, verified }) => ({ id, title, assignee, status, verified })),
       } } : {}),
       spare: this.spare(all),
     };
@@ -1406,9 +1411,9 @@ export class TeamStore {
   pauseRoom(id: string, paused: boolean): TeamRoom { return this.putRoom({ ...this.requireRoom(id), paused, updatedAt: this.now() }); }
   enable(id: string, enabled: boolean): Agent { return this.putAgent({ ...this.requireAgent(id), enabled, updatedAt: this.now() }); }
   stopQueued(select: TeamSelection): void {
-    for (const job of this.queued()) if (matches(job, select)) this.finish(job.id, "stopped", "Stopped by you.");
+    for (const job of this.queued()) if (matches(job, select)) this.finish(job.id, "stopped", STOPPED_BY_YOU);
     // Its answers wait in rooms: an agent's or a task's stopping leaves them be.
-    if (!select.agent && !select.task) for (const answer of this.queuedAnswers()) if (!select.room || answer.room === select.room) this.finishAnswer(answer.id, "stopped", "Stopped by you.");
+    if (!select.agent && !select.task) for (const answer of this.queuedAnswers()) if (!select.room || answer.room === select.room) this.finishAnswer(answer.id, "stopped", STOPPED_BY_YOU);
     // A proposal you stop is declined: it never ran.
     for (const row of this.db.query<JobRow, []>("SELECT * FROM team_jobs WHERE status='proposed' ORDER BY seq").all()) if (matches(jobOf(row), select)) this.finish(row.id, "stopped", "Declined by you.");
   }

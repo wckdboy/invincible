@@ -1,4 +1,4 @@
-import { LOOK_LIMITS, type TeamTask } from "@invincible/core";
+import { LOOK_LIMITS, outsideWords, shownIn, type TeamTask } from "@invincible/core";
 import type { ChatStore } from "./chats.ts";
 import { fenced } from "./fence.ts";
 import { YOURS_STOPPED } from "./team-store.ts";
@@ -73,7 +73,8 @@ export function writeFirst(deps: WriteFirstDeps): number {
   let set = 0;
   for (const given of deps.chats.handoffsToTell()) {
     const task = deps.task(given.task);
-    if (!task || !deps.chats.summary(given.conversation)) {
+    const chat = deps.chats.summary(given.conversation);
+    if (!task || !chat || !shownIn(outsideWords(task), outsideWords(chat))) {
       deps.chats.handoffTold(given.conversation, given.task, "gone");
       continue;
     }

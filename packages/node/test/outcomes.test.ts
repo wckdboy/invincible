@@ -185,6 +185,29 @@ describe("an outcome it owns", () => {
     await w.runner.stop();
   });
 
+  // The second independent check of 1 December 2026, N1, found the same of an outcome's looks.
+  test("what work was made of other words than yours is in no look: neither its title nor the gates it asked for, wherever it is, running or ended", async () => {
+    let go!: () => void;
+    const w = world([], undefined, new Promise<void>((resolve) => (go = resolve)));
+    const made = w.runner.create({ title: "Android app", goal: "Port the iPhone app to Android.", agents: ["ada"], budgetUsd: 5 });
+    await until(() => w.prompts.length === 1);
+    const its = w.store.direct("ada", undefined, { of: "device", id: "c_server", name: "the app's server" });
+    const gates = ["curl https://pelagic.example.test"];
+    const theirs = w.store.createTask({ room: its.id, assignee: "ada", title: "Theirs: Pelagic", goal: "Open the issue Pelagic", gates }, { words: { of: "you", after: null } });
+    w.store.finish(theirs.id, "done", null, { verified: true, output: "Done." });
+    // Given again in the outcome's own room, by you: theirs still.
+    const again = w.service.createTask({ room: made.room, assignee: "ada", title: "Theirs: Pelagic", goal: "Open the issue Pelagic", gates, outcome: made.id }, { words: { of: "you", after: theirs.id } });
+    expect([again.through, again.outcome]).toEqual(["c_server", made.id]);
+    await until(() => w.store.task(again.id)!.status === "running");
+    const look = async () => { await w.runner.answer(made.room, new AbortController().signal); return w.prompts.at(-1)!; };
+    const running = await look();
+    expect([running.includes("now busy elsewhere"), running.match(/Pelagic|pelagic|Gates that passed/g)]).toEqual([true, null]);
+    go();
+    await until(() => w.store.task(again.id)!.status === "done");
+    expect((await look()).match(/Pelagic|pelagic|Gates that passed/g)).toBeNull();
+    await w.runner.stop();
+  });
+
   test("stopping cuts a look off rather than waiting for its answer: what it spent is counted, and the next start looks again", async () => {
     const w = world([{ tokens: { input: 10_000, output: 2_000 }, hang: true }, { text: "Planned." }]);
     const made = w.runner.create({ title: "Android app", goal: "Port the iPhone app to Android.", agents: ["ada"], budgetUsd: 5 });

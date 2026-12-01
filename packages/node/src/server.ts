@@ -13,7 +13,7 @@ import {
   askShown,
   ANSWER_SCOPES,
   type TeamGivenView,
-  type TeamSnapshot,
+  type TeamDelivery, type TeamRoomView, type TeamSnapshot,
   plainLine,
   holdsScope,
   type RouteScope,
@@ -261,7 +261,7 @@ import type { DoctorOptions, DoctorRun } from "./doctor-facts.ts";
 import { NotifyError, type NotifyService } from "./notify.ts";
 import { TeamService, TeamError } from "./team.ts";
 import { stoppedThenLeased } from "./team-lease.ts";
-import type { TaskWords, TeamAsker, TeamStore } from "./team-store.ts";
+import { ENDED_UNSAID, STOPPED_BY_YOU, type TaskWords, type TeamAsker, type TeamStore } from "./team-store.ts";
 import { FOLLOW_SECONDS, followArgv, type FollowedRun, primaryInRoom, harnessReadiness, newestFiles, quote, TEAM_COMMAND_SECONDS, teamRuntime, withGateway } from "@invincible/agents";
 import { APPLE_PUSH, APPLE_PUSH_SECRET, appleProviderToken, storedApplePushKey } from "./apns-send.ts";
 import { inputRefused, type MacScreen, ScreenError, screenDid } from "./mac-screen.ts";
@@ -278,7 +278,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync as fileExists, readFileSync as readFile } from "node:fs";
 import { dirname as dirOf, resolve as resolvePath } from "node:path";
 import { fileURLToPath as pathOfUrl } from "node:url";
-import { APP_ASKS, APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appName, connectedApp, goesBack, type OutsideRoom, type OutsideWords, outsideMark, outsideWords, appGiver, appOfCaller, fitLedger, grantOfArm, type TeamTask as AskedTask, whyAlone } from "@invincible/core";
+import { APP_ASKS, APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appName, connectedApp, goesBack, type OutsideRoom, type OutsideWords, outsideWords, shownIn, appGiver, appOfCaller, fitLedger, grantOfArm, type TeamTask as AskedTask, whyAlone } from "@invincible/core";
 import { AuthServer, type Grant as AppGrant } from "./auth-server.ts";
 import { APP_RESOURCE, AppError, Apps, appTaskUnrun, servesApps } from "./apps.ts";
 import { appTools } from "./app-tools.ts";
@@ -1451,13 +1451,36 @@ export function createApp(ctx: AppContext) {
   }
   /** Whether a chat, or a room, is there for this device: any of yours; only those begun on it, where others speak through it. */
   const itsChat = (kept: { through?: string }, p: Principal): boolean => !spokenThrough(p) || kept.through === p.device;
-  const isItsRoom = (room: Pick<TeamRoom, "outside">, p: Principal): boolean => !spokenThrough(p) || outsideMark(room.outside) === outsideMark(whoseWords(p));
-  /** Your agents by what they are, and its own rooms and work with them: what a device others speak through is shown of the team. */
-  function itsTeam(p: Principal): TeamSnapshot {
+  const isItsRoom = (room: Pick<TeamRoom, "outside">, p: Principal): boolean => !spokenThrough(p) || shownIn(room.outside, whoseWords(p));
+  /** Whether what this node says of how work or a reply went, and what its agent said of work not answered, is told such words: on your word about them. */
+  const toldHow = (words: OutsideWords | null): boolean => words === null || byYourWord(words);
+  /** What an agent said of a task, and why it ended, as such words read them: its agent's own, and no more but on your word (TeamGivenView). */
+  function saidOf(task: TeamTask, words: OutsideWords | null): Pick<TeamTask, "error" | "output"> {
+    const told = task.record?.said === "agent" || toldHow(words);
+    return { error: told ? task.error : null, output: told ? redact(task.output).slice(0, 8_000) : "" };
+  }
+  /** Its work in its own rooms, each as it reads what it gave (teamGiven) and nothing more of it; and how the replies there stand. */
+  const itsTasks = (tasks: readonly TeamTask[], words: OutsideWords): TeamTask[] =>
+    tasks
+      .filter((task) => shownIn(outsideWords(task), words))
+      .map((task) => ({
+        id: task.id, room: task.room, assignee: task.assignee, title: task.title, goal: "", dependsOn: [], gates: [],
+        ...(task.budgetUsd === undefined ? {} : { budgetUsd: task.budgetUsd }),
+        status: task.status, verified: task.verified, progress: "", ...saidOf(task, words), chainId: "", createdAt: task.createdAt, updatedAt: task.updatedAt,
+      }));
+  const itsReplies = (replies: readonly TeamDelivery[], words: OutsideWords): TeamDelivery[] => replies.map((one) => ({ ...one, error: toldHow(words) ? one.error : null }));
+  /** Your agents by who they are, and its own rooms and work with them: what a device others speak through is shown of the team. */
+  function itsTeam(words: OutsideWords): TeamSnapshot {
     const all = teamOf().snapshot();
-    const rooms = new Set(all.rooms.filter((room) => isItsRoom(room, p)).map((room) => room.id));
+    const rooms = all.rooms.filter((room) => shownIn(room.outside, words));
+    const there = new Set(rooms.map((room) => room.id));
     const agents = all.agents.map((agent) => ({ ...agent, instructions: "", memory: "", keys: [], workspace: null }));
-    return { agents, rooms: all.rooms.filter((room) => rooms.has(room.id)), tasks: all.tasks.filter((task) => task.through === p.device), deliveries: all.deliveries.filter((one) => rooms.has(one.room)) };
+    return { agents, rooms, tasks: itsTasks(all.tasks.filter((task) => there.has(task.room)), words), deliveries: itsReplies(all.deliveries.filter((one) => there.has(one.room)), words) };
+  }
+  /** A room of its own. */
+  function itsRoomView(id: string, words: OutsideWords): TeamRoomView {
+    const view = teamOf().room(id);
+    return { ...view, tasks: itsTasks(view.tasks, words), deliveries: itsReplies(view.deliveries, words) };
   }
   function itsRoom(id: string, p: Principal): void {
     const room = teamOf().store.room(id);
@@ -2802,8 +2825,10 @@ export function createApp(ctx: AppContext) {
         heartbeat = setInterval(() => write(": keep-alive\n\n"), LIVE_BEAT_MS);
         req.signal.addEventListener("abort", close);
         letGo = holdOpen(repliesOpen, p.device, close);
+        // (Why one ended is this node's to say: to such words, only that it did, but on your word, or that it was stopped there.)
+        const told = toldHow(spokenThrough(p) ? whoseWords(p) : null);
         const stop = teamOf().watchReplies(room, message, (event) => {
-          write(`data: ${JSON.stringify(event)}\n\n`);
+          write(`data: ${JSON.stringify(event.type === "ended" && !told && event.why !== STOPPED_BY_YOU ? { ...event, why: ENDED_UNSAID } : event)}\n\n`);
           if (event.type === "done") close();
         });
         if (open) leave = stop;
@@ -4005,7 +4030,7 @@ export function createApp(ctx: AppContext) {
       // An agent on the roster's engineer models works with its own tools, as was measured (team-runtime toolsLoop).
       toolsLoop: true,
       files: (refs) => filesFor(refs, ctx.uploads),
-      dependencies: (task) => task.dependsOn.map((id) => ctx.team!.store.task(id)).filter((t): t is NonNullable<typeof t> => !!t && t.status === "done" && t.verified).map(({ id, title, output }) => ({ id, title, output })),
+      dependencies: (task) => task.dependsOn.map((id) => ctx.team!.store.task(id)).filter((t): t is NonNullable<typeof t> => !!t && t.status === "done" && t.verified && shownIn(outsideWords(t), outsideWords(task))).map(({ id, title, output }) => ({ id, title, output })),
       stopWorker: stopTeamWorker,
       // An agent's eyes: the roster's first `eyes` model on a provider this VM's gateway token covers (a task's token
       // covers the providers with a key when it starts). The VM itself asks it, through the gateway.
@@ -4098,7 +4123,7 @@ export function createApp(ctx: AppContext) {
       checkpoint: (task, point) => teamOf().store.keepCheckpoint(task.id, point),
       story: (room) => teamOf().story(room),
       keepStory: (room, text, through) => teamOf().keepStory(room, text, through),
-      search: (id, query) => teamOf().search(id, query),
+      search: (id, query, here) => teamOf().search(id, query, here),
       // Your tripwires: each command of an agent's task on the primary's own runner, and each gate, held to them as the mind
       // holds them now; each trip a line in the ledger under its VM's run.
       rules: rulesInForce,
@@ -4159,6 +4184,7 @@ export function createApp(ctx: AppContext) {
         return (task && ctx.a2aServer?.mayStart(task)) ?? null;
       },
       throughName,
+      given: byYourWord,
       onTaskEnded: (task) => {
       if (task.outcome) outcomes.nudge();
       // A fix to a pull request that ended verified is offered to you as a push onto its branch, as its agent's (ci-back.ts).
@@ -4269,7 +4295,7 @@ export function createApp(ctx: AppContext) {
       const tasks = ctx.team.store.asked(appGiver(grant.id), 0).tasks.filter((t) => !input.task || t.id === input.task);
       return { tasks: tasks.map(askedView), agents: grant.agents };
     },
-    team: (_input, p) => { ownerOnly(p); return spokenThrough(p) ? itsTeam(p) : teamOf().snapshot(); },
+    team: (_input, p) => { ownerOnly(p); return spokenThrough(p) ? itsTeam(whoseWords(p)!) : teamOf().snapshot(); },
     saveAgent: (input, p) => {
       ownerOnly(p);
       // A key it may use (PLAN #17) is one it can be given: in the vault, pinned to an https address, nobody else's purpose.
@@ -4281,7 +4307,7 @@ export function createApp(ctx: AppContext) {
     },
     saveTeamRoom: (input, p) => { ownerOnly(p); return { room: teamOf().saveRoom(input) }; },
     directAgent: (input, p) => { ownerOnly(p); const words = whoseWords(p); return { room: teamOf().direct(input.id, words ? outsideRoom(words) : undefined) }; },
-    teamRoom: (input, p) => { ownerOnly(p); itsRoom(input.id, p); return teamOf().room(input.id); },
+    teamRoom: (input, p) => { ownerOnly(p); itsRoom(input.id, p); return spokenThrough(p) ? itsRoomView(input.id, whoseWords(p)!) : teamOf().room(input.id); },
     teamTrail: (input, p) => { ownerOnly(p); return teamOf().trail(input.task, input.after ?? 0); },
     // The steps another task can start from (PLAN #15): yours to read, as its trail is.
     teamSteps: (input, p) => { ownerOnly(p); return { steps: teamOf().store.checkpoints(input.task) }; },
@@ -4505,9 +4531,7 @@ export function createApp(ctx: AppContext) {
       const tasks = ctx.teamDevices.given(p.device).flatMap(({ task: id, at }): TeamGivenView[] => {
         const task = input.task === undefined || input.task === id ? store.task(id) : null;
         // (What its agent said, and nothing this node says of how it went, unless your word gives those words what is your agents'.)
-        const words = whoseWords(p);
-        const told = task?.record?.said === "agent" || (words !== null && byYourWord(words));
-        return task ? [{ id, agent: store.agent(task.assignee)?.name ?? task.assignee, title: task.title, status: task.status, verified: task.verified, budgetUsd: task.budgetUsd ?? 0, givenAt: at, error: told ? task.error : null, output: told ? redact(task.output).slice(0, 8_000) : "" }] : [];
+        return task ? [{ id, agent: store.agent(task.assignee)?.name ?? task.assignee, title: task.title, status: task.status, verified: task.verified, budgetUsd: task.budgetUsd ?? 0, givenAt: at, ...saidOf(task, whoseWords(p)) }] : [];
       });
       return { tasks };
     },

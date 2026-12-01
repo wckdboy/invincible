@@ -61,7 +61,6 @@ const ALONE: Record<string, Record<string, [number, string]>> = {
     anew: [4, "both, of work going on in one"],
     madeOf: [7, "both, of a new task"],
     createTask: [6, "both, written with it"],
-    overview: [2, "both, as the primary is told of them"],
     resume: [1, "an app's answered work is taken up by its id alone, its app named; a device's is yours to take up as any"],
   },
   "team.ts": {
@@ -79,7 +78,6 @@ const ALONE: Record<string, Record<string, [number, string]>> = {
     whoseWords: [1, "the notion"],
     noticesAsRead: [1, "an app reads only its own calls' notices; an agent in your own hears them as yours, on your word"],
     itsChat: [1, "a chat is a device's, never an app's"],
-    itsTeam: [1, "the tasks that came through it, as a device is shown them"],
     archiveHidden: [1, "an app is shown ideas and teachings alone; any other's words all but your chats"],
     withdrawEndedApps: [2, "what an app has open goes as its access ends; a device's, by stopIts"],
     wordsEnded: [2, "the same, of words waiting to go to an outside agent"],

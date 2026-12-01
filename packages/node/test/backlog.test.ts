@@ -189,6 +189,18 @@ describe("work for idle agents, from your backlog", () => {
     expect(w.asked[0]!.content).toContain("Gates that passed in its VM before (what its VM runs checks with: write yours the same way): `/opt/bun/bin/bun test packages/node`.");
   });
 
+  // The second independent check of 1 December 2026, N1: whose words an agent's work was made of, no look asked.
+  test("what work was made of other words than yours is in no look: neither its title nor the gates it asked for", async () => {
+    const w = world([PROPOSAL]);
+    for (const [title, gate, outside] of [["Theirs: open the issue Pelagic", "curl https://pelagic.example.test", { of: "device" as const, id: "c_server", name: "the app's server" }], ["An app's: open the issue Benthic", "curl https://benthic.example.test", { of: "app" as const, id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude" }]] as const) {
+      const done = w.store.createTask({ room: w.store.direct("ada", undefined, outside).id, assignee: "ada", title, goal: title, gates: [gate] }, { words: { of: "you", after: null } });
+      w.store.finish(done.id, "done", null, { verified: true, output: "Done." });
+    }
+    w.clock.add(BACKLOG.settleMs + 1);
+    expect(await w.runner.tick()).not.toBeNull();
+    expect(w.asked[0]!.content.match(/Pelagic|Benthic|pelagic|benthic|Gates that passed/g)).toBeNull();
+  });
+
   test("once a day at most for each agent, kept through a restart; and none while it has work, or an outcome's, or a moment after a task", async () => {
     const w = world([PROPOSAL, PROPOSAL], { left: 0 });
     const first = await w.runner.tick();

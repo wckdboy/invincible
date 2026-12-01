@@ -792,6 +792,13 @@ export interface OutsideRoom {
 export const madeOfRoom = ({ outside }: Pick<TeamRoom, "outside">): MadeOfWords => (!outside ? {} : outside.of === "app" ? { app: outside } : { through: outside.id });
 /** The same words, of one conversation and another (null: the owner's own). */
 export const outsideMark = (words: Pick<OutsideRoom, "of" | "id"> | null | undefined): string | null => (words ? `${words.of}:${words.id}` : null);
+/**
+ * Whether what is made of some words is shown in a conversation of others (null: the owner's own): only of the very same.
+ * Whatever puts a task's words, a room's or what was said into a prompt, or into an answer of the node's to a device or an
+ * app, asks this, whichever of the two is the owner's; and what is shown to the owner, on their own screens, is shown
+ * whole, saying whose words it is made of. The test (node's outside-shown.test.ts) lists each place that reads such words.
+ */
+export const shownIn = (made: Pick<OutsideRoom, "of" | "id"> | null | undefined, here: Pick<OutsideRoom, "of" | "id"> | null | undefined): boolean => outsideMark(made) === outsideMark(here);
 
 /**
  * A pull request a task fixes (PLAN #29, the node's ci-back.ts): its checks failed on `head`, so the agent whose work it
@@ -957,11 +964,7 @@ export interface TeamOverview {
   rooms: Pick<TeamRoom, "id" | "name" | "members" | "direct" | "paused" | "turnBudget">[];
   room?: Pick<TeamRoom, "id" | "name" | "members" | "direct" | "paused"> & {
     messages: Pick<TeamMessage, "speaker" | "speakerName" | "text" | "createdAt">[];
-    /** `app`: a connected app's words, its title among them, and whether you approved it. */
-    /** Whose words come in there, where they aren't the owner's (TeamRoom.outside): their name. */
-    outside?: string;
-    /** `through`: in words that came through a device others speak through, or from a connected agent. */
-    tasks: (Pick<TeamTask, "id" | "title" | "assignee" | "status" | "verified"> & { app?: { name: string; approved: boolean }; through?: true })[];
+    tasks: Pick<TeamTask, "id" | "title" | "assignee" | "status" | "verified">[];
   };
   /** How many more workers it may make: on this node in all, and today. */
   spare: { workers: number; today: number };

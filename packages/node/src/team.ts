@@ -3,9 +3,9 @@ import {
   TEAM_OWNER, TEAM_PRIMARY, TEAM_LIMITS, capLabel, TeamControlInput, TeamRoomId, type TeamSayInput, AgentId, TeamSteerInput, type TeamSteer,
   type Agent, type AgentInput, type TeamRecruitInput, type TeamRoom, type TeamRoomInput, type TeamPostInput, type TeamWorkspace,
   type TeamMessage, type TeamTask, type TeamTaskChanges, type TeamTaskInput, type TeamTaskRecord, type TeamTrailEntry, type TeamSnapshot, type TeamRoomView, type TeamOverview, type TeamSeenInput,
-  type InterventionKind, type TeamWorkStatus, type OutsideRoom, type OutsideWords, outsideMark, outsideWords, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamMergeInput, type TeamReplyEvent,
+  type InterventionKind, type TeamWorkStatus, type OutsideRoom, type OutsideWords, outsideMark, outsideWords, shownIn, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamMergeInput, type TeamReplyEvent,
 } from "../../core/src/team.ts";
-import { APP_CANCELED, CUT_OFF, TeamStore, TeamError, teamInput, teamOutput, teamText, WITHDRAWN, YOURS_STOPPED, type TaskBy, type TaskWords, type TeamAnswer, type TeamAsker, type TeamJob, type TeamSelection } from "./team-store.ts";
+import { APP_CANCELED, CUT_OFF, ENDED_UNSAID, STOPPED_BY_YOU, TeamStore, TeamError, teamInput, teamOutput, teamText, WITHDRAWN, YOURS_STOPPED, type TaskBy, type TaskWords, type TeamAnswer, type TeamAsker, type TeamJob, type TeamSelection } from "./team-store.ts";
 
 import { TeamReplies } from "./team-replies.ts";
 
@@ -58,6 +58,8 @@ export interface TeamServiceOptions {
   /** A task whose answer goes back to an app begins, having run before, or been taken up once it was declined (`app.began`
    * says which): charged to that app's day, before it does. One that can't be isn't run. */
   ranAgain?(task: TeamTask): void;
+  /** Whether your word about such words gives them what is your agents' (allowTeam's `answers`), and so why an answer there couldn't be given. Absent: it doesn't. */
+  given?(words: OutsideWords): boolean;
   /** Whether a connected app's access still stands (its grant): nothing of its is started once it has ended. Absent: it does. */
   appStands?(grant: string): boolean;
 }
@@ -614,8 +616,8 @@ export class TeamService {
     let stopped = 0;
     for (const reply of this.store.repliesTo(room, message)) {
       if (reply.status !== "queued" && reply.status !== "running") continue;
-      this.cancel({ task: reply.id }, "stopped", "Stopped by you.");
-      this.store.finish(reply.id, "stopped", "Stopped by you.");
+      this.cancel({ task: reply.id }, "stopped", STOPPED_BY_YOU);
+      this.store.finish(reply.id, "stopped", STOPPED_BY_YOU);
       stopped += 1;
     }
     if (stopped) { this.changed(); this.kick(); this.replies.tell(); }
@@ -623,9 +625,9 @@ export class TeamService {
   }
   /** Its workers as the primary itself reads them. */
   overview(room?: string): TeamOverview { return this.store.overview(room); }
-  /** What was said in the conversations an agent is part of (its own with you and other agents included) that holds every word of `query`. */
-  search(agent: string, query: string): { room: string; speaker: string; speakerName: string; text: string; at: string }[] {
-    const rooms = this.store.rooms().filter((room) => room.members.includes(agent)).map((room) => room.id);
+  /** What was said in the conversations an agent is part of (its own with you and other agents included) that holds every word of `query`: in those of the words it is asked in (`here`; null: yours). */
+  search(agent: string, query: string, here: OutsideWords | null = null): { room: string; speaker: string; speakerName: string; text: string; at: string }[] {
+    const rooms = this.store.rooms().filter((room) => room.members.includes(agent) && shownIn(room.outside, here)).map((room) => room.id);
     return this.store.searchMessages(rooms, query).map(({ room, speaker, speakerName, text, createdAt }) => ({ room, speaker, speakerName, text: text.length > 600 ? `${text.slice(0, 599)}…` : text, at: new Date(createdAt).toISOString() }));
   }
   /** A conversation of words that aren't yours is that one's own: whose it is, as it is named. */
@@ -802,8 +804,8 @@ export class TeamService {
       if (input.room) this.store.pauseRoom(input.room, true);
       if (input.agent) this.store.enable(input.agent, false);
       const state = input.action === "pause" ? "interrupted" : "stopped";
-      this.cancel(select, state, input.action === "pause" ? "Paused by you." : "Stopped by you.");
-      this.store.holdRestarts(select, state, input.action === "pause" ? "Paused by you." : "Stopped by you.");
+      this.cancel(select, state, input.action === "pause" ? "Paused by you." : STOPPED_BY_YOU);
+      this.store.holdRestarts(select, state, input.action === "pause" ? "Paused by you." : STOPPED_BY_YOU);
       if (input.action === "stop" || input.task) this.store.stopQueued(select);
     }
     this.changed(); this.kick();
@@ -951,7 +953,9 @@ export class TeamService {
       if (!this.running || this.store.answer(answer.id)?.status !== "running") return;
       const why = (controller.signal.aborted ? String((controller.signal.reason as Error)?.message ?? controller.signal.reason) : String((error as Error)?.message ?? error)).trim() || "no reason was given";
       try {
-        this.store.answered(answer.id, `I couldn't answer: ${why}`, why);
+        // (Why is this node's to say: in words that aren't yours, on your word about them.)
+        const words = this.store.outsideOfChain(answer.chainId);
+        this.store.answered(answer.id, words && this.options.given?.(words) !== true ? "I couldn't answer." : `I couldn't answer: ${why}`, why);
       } catch {
         this.store.finishAnswer(answer.id, "failed", why);
       }
@@ -982,7 +986,7 @@ export class TeamService {
       if (active.timer) clearTimeout(active.timer);
       this.active.delete(job.agent);
       // (A reply that was posted has ended already; one that wasn't ends here, however it did.)
-      if (this.running && job.kind === "delivery") this.replies.ended(job.id, { why: this.store.replyError(job.id) ?? "It ended before it had finished." });
+      if (this.running && job.kind === "delivery") this.replies.ended(job.id, { why: this.store.replyError(job.id) ?? ENDED_UNSAID });
       if (this.running) { this.changed(); this.kick(); }
       // (After a bounded shutdown the store is closed: nobody is told, as no observer is.)
       if (this.running && job.kind === "task") {

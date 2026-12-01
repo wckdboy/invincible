@@ -365,15 +365,14 @@ describe("N3: an app's words nobody said yes to aren't the primary's to start, w
     expect(w.store.trail(made.id, 0).entries.map((line) => line.text)).toEqual([expect.stringMatching(YOURS)]);
   });
 
-  test("what the primary reads of a room says which of its work is an app's", () => {
+  test("what the primary reads of a room is the owner's own work there, and none of an app's, whatever came of it", () => {
     const w = world();
     const task = w.ask();
-    const room = w.store.overview(task.room).room!;
-    expect(room.tasks).toEqual([expect.objectContaining({ id: task.id, app: { name: "“Claude”", approved: false } })]);
+    expect(w.store.overview(task.room).room!.tasks).toEqual([]);
     w.team.control({ task: task.id, action: "approve", app: APP.id });
-    expect(w.store.overview(task.room).room!.tasks[0]).toMatchObject({ app: { name: "“Claude”", approved: true } });
-    w.team.createTask({ room: "workshop", assignee: "ada", title: "Yours", goal: "Yours." }, { words: { of: "you", after: null } });
-    expect("app" in w.store.overview("workshop").room!.tasks[0]!).toBe(false);
+    expect(w.store.overview(task.room).room!.tasks).toEqual([]);
+    const yours = w.team.createTask({ room: task.room, assignee: "ada", title: "Yours", goal: "Yours." }, { words: { of: "you", after: null } });
+    expect(w.store.overview(task.room).room!.tasks).toEqual([{ id: yours.id, title: "Yours", assignee: "ada", status: "queued", verified: false }]);
   });
 });
 

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { desktopArgv, desktopBriefing, hardwareBriefing, LOOKING } from "./desktop-command.ts";
-import { addUsage, type AttachmentRef, type ClientCall, goesBack, type OutsideWords, outsideWords, TEAM_OUTSIDE, costOf, mergeSpend, OWN_SIGN_IN_TALLY, type NamedRule, type RunEvidence, type Prices, type ChatMessage, type ExecResult, TEAM_PRIMARY, TEAM_LIMITS, TEAM_OWNER, type Agent, type TeamMessage, type TeamOverview, TeamRecruitInput, type TeamRoom, type TeamTask, type TeamTaskChanges, TeamTaskInput, type TeamTaskRecord, type TeamTaskPlan, type TeamTaskRouting, type TeamTrailEntry, type TeamCheckpoint, type TeamHarness, type TeamKeyGrant, type Usage, type UsageLine, beginFor, briefCarriesCommand, roundKey, roundNotice, heldModels, looksToNeedAScreen, randomId, redact, redactedJson, SENSITIVE_WORK, taskKindOf, type SeatKind, seatKindOf, seatVendor, type TaskAccount, LEASE_FILE, VM_GATE_UID_FIRST, VM_GATE_UIDS, VM_GATES, VM_WORK, ownWorkOnly, ownWorkRefusal } from "@invincible/core";
+import { addUsage, type AttachmentRef, type ClientCall, goesBack, type OutsideWords, outsideWords, shownIn, TEAM_OUTSIDE, costOf, mergeSpend, OWN_SIGN_IN_TALLY, type NamedRule, type RunEvidence, type Prices, type ChatMessage, type ExecResult, TEAM_PRIMARY, TEAM_LIMITS, TEAM_OWNER, type Agent, type TeamMessage, type TeamOverview, TeamRecruitInput, type TeamRoom, type TeamTask, type TeamTaskChanges, TeamTaskInput, type TeamTaskRecord, type TeamTaskPlan, type TeamTaskRouting, type TeamTrailEntry, type TeamCheckpoint, type TeamHarness, type TeamKeyGrant, type Usage, type UsageLine, beginFor, briefCarriesCommand, roundKey, roundNotice, heldModels, looksToNeedAScreen, randomId, redact, redactedJson, SENSITIVE_WORK, taskKindOf, type SeatKind, seatKindOf, seatVendor, type TaskAccount, LEASE_FILE, VM_GATE_UID_FIRST, VM_GATE_UIDS, VM_GATES, VM_WORK, ownWorkOnly, ownWorkRefusal } from "@invincible/core";
 import { driverFor, OWN_SIGN_IN, agentModelName, type AgentDriver, type AgentModel, type FollowedRun } from "./harnesses.ts";
 import { HANDED_MARGIN_SECONDS, handedCommand, handedEndCommand } from "./handed-process.ts";
 import { seatVmClearCommand } from "./agent-process.ts";
@@ -292,8 +292,8 @@ export interface TeamRuntimeDeps {
   story?(room: string): { text: string; through: string } | null;
   /** Keeps a room's story told anew (TeamStore.keepStory). Absent: a conversation is only ever its latest part. */
   keepStory?(room: string, text: string, through: string): void;
-  /** What was said in the conversations this agent is part of that holds every word of `query` (TeamService.search). */
-  search?(agent: string, query: string): { room: string; speaker: string; speakerName: string; text: string; at: string }[];
+  /** What was said in the conversations this agent is part of, of these words (null: the owner's), that holds every word of `query` (TeamService.search). */
+  search?(agent: string, query: string, here: OutsideWords | null): { room: string; speaker: string; speakerName: string; text: string; at: string }[];
   dependencies(task: TeamTask): { id: string; title: string; output: string }[];
   stopWorker(agent: Agent): Promise<void>;
   /**
@@ -1054,7 +1054,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         delegate_task: `Propose a bounded engineering task for a room member (yourself included): a concrete title, the goal, existing task dependencies and executable completion gates. With a budget (budgetUsd) of at most $${TEAM_LIMITS.ownTaskUsd} that fits what is left of the owner's, your agent approves it itself and it runs in that member's VM at once; with none, or more, the owner sees it as a card and approves it with one tap, and it runs only then. Either way it needs independent review before done. When the owner asks you for work, propose it this way rather than only describing it.`,
         recruit_agent: "Make a new persistent agent within your agent when this work needs a lasting job that no existing agent fits: a handle, a one-word name and its job in your words. It joins this room (in a direct conversation, write to it with message_agent instead), starts with the standard daily allowance and your agent's own harness, and what it does here spends this conversation's budget. A repository is the owner's to give it. Only a few may be made in a day: work with a fitting agent before making another.",
         workspace_exec: "Run a shell command in your own persistent VM. You cannot choose another VM. Long engineering work belongs in delegate_task, which includes completion gates and review.",
-        search_conversations: "Search everything said in the conversations you are part of, including what is older than you were shown: the messages that hold every word of the query, latest first, with the room, who said it and when. Use it before saying you don't know what was decided.",
+        search_conversations: "Search everything said in the conversations you are part of (the owner's and yours; where words that aren't the owner's come in, those alone), including what is older than you were shown: the messages that hold every word of the query, latest first, with the room, who said it and when. Use it before saying you don't know what was decided.",
       };
       // In a conversation of words that aren't the owner's, nothing it does outlives it in the agent: no command in its VM (a
       // line in a profile there runs in its next task, which holds your keys), no note of its own, and no agent made. And what
@@ -1082,7 +1082,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
               value = await ctx.delegate(schema.delegate_task.parse(call.input));
             } else if (call.name === "search_conversations") {
               const input = schema.search_conversations.parse(call.input);
-              value = { found: deps.search?.(agent.id, input.query) ?? [] };
+              value = { found: deps.search?.(agent.id, input.query, outside) ?? [] };
             } else if (call.name === "recruit_agent") {
               const made = ctx.recruit(schema.recruit_agent.parse(call.input));
               value = { made: made.id, name: made.name, role: made.role, joined: room.direct || room.outside ? null : room.id };
@@ -1112,7 +1112,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       const table = seated.map(({ id, name, role, harness, job, madeBy, repository, workspace }) => ({ id, name, role, harness, job, ...(madeBy === TEAM_OWNER ? {} : { madeBy }), ...(repository ? { repository } : {}), workspace }));
       const now = {
         ...(seated.length ? { agents: seated.map(({ id, state }) => ({ id, state })) } : {}),
-        yourWork: (deps.work?.(agent.id) ?? []).slice(0, 8).map(({ id, title, room: where, status, verified, updatedAt }) => ({ id, title, room: where, status, verified, at: new Date(updatedAt).toISOString() })),
+        yourWork: (deps.work?.(agent.id) ?? []).filter((task) => shownIn(outsideWords(task), outside)).slice(0, 8).map(({ id, title, room: where, status, verified, updatedAt }) => ({ id, title, room: where, status, verified, at: new Date(updatedAt).toISOString() })),
       };
       const context = [
         `You are ${agent.name} (${agent.id}), one of the owner's agents, with a lasting job of your own. The primary leads the work for the owner: it is in every room, and what it asks of you is the team's work, to take up and to answer it on in the room. None of you is beneath another: the one best suited to a task takes it, and evidence decides. Say plainly what you did, what you found and what you could not do. Do not impersonate the owner or another agent. You can talk with the owner and the other agents, initiate useful coordination without mentions, delegate tasks, and make a new agent when the work needs a lasting job none of you fits. ${heldModels(agent) ? "You are in sensitive mode: every model call of your work goes to your own models alone, and nothing of yours goes into the memory every agent shares. Use recall to read it; keep what you learn in your own notes." : "Use recall and remember for the memory you all share; preserve useful lessons for every agent."} Your own notes are working context. ${brief(agent) ?? `Your instructions from the owner: ${agent.instructions || "Help the owner and coordinate useful work."}`}`,

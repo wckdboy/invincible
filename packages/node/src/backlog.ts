@@ -1,4 +1,4 @@
-import { capLabel, type ExecResult, heldModels, type NodeIdentity, redact, TEAM_PRIMARY, TEAM_LIMITS, type Agent, type TeamTask } from "@invincible/core";
+import { capLabel, type ExecResult, heldModels, type NodeIdentity, outsideWords, redact, shownIn, TEAM_PRIMARY, TEAM_LIMITS, type Agent, type TeamTask } from "@invincible/core";
 import { HELD_GIT, quote } from "@invincible/agents";
 import { chat, STEP_EFFORT } from "@invincible/models";
 import type { LedgerStore } from "@invincible/ledger";
@@ -226,7 +226,8 @@ export class BacklogRunner {
       this.o.log(`backlog: ${agent.id}'s repository has no plan to read (${PLANS.join(", ")}) and no open issue`);
       return null;
     }
-    const mine = this.o.store.tasks().filter((t) => t.assignee === agent.id).sort((a, b) => b.updatedAt - a.updatedAt);
+    // (Of your own words alone: what another's were made of is in no look of yours, nor the gates they asked for.)
+    const mine = this.o.store.tasks().filter((t) => t.assignee === agent.id && shownIn(outsideWords(t), null)).sort((a, b) => b.updatedAt - a.updatedAt);
     // (One it withdrew was never yours to decline.)
     const declined = mine.filter((t) => t.proposedBy === TEAM_PRIMARY && t.status === "stopped" && !t.error?.startsWith(WITHDRAWN)).map((t) => t.title).slice(0, BACKLOG.recent);
     // What its VM runs gates with, from the gates its verified tasks passed there (an outcome's looks are told the same):

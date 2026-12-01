@@ -1,4 +1,4 @@
-import { addUsage, costOf, dueRun, northStar, parseSchedule, type Prices, redact, type TeamOutcome, type TeamOutcomeControlInput, type TeamOutcomeInput, type TeamTask, type Usage, type UsageLine, usdLabel } from "@invincible/core";
+import { addUsage, costOf, dueRun, northStar, outsideWords, parseSchedule, type Prices, redact, shownIn, type TeamOutcome, type TeamOutcomeControlInput, type TeamOutcomeInput, type TeamTask, type Usage, type UsageLine, usdLabel } from "@invincible/core";
 import type { ChatTools, ToolCall } from "@invincible/models";
 import { chat } from "@invincible/models";
 import type { LedgerStore } from "@invincible/ledger";
@@ -303,10 +303,11 @@ export class OutcomeRunner {
     const busy = new Map(this.o.service().activeWork().map((w) => [w.agent, w]));
     // What each agent's VM is known to run gates with: those its verified tasks passed there, newest first (evidence,
     // where a gate written blind named a command its VM doesn't have, and no work could ever pass it).
-    const all = this.o.store.tasks();
+    const yoursAlone = (t: TeamTask) => shownIn(outsideWords(t), null);
+    const all = this.o.store.tasks().filter(yoursAlone);
     const agents = outcome.agents.map((id) => {
       const k = team.agents.find((t) => t.id === id);
-      const running = this.o.store.tasks(outcome.room).find((t) => t.assignee === id && t.status === "running");
+      const running = this.o.store.tasks(outcome.room).find((t) => t.assignee === id && t.status === "running" && yoursAlone(t));
       // One you paused is paused, never free: nothing it gives waits behind your pause (TeamService.whyYours).
       const state = k?.enabled === false ? "paused by the owner: give it nothing" : busy.has(id) ? (running ? `working on "${running.title}"` : "busy elsewhere") : "free";
       const passed = [...new Set(all.filter((t) => t.assignee === id && t.status === "done" && t.verified).sort((a, b) => b.updatedAt - a.updatedAt).flatMap((t) => t.gates))].slice(0, PASSED_GATES);
@@ -318,7 +319,7 @@ export class OutcomeRunner {
     });
     const tasks = this.o.store
       .tasks(outcome.room)
-      .filter((t) => t.outcome === outcome.id)
+      .filter((t) => t.outcome === outcome.id && yoursAlone(t))
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, 30)
       .map((t) => `- ${t.id} · @${t.assignee} · ${t.status}${t.status === "done" ? (t.verified ? " and verified" : "") : ""}${t.budgetUsd ? ` · budget ${usdLabel(t.budgetUsd)}` : ""} · "${t.title}"${account(t)}`);

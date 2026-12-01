@@ -47,6 +47,15 @@ describe("6b: what it writes first, and how often", () => {
     expect(chats.handoffsToTell()).toEqual([]);
   });
 
+  test("what a task of other words than the chat's came to isn't told there (the second check of 1 December 2026, N1)", () => {
+    const now = Date.UTC(2026, 11, 1, 12);
+    const chats = new ChatStore(":memory:", () => now);
+    const id = chats.create({ title: "c", project: null, role: "planner" }).id;
+    chats.handoff(id, "t1", { by: PHONE, zone: "UTC" });
+    expect(writeFirst({ chats, task: () => task({ through: "c_server", output: "Open the issue Pelagic." }) })).toBe(0);
+    expect([chats.handoffsToTell(), chats.looksWaiting(id)]).toEqual([[], []]);
+  });
+
   test("G-W11: a failed task's words are cut to 200 characters", () => {
     const now = Date.UTC(2026, 10, 27, 12);
     const chats = new ChatStore(":memory:", () => now);
