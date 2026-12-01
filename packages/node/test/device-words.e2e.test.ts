@@ -373,8 +373,12 @@ describe("through a device others speak through", () => {
 
   test("a task given there, or by an agent you connected, says so, and what follows from it does too", async () => {
     const given = (await server.api<{ task: TeamTask }>("giveTeamTask", { goal: "Sort the notes", agent: "ada" })).task;
-    const { token } = await admin<{ token: string }>("mintArm", { label: "threads", scopes: ["mind:read", "team"] });
+    // (An agent you connected has work done in a repository only where it reads it itself: connect.)
+    const minted = async (scopes: string[]) => (await admin<{ token: string }>("mintArm", { label: "threads", scopes })).token;
     const route = routes.giveTeamTask;
+    const bare = await fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { authorization: `Bearer ${await minted(["mind:read", "team"])}`, "content-type": "application/json" }, body: JSON.stringify({ goal: "Sort them again", agent: "grace" }) });
+    expect([bare.status, ((await bare.json()) as { error: string }).error]).toEqual([403, expect.stringMatching(/^Grace holds a repository of the owner's, .* the agent threads/)]);
+    const token = await minted(["mind:read", "connect", "team"]);
     const byArm = (await (await fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ goal: "Sort them again", agent: "grace" }) })).json()) as { task: TeamTask };
     const mine = (await phone.api<{ task: TeamTask }>("giveTeamTask", { goal: "Sort mine", agent: "ada" })).task;
     expect([given.through, byArm.task.through, mine.through]).toEqual([server.id, "arm:threads", undefined]);
@@ -454,10 +458,10 @@ describe("what your agents use in an answer there is your word, and off until yo
     };
     const other = await pair("a kitchen server", []);
     expect(await run("grant", other.id, "answers")).toEqual([1, `invincible: what your agents use in an answer there goes with team: invincible grant ${other.id} team answers`]);
-    expect(await run("grant", other.id, "team", "answers")).toEqual([0, "a kitchen server may now: team; what your agents answer there uses their memory, connections and computers"]);
-    expect(await run("grant", other.id, "team")).toEqual([0, "a kitchen server may now: team; what your agents answer there uses their memory, connections and computers"]);
+    expect(await run("grant", other.id, "team", "answers")).toEqual([0, "a kitchen server may now: team; what your agents answer there uses their memory and connections, and the work given there may be done in the repositories they hold and is read back there"]);
+    expect(await run("grant", other.id, "team")).toEqual([0, "a kitchen server may now: team; what your agents answer there uses their memory and connections, and the work given there may be done in the repositories they hold and is read back there"]);
     expect(await run("ungrant", other.id, "answers")).toEqual([0, "a kitchen server may now: team"]);
-    expect(await run("grant", other.id, "answers")).toEqual([0, "a kitchen server may now: team; what your agents answer there uses their memory, connections and computers"]);
+    expect(await run("grant", other.id, "answers")).toEqual([0, "a kitchen server may now: team; what your agents answer there uses their memory and connections, and the work given there may be done in the repositories they hold and is read back there"]);
     expect(await run("ungrant", other.id, "team")).toEqual([0, "a kitchen server may now: nothing"]);
   }, 30_000);
 

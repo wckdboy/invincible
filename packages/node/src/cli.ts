@@ -1102,7 +1102,7 @@ Next:
         );
         const pending = pairings.find((p) => p.invite === created.id);
         if (pending) {
-          console.log(`\n  ${bold(pending.name)} (${pending.kind}) wants to join${pending.team ? `, as a device others speak through: it talks to your agents and gives them work, through this node alone, and nothing else` : ""}.\n  Code: ${bold(pending.sas)}\n`);
+          console.log(`\n  ${bold(pending.name)} (${pending.kind}) wants to join${pending.team ? `, as a device others speak through: it talks to your agents and gives work to those that hold no repository, through this node alone, and nothing else` : ""}.\n  Code: ${bold(pending.sas)}\n`);
           if (confirm("Does the new device show exactly this code?")) {
             await admin.call("approvePairing", { invite: pending.invite, device: pending.device });
             console.log("Approved. Welcome to the fleet.");
@@ -1183,7 +1183,7 @@ Next:
       }
       const scopes = command === "grant" ? [...new Set([...target.scopes, ...named])] : target.scopes.filter((scope) => !named.includes(scope));
       if (named.length) await admin.call("setDeviceScopes", { device: target.id, scopes });
-      console.log(`${target.name} may now: ${[...scopes, ...(team ? [TEAM_SCOPE] : [])].join(", ") || "nothing"}${answers ? "; what your agents answer there uses their memory, connections and computers" : ""}`);
+      console.log(`${target.name} may now: ${[...scopes, ...(team ? [TEAM_SCOPE] : [])].join(", ") || "nothing"}${answers ? "; what your agents answer there uses their memory and connections, and the work given there may be done in the repositories they hold and is read back there" : ""}`);
       return;
     }
 

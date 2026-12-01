@@ -172,7 +172,7 @@ function clientRow(ctx: Ctx, fleet: FleetView, d: DeviceView): HTMLElement {
     lead: /iPhone|Android|iPad/.test(d.name) ? "phone" : "laptop",
     title: h("span", { class: "row wrap" }, d.name, me ? badge("this browser", "accent") : null, d.revokedAt ? badge("revoked", "danger") : null),
     meta: [
-      h("span", { title: d.scopes.join(", ") }, all ? "all scopes" : [...d.scopes, ...(d.team ? ["team"] : [])].join(" · ") || "no scopes", d.answers ? " · answers use what your agents have" : null),
+      h("span", { title: d.scopes.join(", ") }, all ? "all scopes" : [...d.scopes, ...(d.team ? ["team"] : [])].join(" · ") || "no scopes", d.answers ? " · answers use what your agents have, their repositories too" : null),
       joined ? h("span", {}, `joined ${relativeTime(joined)}`) : null,
       revokedAt ? h("span", {}, `revoked ${relativeTime(revokedAt)}`) : null,
     ],
@@ -249,7 +249,7 @@ export function pairingCard(ctx: Ctx, p: PairingView, onDone?: (outcome: "approv
               : node
                 ? "A machine. It would become a full node."
                 : p.team
-                  ? "A device others speak through: it talks to your agents and gives them work, and nothing else."
+                  ? "A device others speak through: it talks to your agents and gives work to those that hold no repository, and nothing else."
                   : "A phone or browser.",
             ` Asked ${relativeTime(p.requestedAt)}.`,
           ),

@@ -563,13 +563,10 @@ describe("what their work comes to asks, whichever way it is asked for", () => {
     expect([bare.includes("said quietly"), bare.includes("4417"), asks.some((a) => a.said.includes("said quietly") || a.said.includes("4417"))]).toEqual([false, false, false]);
   }, 20_000);
 
-  test("on no word of the owner's, work that couldn't run apart here isn't taken; on it, it is", async () => {
-    await answers(false);
+  test("work that couldn't run apart here isn't taken, whatever the owner's word", async () => {
+    await answers(true);
     const refused = await server.call("giveTeamTask", { goal: "Sort the sails by size.", agent: "ada" });
     expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([409, expect.stringMatching(/^a task that came through a device others speak through needs a Linux node with Docker/)]);
-    await answers(true);
-    const { task } = await server.api<{ task: TeamTask }>("giveTeamTask", { goal: "Sort the sails by size.", agent: "ada" });
-    await admin("controlTeam", { action: "stop", task: task.id }).catch(() => {});
     await answers(false);
   }, 20_000);
 });

@@ -249,7 +249,7 @@ test("each run of an app's answered task after its first is charged to the app's
 });
 
 // The independent check of 1 December 2026: such a task ran in its agent's own VM, whose lease carries your keys.
-test("a task that came through a device others speak through runs apart as an app's does, told nothing of yours, until your word gives it what is your agents'", async () => {
+test("a task that came through a device others speak through runs apart as an app's does, told nothing of yours; your word tells it what you know, and gives it neither your keys nor its agent's VM", async () => {
   const keys = clientIdentity(newClientSecret());
   const invite = decodeInvite((await api<{ invite: string }>("createInvite", { kind: "client", team: true })).invite);
   const fields = { invite: invite.i, device: keys.id, name: "the app's server", kind: "client" as const };
@@ -297,11 +297,18 @@ test("a task that came through a device others speak through runs apart as an ap
 
   await api("allowTeam", { device: keys.id, allow: true, answers: true });
   await run("WORD");
-  expect([wrote("word").length > 0, wrote("word").includes(false)]).toEqual([true, false]);
-  expect(asked.some((body) => body.includes("PLANTEDmemory"))).toBe(true);
-  // Taken back, the next is apart again.
+  // (The second independent check of 1 December 2026, N3: with it, a line left in her profile ran in her next task, and the
+  // keys she may write with were in its lease.)
+  expect([wrote("word").length > 0, wrote("word").includes(true)]).toEqual([true, false]);
+  expect([asked.some((body) => body.includes("PLANTEDmemory")), asked.some((body) => body.includes("shelf"))]).toEqual([true, false]);
+  // Taken back, the next is told nothing of yours again.
   await api("allowTeam", { device: keys.id, allow: true, answers: false });
   await run("AFTER");
-  expect([wrote("after").length > 0, wrote("after").includes(true)]).toEqual([true, false]);
-  expect(held).toEqual([false, true, false]);
+  expect([wrote("after").length > 0, wrote("after").includes(true), asked.some((body) => body.includes("PLANTED"))]).toEqual([true, false, false]);
+  expect(held).toEqual([false, false, false]);
+  // (Yours, in hers, has them.)
+  asked.length = 0;
+  const { task: mine } = await api<{ task: TeamTask }>("createTeamTask", { room: (await api<TeamSnapshot>("team")).rooms.find((room) => room.direct && room.members.includes("ada"))!.id, assignee: "ada", title: "Mine", goal: "TASK_MINE: write the file.", budgetUsd: 2 });
+  await ended(mine.id);
+  expect([wrote("mine").length > 0, wrote("mine").includes(false), asked.some((body) => body.includes("shelf"))]).toEqual([true, false, true]);
 });

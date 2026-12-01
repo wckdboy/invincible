@@ -1172,11 +1172,11 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       // handoffOnPlans and handoffPrices: the lead's word, 28 November 2026); one from any other node, on none.
       const onPlans = handed && deps.ownNode?.(task.givenBy!.slice("node:".length)) === true;
       // A task whose words are another's, another node's or not the owner's (outsideWords): it is kept apart from its
-      // agent's own VM, whose profile, hooks and processes outlive it into the agent's next task, which holds your keys. What
-      // came through a device the owner's word gives what is the agent's isn't.
+      // agent's own VM, whose profile, hooks and processes outlive it into the agent's next task, which holds your keys;
+      // whatever your word about them. That word tells it what its agent knows, and gives it neither the VM nor a key.
       const words = outsideWords(task);
       const byWord = words !== null && deps.given?.(words) === true;
-      const apart = handed || (words !== null && !byWord);
+      const apart = handed || words !== null;
       // One whose answer goes back to whoever asked (TeamTaskApp.answered; a device's, read back there): it is told only what is listed (answeredTold).
       const answered = words !== null && !byWord && goesBack(words);
       /** What its budget counts its calls at (core's handoffPrices): money, a plan's paid for already; on your plans, your
@@ -1278,7 +1278,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       }
       // Nor does one whose answer goes back to an app start from anything but your repository as it is now: its agent's VM's
       // clone, where it couldn't be fetched, holds what other work left there.
-      if (agent.repository && answered && fetched !== "fetched") throw new Error(`Workspace not ready: what this task says goes back to ${words?.of === "app" ? "the app that asked for it" : "whoever asked for it"}, so it starts only from ${agent.repository} as it is now, and that couldn't be fetched; take it up again once it can be`);
+      // (Nor one a device reads back, whatever your word about it.)
+      if (agent.repository && words !== null && goesBack(words) && fetched !== "fetched") throw new Error(`Workspace not ready: what this task says goes back to ${words?.of === "app" ? "the app that asked for it" : "whoever asked for it"}, so it starts only from ${agent.repository} as it is now, and that couldn't be fetched; take it up again once it can be`);
       if (ownName && !startedWith) await inRepo(ownName, 30, ctx.signal);
       // Another node's task's own clone, of the task's worktree as it stands (R5-3): made in its VM at the same place,
       // from what its agent's side gives it through the node, with its changes so far for a task taken up again.
@@ -1834,7 +1835,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         ctx.emit("Desktop · starting as the work begins, beside its first model call: this task looks to need a screen");
         void exec("desktop start", 60).catch(() => {});
       }
-      const outcome = await runLoop({ goal: taskAsked(task), environment: `Your persistent Linux VM; isolated task workspace ${root}. Other tasks' files must not be modified. Files in /tmp can't be run here: $TMPDIR is a directory of this task's where they can. ${home}/${LEASE_FILE} is your model access, written by your agent for this task: never move, change or delete it.${where}${words && !byWord ? "" : keysLine(agent.keys, deps.keyAddress)}`, instructions, gates: task.gates, evidence: agent.repository ? repositoryEvidence(base) : [...TASK_FILES_EVIDENCE], maxSteps: Infinity, audit: true, maxRevisions: 2, commandTimeoutSec: TEAM_COMMAND_SECONDS, gatesFirst: true, ...(apart ? { gateSeconds: HANDED_GATE_SECONDS } : {}), submitAtLimit: true, escalate, ...(begin ? { begin } : {}), keepReads: true, ...(tools ? { tools: true, plan: "", ...(desktop && !onSeat ? { computer: true } : {}) } : unplanned ? { plan: "" } : {}), ...(task.budgetUsd !== undefined ? { budgetUsd: task.budgetUsd } : {}), ...(coding ? { agent: coding } : {}), ...(engram ? { engram } : {}), ...(answered ? { yoursUnsaid: true } : {}), home }, {
+      const outcome = await runLoop({ goal: taskAsked(task), environment: `Your persistent Linux VM; isolated task workspace ${root}. Other tasks' files must not be modified. Files in /tmp can't be run here: $TMPDIR is a directory of this task's where they can. ${home}/${LEASE_FILE} is your model access, written by your agent for this task: never move, change or delete it.${where}${words ? "" : keysLine(agent.keys, deps.keyAddress)}`, instructions, gates: task.gates, evidence: agent.repository ? repositoryEvidence(base) : [...TASK_FILES_EVIDENCE], maxSteps: Infinity, audit: true, maxRevisions: 2, commandTimeoutSec: TEAM_COMMAND_SECONDS, gatesFirst: true, ...(apart ? { gateSeconds: HANDED_GATE_SECONDS } : {}), submitAtLimit: true, escalate, ...(begin ? { begin } : {}), keepReads: true, ...(tools ? { tools: true, plan: "", ...(desktop && !onSeat ? { computer: true } : {}) } : unplanned ? { plan: "" } : {}), ...(task.budgetUsd !== undefined ? { budgetUsd: task.budgetUsd } : {}), ...(coding ? { agent: coding } : {}), ...(engram ? { engram } : {}), ...(answered ? { yoursUnsaid: true } : {}), home }, {
         // (keepReads: an agent sees whole what it reads, and it stays in view while it is current. The first real outcome's
         // agents, shown 8,000 characters of each, read one file in 26 then 34 commands, and three tasks ended with nothing
         // written: run.ts keepReads. Each command has TEAM_COMMAND_SECONDS: at 120 s, the repository's own tests were cut off.)

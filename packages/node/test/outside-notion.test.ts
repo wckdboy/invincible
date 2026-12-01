@@ -79,6 +79,7 @@ const ALONE: Record<string, Record<string, [number, string]>> = {
     whoseWords: [1, "the notion"],
     noticesAsRead: [1, "an app reads only its own calls' notices; an agent in your own hears them as yours, on your word"],
     itsChat: [1, "a chat is a device's, never an app's"],
+    repositoryWhy: [6, "what a device reads back, whatever else the task is; an app's own is its grant's and its yes's to say"],
     archiveHidden: [1, "an app is shown ideas and teachings alone; any other's words all but your chats"],
     withdrawEndedApps: [2, "what an app has open goes as its access ends; a device's, by stopIts"],
     wordsEnded: [2, "the same, of words waiting to go to an outside agent"],

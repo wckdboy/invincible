@@ -1011,6 +1011,22 @@ export function createApp(ctx: AppContext) {
   /** Whether such words may use what is your agents' own: your word about the device they came through (`answers`), and never an app's. */
   const byYourWord = (words: OutsideWords): boolean => words.of === "device" && ctx.teamDevices.answers(words.id);
   /**
+   * Whether what came so may be worked on by an agent that holds a repository of yours, as what it writes goes back: on your
+   * word about that device; of an agent you connected, by its own `connect` (it reads your repositories through it itself). A
+   * connected app's own ask is its grant's and its yes's to say.
+   */
+  const readsRepositories = (through: string): boolean => {
+    if (!through.startsWith("arm:")) return ctx.teamDevices.answers(through);
+    return ctx.arms.get(through.slice("arm:".length))?.scopes.includes("connect") === true;
+  };
+  /** Why a task isn't begun by this agent: it came through a device that isn't told what a repository holds. */
+  function repositoryWhy(task: TeamTask): string | null {
+    const agent = ctx.team?.store.agent(task.assignee);
+    if (task.through === undefined || !agent?.repository || readsRepositories(task.through)) return null;
+    const how = task.through.startsWith("arm:") ? `invincible arms grant ${task.through.slice("arm:".length)} connect` : `invincible grant ${JSON.stringify(throughName(task.through))} answers`;
+    return `${agent.name} holds a repository of yours, and what came through ${throughName(task.through)} is read back there: it isn't begun without your word about it (${how}). Or give the work in your own words.`.slice(0, 500);
+  }
+  /**
    * What an answer of your agent's uses: what its asker holds; in words that aren't yours, what your word about them gives
    * and no more, whoever asks or goes on (a device others speak through holds nothing of its own).
    */
@@ -1477,7 +1493,7 @@ export function createApp(ctx: AppContext) {
     const all = teamOf().snapshot();
     const rooms = all.rooms.filter((room) => shownIn(room.outside, words));
     const there = new Set(rooms.map((room) => room.id));
-    const agents = all.agents.map((agent) => ({ ...agent, instructions: "", memory: "", keys: [], workspace: null }));
+    const agents = all.agents.map((agent) => ({ ...agent, instructions: "", memory: "", keys: [], workspace: null, repository: null, workspaceNode: null }));
     return { agents, rooms, tasks: itsTasks(all.tasks.filter((task) => there.has(task.room)), words), deliveries: itsReplies(all.deliveries.filter((one) => there.has(one.room)), words) };
   }
   /** A room of its own. */
@@ -3667,9 +3683,8 @@ export function createApp(ctx: AppContext) {
     const { node: on, ...needs } = input.needs ?? {};
     const { choice, considered } = chooseAgent(input.goal, { ...needs, ...(on ? { node: resolveNode(on).id } : {}) }, facts);
     if (!choice) throw new HttpError(409, `No agent can take this task now${considered.length ? `: ${considered.map((c) => `${c.name}: ${c.why.join("; ")}`).join(" · ")}` : ": there are no agents"}`);
-    // (In words that aren't yours it runs apart, as a connected app's does, unless your word gives them what is your agents':
-    // where it couldn't, it isn't taken.)
-    if (opts.inWords && !byYourWord(opts.inWords)) {
+    // (In words that aren't yours it runs apart, as a connected app's does: where it couldn't, it isn't taken.)
+    if (opts.inWords) {
       const at = teamMember(choice.id).workspace?.node;
       const unrun = appTaskUnrun({ makes: ctx.sandbox?.makesGateRounds() === true, agent: choice.name, elsewhere: at !== undefined && at !== ctx.identity.id ? (ctx.store.device(at)?.name ?? "another node") : null, whose: "device" });
       if (unrun) throw new HttpError(409, unrun);
@@ -4187,7 +4202,7 @@ export function createApp(ctx: AppContext) {
       // What a connected app asked of an agent over A2A isn't started once you offer that agent no longer.
       mayStart: (id) => {
         const task = ctx.team!.store.task(id);
-        return (task && ctx.a2aServer?.mayStart(task)) ?? null;
+        return task && (repositoryWhy(task) ?? ctx.a2aServer?.mayStart(task) ?? null);
       },
       throughName,
       given: byYourWord,
@@ -4525,9 +4540,14 @@ export function createApp(ctx: AppContext) {
       teamOf().mayGiveOwn(budgetUsd);
       const from = p.kind === "arm" ? `the agent ${p.label}` : (ctx.store.device(p.device)?.name ?? "a device of yours");
       const { agent, ...asked } = input;
-      const there = teamOf().snapshot().agents.map((one) => one.id);
+      const all = teamOf().snapshot().agents;
+      const there = all.map((one) => one.id);
       if (agent && !there.includes(agent)) throw new HttpError(404, `no agent ${agent} (there are: ${there.join(", ") || "none"})`);
-      const given = await giveTask({ ...asked, budgetUsd }, { words: { of: "primary", after: null }, said: `Given from ${plainLine(from)}, which may not spend for you` }, req.signal, { ...(agent ? { agents: [agent] } : {}), inWords: words });
+      // (What it writes goes back there: an agent that holds a repository of yours takes none of it, but on your word.)
+      const may = readsRepositories(words.id) ? there : all.filter((one) => !one.repository).map((one) => one.id);
+      const holds = all.find((one) => one.id === agent && !may.includes(one.id)) ?? (agent || may.length ? null : all[0]);
+      if (holds) throw new HttpError(403, `${holds.name} holds a repository of the owner's, and what comes of a task goes back here: that takes the owner's word about ${plainLine(from)}, which they give on the node`);
+      const given = await giveTask({ ...asked, budgetUsd }, { words: { of: "primary", after: null }, said: `Given from ${plainLine(from)}, which may not spend for you` }, req.signal, { agents: agent ? [agent] : may, inWords: words });
       ctx.teamDevices.gave(p.device, given.task.id);
       return given;
     },

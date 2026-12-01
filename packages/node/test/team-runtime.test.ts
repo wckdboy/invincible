@@ -4466,13 +4466,13 @@ describe("a task a connected app asked for", () => {
     const its = await run({ app: APP });
     expect([its.prepared, its.learned]).toEqual([[{ outside: true }], []]);
     expect(its.prompts.some((p) => p.includes("INVINCIBLE_KEYS"))).toBe(false);
-    // Nor has what came through a device others speak through; on your word about it, it works as yours does, and teaches none.
+    // Nor has what came through a device others speak through, whatever your word about it; and it teaches none.
     const theirs = await run({ through: "c_fake" });
     expect([theirs.prepared, theirs.learned]).toEqual([[{ outside: true }], []]);
     expect(theirs.prompts.some((p) => p.includes("INVINCIBLE_KEYS"))).toBe(false);
     const onWord = await run({ through: "c_fake" }, { given: (words) => words.of === "device" && words.id === "c_fake" });
-    expect([onWord.prepared, onWord.learned]).toEqual([[null], []]);
-    expect(onWord.prompts.some((p) => p.includes("INVINCIBLE_KEYS"))).toBe(true);
+    expect([onWord.prepared, onWord.learned]).toEqual([[{ outside: true }], []]);
+    expect(onWord.prompts.some((p) => p.includes("INVINCIBLE_KEYS"))).toBe(false);
     expect((await run({ app: APP }, { given: () => false })).prepared).toEqual([{ outside: true }]);
   });
 

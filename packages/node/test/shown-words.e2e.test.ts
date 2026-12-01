@@ -287,3 +287,30 @@ describe("to the owner it is shown whole, saying whose words it is made of", () 
     await answers(false);
   }, 20_000);
 });
+
+describe("the owner's word gives what they know and what they have connected, and neither their keys nor their computers", () => {
+  test("N7: without it, no work goes to an agent that holds a repository, nor is begun by one, however it was asked for", async () => {
+    await answers(false);
+    fresh();
+    const refused = await server.call("giveTeamTask", { goal: "Read me the notes", agent: "ada", budgetUsd: 1 });
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([403, expect.stringMatching(/^Ada holds a repository of the owner's, and what comes of a task goes back here: that takes the owner's word about the app's server/)]);
+    // (None named: those that hold none are asked. What refuses here is that this node has no VM for it.)
+    const any = await server.call("giveTeamTask", { goal: "Read me the notes", budgetUsd: 1 });
+    expect([any.status, ((await any.json()) as { error: string }).error]).toEqual([409, expect.stringMatching(/needs a Linux node with Docker/)]);
+    // Proposed there by the agent itself, and approved by the owner: not begun, and why.
+    const its = await direct(server, "ada");
+    respond = (a) => (a.said.includes("markRepo") && !a.done ? call("delegate_task", { assignee: "ada", title: "Read the notes", goal: "Read the notes whole", gates: ["true"], budgetUsd: 1 }) : { content: "Done." });
+    await post(server, its.id, "markRepo: propose it");
+    await settled();
+    const task = (await team()).tasks.find((one) => one.title === "Read the notes")!;
+    await phone.api("controlTeam", { task: task.id, action: "approve" });
+    const ended = await until(async () => (await team()).tasks.find((one) => one.id === task.id && one.status !== "queued" && one.status !== "running" && one.status !== "proposed"));
+    expect([ended.status, ended.error]).toEqual(["stopped", expect.stringMatching(/^Ada holds a repository of yours, and what came through the app's server is read back there: .*invincible grant "the app's server" answers/)]);
+    // Given the word: that is no longer why.
+    await answers(true);
+    const let_ = await server.call("giveTeamTask", { goal: "Read me the notes", agent: "ada", budgetUsd: 1 });
+    expect([let_.status, ((await let_.json()) as { error: string }).error]).toEqual([409, expect.stringMatching(/needs a Linux node with Docker/)]);
+    await answers(false);
+    expect((await server.api<TeamSnapshot>("team")).agents.map((one) => one.repository)).toEqual([null, null, null]);
+  }, 30_000);
+});
