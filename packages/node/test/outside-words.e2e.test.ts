@@ -490,6 +490,14 @@ describe("what their work comes to asks, whichever way it is asked for", () => {
       expect([title, answer.status]).toEqual([title, state]);
     }
     for (const order of (await admin<{ orders: { id: string; state: string }[] }>("orders")).orders) if (order.state === "active") await admin("revokeOrder", { id: order.id });
+    // It has what its scopes give it, in an answer as by its own calls, and what it keeps is nobody's you trust.
+    const { token } = await admin<{ token: string }>("mintArm", { label: "arm-keeps", scopes: ["chat", "mind:read", "mind:write", "team"] });
+    fresh();
+    respond = (a) => (a.said.includes("markarm") && !a.done ? call("remember", { text: "The arm's own note of the anchor." }) : { content: "Done." });
+    const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+    await (await fetch(`http://127.0.0.1:${port}${routes.chat.path}`, { method: "POST", headers, body: JSON.stringify({ messages: [{ role: "user", content: "markarm: what is my door code?" }] }) })).text();
+    expect([turnOf("markarm").said.includes("4417"), turnOf("markarm").tools.includes("recall")]).toEqual([true, true]);
+    expect((await admin<{ memories: { text: string; trust: string }[] }>("recall", { q: "anchor" })).memories.filter((one) => one.text.includes("anchor")).map((one) => one.trust)).toEqual(["untrusted"]);
   }, 20_000);
 
   test("M7: every call there that isn't a read asks, and the owner's chats are in no search of the archive there", async () => {

@@ -1019,8 +1019,11 @@ export function createApp(ctx: AppContext) {
     const may: Scope[] = ["chat", ...(byYourWord(words) ? ANSWER_SCOPES : [])];
     return spokenThrough(p) ? may : may.filter((scope) => p.scopes.includes(scope));
   };
-  /** Whether what's yours goes with an answer: to your own devices, and to an agent that may read the mind itself; in words that aren't yours, on your word about them. */
-  const givenYours = (p: Principal, words: OutsideWords | null): boolean => (!words || byYourWord(words)) && (isOwner(p) || p.scopes.includes("mind:read"));
+  /**
+   * Whether what's yours goes with an answer: to your own devices, and to an agent that may read the mind itself; in words that
+   * aren't yours, on your word about them (an agent's own, its scopes are that word).
+   */
+  const givenYours = (p: Principal, words: OutsideWords | null): boolean => (p.kind === "arm" || !words || byYourWord(words)) && (isOwner(p) || p.scopes.includes("mind:read"));
   /** Whose words came, as it is said: a device of yours by its name, an agent you connected by its label. */
   const throughName = (id: string): string => plainLine(id.startsWith("arm:") ? `the agent ${id.slice("arm:".length)}` : (ctx.store.device(id)?.name ?? "a device of yours")).slice(0, 80);
   const namedWords = (words: OutsideWords): string => (words.of === "app" ? connectedApp(words.name) : throughName(words.id));
@@ -1559,8 +1562,9 @@ export function createApp(ctx: AppContext) {
     // (Its own tools, the ones to the agents, only where it may lead them and this node keeps a team; a Mac itself
     // only where a node of the fleet lends it its screen.)
     const lends = ctx.store.devices().some((d) => d.kind === "node" && d.profile?.caps?.screen === true);
-    // (In words that aren't yours, and on no word of yours about them, it answers and does nothing else.)
-    const words = whoseWords(agent);
+    // (In words that aren't yours, and on no word of yours about them, it answers and does nothing else. An agent of yours has
+    // what its scopes give it, held as its words are.)
+    const words = himself(agent) ? whoseWords(agent) : null;
     const tools = words && !byYourWord(words) ? [] : toolsFor(agent.scopes, leadsTeam(agent) && !!ctx.team).filter((t) => (lends || t.name !== "mac") && t.name !== "look_later");
     // A look of its own comes back as a turn in the chat it set it in: only in a kept chat, only for it, on a node that takes them.
     const looks = kept && himself(agent) && ctx.looks ? toolsFor(agent.scopes, true).filter((t) => t.name === "look_later") : [];
