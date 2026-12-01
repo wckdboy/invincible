@@ -228,18 +228,22 @@ test("each run of an app's answered task after its first is charged to the app's
   }
   expect(await committed()).toBe(before);
   await expect(api("controlTeam", { task: answered.id, action: "resume" })).rejects.toThrow("400");
+  // (Failed again, and taken up once more: each is a charge of its own.)
+  await api("controlTeam", { task: answered.id, action: "resume", app: GRANT.id });
+  await ended(answered.id);
+  expect([(await task(answered.id)).status, await committed()]).toEqual(["failed", Math.round((before + 2) * 100) / 100]);
   failing = false;
   await api("controlTeam", { task: answered.id, action: "resume", app: GRANT.id });
   await api("controlTeam", { task: plain.id, action: "resume" });
   for (const one of [answered, plain]) {
     await until(async () => (await task(one.id)).status === "done", 45_000, `${one.id} done`);
   }
-  expect(await committed()).toBe(Math.round((before + 2) * 100) / 100);
+  expect(await committed()).toBe(Math.round((before + 4) * 100) / 100);
   const lines = (await api<{ entries: { resource: string; detail?: string }[] }>("ledger")).entries.filter((line) => line.resource === "app" && line.detail?.includes("tool=run_again"));
-  expect(lines.map((line) => line.detail)).toEqual([expect.stringContaining("agent=ada usd=2.00 ok")]);
+  expect(lines.map((line) => line.detail)).toEqual(Array(2).fill(expect.stringContaining("agent=ada usd=2.00 ok")));
   // One you declined, and took up since, is charged as it runs, once.
   await api("controlTeam", { task: declined.id, action: "stop" });
   await api("controlTeam", { task: declined.id, action: "resume", app: GRANT.id });
   await until(async () => (await task(declined.id)).status === "done", 45_000, `${declined.id} done`);
-  expect(await committed()).toBe(Math.round((before + 4) * 100) / 100);
+  expect(await committed()).toBe(Math.round((before + 6) * 100) / 100);
 });
