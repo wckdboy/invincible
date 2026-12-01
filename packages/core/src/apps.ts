@@ -98,8 +98,8 @@ export interface AppRequestView {
   /** What your device may give here: the scopes it holds, and whether it holds fleet:admin (a spend limit, approvals). */
   holds: AppScope[];
   admin: boolean;
-  /** Your agents, to choose which it may ask for work. */
-  agents: { id: string; name: string }[];
+  /** Your agents, to choose which it may ask for work. `online`: what it asks of that one there may be on the agent's own network (a resource that answers, where you allowed it). */
+  agents: { id: string; name: string; online?: true }[];
   /** This device, by its name: what it allows ends if it is removed. */
   device: string;
 }

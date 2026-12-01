@@ -90,8 +90,8 @@ their tasks, what was sent and what came back.
 The node can offer agents of yours over A2A, to the apps you connect, at its public origin (Easy Connect's). It is
 off until you turn it on, offers no agent until you choose one, and serves nothing unless connected apps are on too.
 
-- **On, and whom it offers** (yours alone: `invincible a2a serve on|off`, `invincible a2a expose <agent> on|off "<what its
-  skill says>"`, or Your agents over A2A on the Agents page; `fleet:admin`). An agent you gave keys to, or one
+- **On, and whom it offers** (yours alone: `invincible a2a serve on|off`, `invincible a2a expose <agent> on|off [--online]
+  "<what its skill says>"`, or Your agents over A2A on the Agents page; `fleet:admin`). An agent you gave keys to, or one
   in sensitive mode, is never offered, nor one that came to be: what it said goes to no app then, and what one asked of it
   isn't started. Its skill's words on the card are yours (the card is
   public), never its job's.
@@ -122,9 +122,12 @@ off until you turn it on, offers no agent until you choose one, and serves nothi
   message to a task already asked is refused: its agent works from what it was asked, and you alone steer it. Taking it up
   again, or steering it, names the app each time and says where its answer goes; the primary may do neither. One the app
   canceled is taken up by nobody; each run after the first is charged to the app's day.
-- **What its run sees of yours**: what the app asked, its agent's own instructions and its agent's repository as it is now,
-  and nothing else: no memory, notes, skills, archive or other work's files, and no word of your rules (SECURITY.md). It runs
-  in a VM of its own.
+- **What its run sees of yours**: what the app asked, its agent's name and instructions, the models it runs on, its VM, and its
+  agent's repository as it is now, and nothing else: no memory, notes, skills, archive or other work's files, no word of your
+  rules, and nothing of what it costs (SECURITY.md lists it all).
+- **What it reaches**: its models, through the node's gateway, and no other network, whatever its agent's own VM is on. You may
+  allow its agent's network for each agent you offer (`invincible a2a expose <agent> --online`, said each time; the Agents
+  page): then it can reach the internet, and from this node's sandboxes your network, and the consent page says so.
 - **Where it differs from the protocol**: SendMessage answers at once, whatever `returnImmediately` says, for what it
   asks waits for a person: its caller reads the task, streams it or is pushed to.
 - **What it sees**: its own tasks alone (another grant's is one that doesn't exist, to it: `TaskNotFound`, as for an

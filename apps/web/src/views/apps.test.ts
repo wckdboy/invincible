@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { AppRequestView } from "@invincible/core";
-import { answersWords, consentOf, endsWords, Held, keepConsent, keptConsent, leave, mayRead, preselected, returnsWords, scopeWords, takeConsent } from "./apps.ts";
+import { agentWords, answersWords, consentOf, endsWords, Held, keepConsent, keptConsent, leave, mayRead, preselected, returnsWords, scopeWords, takeConsent } from "./apps.ts";
 
 /*
  * The consent page's helpers (views/apps.ts): the address the node sends your browser to, the request kept while you sign
@@ -69,7 +69,8 @@ describe("its words", () => {
     const mcp = { offered: ["mind:read", "chat"] as ("mind:read" | "chat")[], resource: { path: "/mcp", label: "MCP" } };
     const a2a = { offered: ["chat"] as "chat"[], resource: { path: "/a2a", label: "A2A", answered: true as const } };
     expect([mayRead(mcp), mayRead(a2a)]).toEqual([true, false]);
-    expect([answersWords(mcp.resource, "Planner"), answersWords(a2a.resource, 'Plan"ner')]).toEqual([null, "What an agent says at the end of a task “Plan'ner” asked for, and you approved, goes back to it. Its task sees what the app asked, its agent's own instructions and the repository you gave that agent, if any. Your memory, your agents' notes and skills, your archive and other work's files never go into it. Name none whose instructions or repository you keep private."]);
+    expect([agentWords({ id: "ada", name: "Ada" }), agentWords({ id: "ada", name: "Ada", online: true })]).toEqual(["@ada", "@ada · Asked by this app, it can reach the internet, and from this node's sandboxes your network."]);
+    expect([answersWords(mcp.resource, "Planner"), answersWords(a2a.resource, 'Plan"ner')]).toEqual([null, "What an agent says at the end of a task “Plan'ner” asked for, and you approved, goes back to it. Its task sees what the app asked, its agent's name and own instructions, the models it runs on, the VM it is given, and the repository you gave that agent, if any. Your memory, your agents' notes and skills, your archive, your rules' words, what it costs and other work's files never go into it. It reaches its models and no other network, unless you allow that agent's. Name none whose instructions or repository you keep private."]);
   });
   test("when a grant ends is said with the device it ends with", () => {
     expect(endsWords("Ada's phone")).toBe("Ends if Ada's phone is removed.");

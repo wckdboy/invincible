@@ -891,6 +891,8 @@ async function main(): Promise<void> {
       skip: { type: "string" },
       // Outside agents (a2a-cli.ts): `agents add <url> [--without-asking] [--private-network]`, `a2a approve <task> [--always]`.
       "without-asking": { type: "boolean" },
+      // `a2a expose <agent> --online`: its tasks may be on its agent's own network.
+      online: { type: "boolean" },
       "private-network": { type: "boolean" },
       always: { type: "boolean" },
       // The doctor: `doctor [--offline] [--quick] [--json]`.

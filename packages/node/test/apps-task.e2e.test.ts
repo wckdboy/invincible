@@ -186,6 +186,30 @@ test("a task whose answer goes back to the app is given no memory, note, skill, 
   workspace = null;
 });
 
+// The short re-check of A2A's final review, F1: an answered task's VM was on its agent's network, whatever that reached.
+test("an answered task's VM reaches its models' gateway and no other network, unless you allow its agent's; an app's that reads no answer is on its agent's", async () => {
+  const run = async (app: object, tag: string) => {
+    const team = new TeamStore(join(home.dir, "team.db"));
+    const one = team.createTask({ room: team.direct("ada").id, assignee: "ada", title: tag, goal: `TASK_${tag}: write the file.`, budgetUsd: 2 }, { words: { of: "app", app: { ...GRANT, ...app } } });
+    team.close();
+    await api("controlTeam", { task: one.id, action: "approve", app: GRANT.id });
+    await ended(one.id);
+    expect([tag, (await task(one.id)).status]).toEqual([tag, "done"]);
+    return (await api<{ entries: { resource: string; detail?: string }[] }>("ledger")).entries.find((line) => line.resource === "sandbox.task-lease" && line.detail?.includes(one.id))!.detail!.includes("with no network but its models'");
+  };
+  const her = (await api<TeamSnapshot>("team")).agents.find((one) => one.id === "ada")!.workspace!.id;
+  const ada = (await api<{ sandboxes: { id: string; network: string }[] }>("sandboxes")).sandboxes.find((vm) => vm.id === her);
+  expect(ada?.network).toBe("online");
+  await api("setA2aServing", { on: true });
+  await api("exposeToA2a", { agent: "ada", on: true });
+  expect(await run({ answered: true }, "OFFLINE")).toBe(true);
+  expect(await run({}, "PLAIN")).toBe(false);
+  await api("exposeToA2a", { agent: "ada", on: true, online: true });
+  expect(await run({ answered: true }, "ONLINE")).toBe(false);
+  await api("exposeToA2a", { agent: "ada", on: true });
+  expect(await run({ answered: true }, "AGAIN")).toBe(true);
+});
+
 // The final review of A2A's server, M2: resumed, an answered task spent its budget anew, and the app's day never heard of it.
 test("each run of an app's answered task after its first is charged to the app's day, and to nobody else's", async () => {
   const committed = async () => (await api<{ grants: { id: string; committedUsd: number }[] }>("apps")).grants.find((grant) => grant.id === GRANT.id)!.committedUsd;

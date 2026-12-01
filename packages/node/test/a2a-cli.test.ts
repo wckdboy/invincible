@@ -70,13 +70,25 @@ function api() {
 describe("invincible a2a", () => {
   test("serve and expose say where it stands, and why it serves nothing", async () => {
     const calls: { name: string; input: unknown }[] = [];
-    const status = { on: true, served: false, why: "this node has no authorization server yet", origin: "https://node.example.test", card: "https://node.example.test/.well-known/agent-card.json", exposed: [{ agent: "ada", description: "Ada fixes imports.", exposedAt: 0 }] };
+    const status = { on: true, served: false, why: "this node has no authorization server yet", origin: "https://node.example.test", card: "https://node.example.test/.well-known/agent-card.json", exposed: [{ agent: "ada", description: "Ada fixes imports.", online: false, exposedAt: 0 }] };
     const api = { call: async <T,>(name: string, input?: unknown): Promise<T> => (calls.push({ name, input }), status as T) };
     const out: string[] = [];
     await a2aCommand(api, "serve", ["on"], {}, (s) => out.push(s));
     await a2aCommand(api, "expose", ["ada", "on", "Ada", "fixes", "imports."], {}, (s) => out.push(s));
     expect(calls).toEqual([{ name: "setA2aServing", input: { on: true } }, { name: "exposeToA2a", input: { agent: "ada", on: true, description: "Ada fixes imports." } }]);
     expect(out[0]).toBe("Not serving over A2A: this node has no authorization server yet.");
+    // Its tasks reach no network unless you say so, and it is said where they may (F1).
+    const NETWORK = "it can reach the internet, and from this node's sandboxes your network";
+    expect(out.join("\n")).not.toContain(NETWORK);
+    expect(out.at(-1)).toContain("It reaches its models and no other network, unless you allow that agent's.");
+    status.exposed[0]!.online = true;
+    calls.length = out.length = 0;
+    await a2aCommand(api, "expose", ["ada"], { online: true }, (s) => out.push(s));
+    await a2aCommand(api, "expose", ["ada", "on", "Ada", "fixes", "imports."], { online: true }, (s) => out.push(s));
+    expect(calls.map((call) => call.input)).toEqual([{ agent: "ada", on: true, online: true }, { agent: "ada", on: true, online: true, description: "Ada fixes imports." }]);
+    expect(out).toContain(`  ada · Ada fixes imports. · ${NETWORK}`);
+    await expect(a2aCommand(api, "expose", ["ada", "off"], { online: true }, () => {})).rejects.toThrow(/usage/);
+    await expect(a2aCommand(api, "expose", ["ada"], {}, () => {})).rejects.toThrow(/usage/);
     await expect(a2aCommand(api, "serve", ["maybe"], {}, () => {})).rejects.toThrow(/usage/);
   });
 

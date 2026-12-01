@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { OutsideTaskView } from "@invincible/core/a2a-words";
 import { givenHead, givenRows } from "./given.ts";
-import { outsideAsks, outsideAskWords, outsideCalled, outsideEcho, outsideGivenBy, outsideGivenRow, outsideLine, outsideSent, outsideUnsendable, outsideWho, signatureWords } from "./outside.ts";
+import { networkWords, outsideAsks, outsideAskWords, outsideCalled, outsideEcho, outsideGivenBy, outsideGivenRow, outsideLine, outsideSent, outsideUnsendable, outsideWho, signatureWords } from "./outside.ts";
 
 const task = (over: Partial<OutsideTaskView> = {}): OutsideTaskView => ({
   id: "ot_abcdefghijkl",
@@ -95,4 +95,8 @@ describe("outside agents in the app", () => {
     expect(outsideWho(task({ state: "input-required", app }))).toBe("Outside agent “Trip Planner” · agent.example.test");
     expect([outsideGivenBy(its), outsideGivenBy(task({ state: "working" })), outsideGivenBy(task({ givenBy: "owner" }))]).toEqual(["given by your agent, asked for by connected app “Cla'ude”", "given by your agent", "given by you"]);
   });
+});
+
+test("what an offered agent's tasks for apps reach is said under its switch: its models alone, or its own network where you allowed it", () => {
+  expect([networkWords({ online: false }), networkWords({ online: true })]).toEqual(["Its tasks reach their models and no other network.", "It can reach the internet, and from this node's sandboxes your network."]);
 });

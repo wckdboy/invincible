@@ -122,6 +122,15 @@ describe("another node's task's VM, on this node", () => {
     expect(h.removed).toEqual(["vm-1"]);
   });
 
+  test("an app's answered task's is asked for with no network; every other's, on its agent's (F1)", async () => {
+    for (const [given, offline] of [[{ app: true, offline: true }, true], [{ app: true }, undefined], [{}, undefined]] as const) {
+      const h = host();
+      const vm = await new TaskVms({ host: () => h.fake as never, now: () => STARTED }).open({ ...ask, ...given }, new AbortController().signal);
+      expect((h.asked[0] as { offline?: true }).offline).toBe(offline);
+      await vm.release();
+    }
+  });
+
   test("each round of its gates in a VM of the round's own beside it: given its tree through this host, its gates there as their own user, swept there, and gone with the next round and with the task (R11-1)", async () => {
     const h = host();
     const vms = new TaskVms({ host: () => h.fake as never, now: () => STARTED });

@@ -96,6 +96,8 @@ export interface AppsOptions {
   nameOf?: (device: string) => string | null;
   /** Your agents, to name which an app may ask for work. */
   agents: () => { id: string; name: string }[];
+  /** Whether what an app asks of an agent at a resource that answers may be on that agent's own network. Absent: never. */
+  online?: (agent: string) => boolean;
   /** The tools an app may be given, beyond the primary's own: its own (team_ask, team_asked, needs_you). */
   ownTools: readonly PrimaryTool[];
   /** Whether what is written into the archive is indexed by a model that isn't on a machine of yours (it spends). */
@@ -198,7 +200,7 @@ export class Apps {
       expiresAt: pending.expiresAt,
       holds: APP_SCOPES.filter((s) => p.scopes.includes(s)),
       admin: p.scopes.includes("fleet:admin"),
-      agents: this.opts.agents(),
+      agents: this.opts.agents().map((a) => (resource.answered && this.opts.online?.(a.id) ? { ...a, online: true as const } : a)),
       device: this.opts.nameOf?.(p.device) ?? "this device",
     };
   }

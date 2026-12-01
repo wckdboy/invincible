@@ -61,6 +61,8 @@ export interface TaskVmAsk {
   task: string;
   /** A connected app's task; left out, another node's. */
   app?: true;
+  /** On no network but its models' gateway's, whatever its agent's is (an app's answered task). */
+  offline?: true;
   providers: readonly string[];
   models: readonly string[];
 }
@@ -124,7 +126,7 @@ export class TaskVms {
     for (const [id, run] of [...this.lingering]) await this.remove(host, id, run);
     const run = `handed.${ask.task}`;
     // (Its work's own signal: a task that ends while its VM waits for room has none made.)
-    const vm = (await host.createTaskVm({ task: ask.task, ...(ask.app ? { app: true as const } : {}), beside: ask.vm, run, providers: ask.providers, models: ask.models, ttlMinutes: TASK_VM_MINUTES }, signal)).id;
+    const vm = (await host.createTaskVm({ task: ask.task, ...(ask.app ? { app: true as const } : {}), ...(ask.offline ? { offline: true as const } : {}), beside: ask.vm, run, providers: ask.providers, models: ask.models, ttlMinutes: TASK_VM_MINUTES }, signal)).id;
     let released = false;
     // (Its gates' rounds, each in a VM of its own beside it: the next round's, and the task's end, remove the one before.)
     const { round, endRound } = this.roundsOf(host, { vm, task: ask.task, beside: ask.vm, run }, () => released);

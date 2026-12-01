@@ -1,6 +1,6 @@
 import type { AppConsentView, AppGrantView, AppRequestView, AppsView } from "@invincible/core";
 import { appName } from "@invincible/core/app-ask";
-import { APP_ANSWERED_SEES, APP_DAYS, APP_LIMITS, APP_NOT_PACKAGES, APP_NOT_PRIVATE, APP_SCOPE_WORDS, type AppScopeName } from "@invincible/core/apps-words";
+import { APP_ANSWERED_ONLINE, APP_ANSWERED_SEES, APP_DAYS, APP_LIMITS, APP_NOT_PACKAGES, APP_NOT_PRIVATE, APP_SCOPE_WORDS, type AppScopeName } from "@invincible/core/apps-words";
 import { mayOpen } from "@invincible/core/oauth-redirects";
 import type { Api } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
@@ -90,6 +90,9 @@ export function preselected(asked: Pick<AppRequestView, "asked" | "offered" | "w
 /** Whether what it reads is yours to choose: where what it asks to reach may read at all (an A2A endpoint's can't). */
 export const mayRead = (asked: Pick<AppRequestView, "offered">): boolean => asked.offered.includes("mind:read");
 
+/** An agent you may name, under its name: its handle, and what its tasks reach, where you allowed it. */
+export const agentWords = (agent: AppRequestView["agents"][number]): string => `@${agent.id}${agent.online ? ` · Asked by this app, ${APP_ANSWERED_ONLINE}.` : ""}`;
+
 /** Beside the agents you name: that what they say goes back to it, where it does; or null. */
 export const answersWords = (resource: AppRequestView["resource"], app: string): string | null =>
   resource.answered ? `What an agent says at the end of a task ${appName(app)} asked for, and you approved, goes back to it. ${APP_ANSWERED_SEES} Name none whose instructions or repository you keep private.` : null;
@@ -155,7 +158,7 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
     replace(
       agentsBox,
       asked.agents.length
-        ? asked.agents.map((a) => check(a.name, `@${a.id}`, agents.has(a.id), (on) => (on ? agents.add(a.id) : agents.delete(a.id)), !chosen.has("chat")))
+        ? asked.agents.map((a) => check(a.name, agentWords(a), agents.has(a.id), (on) => (on ? agents.add(a.id) : agents.delete(a.id)), !chosen.has("chat")))
         : h("p", { class: "small muted" }, "You have no agents yet."),
     );
   drawAgents();

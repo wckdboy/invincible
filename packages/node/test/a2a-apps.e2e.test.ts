@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { APP_ASKS, type AppConsentView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, type ChatStreamEvent, REFERENCE_SINGLE, type RouteName, routes, type TeamTask } from "@invincible/core";
+import { APP_ASKS, type AppConsentView, type AppRequestView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, type ChatStreamEvent, REFERENCE_SINGLE, type RouteName, routes, type TeamTask } from "@invincible/core";
 import type { A2AServeStatus, OutsideTaskView } from "@invincible/core/a2a";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import { ARM_DEFAULT_SCOPES } from "../src/arms.ts";
@@ -540,6 +540,19 @@ describe("an app you connect over A2A", () => {
     }
     local.close();
     expect((await as("revokeApp", { id: brief.grant })).status).toBe(200);
+  });
+
+  test("as you are asked to allow one, each agent says whether what it is asked may use its network, which you allow; at MCP's, none (F1)", async () => {
+    const asked = async (path: string) => {
+      const { request } = await authorize(`${origin}${path}`, createHash("sha256").update(crypto.randomUUID()).digest("base64url"));
+      return (await as<AppRequestView>("appRequest", { id: request })).body.agents.find((one) => one.id === "ada");
+    };
+    expect([await asked("/a2a"), await asked("/mcp")]).toEqual([{ id: "ada", name: "Ada" }, { id: "ada", name: "Ada" }]);
+    const said = await as<A2AServeStatus>("exposeToA2a", { agent: "ada", on: true, online: true });
+    expect([said.status, said.body.exposed.find((e) => e.agent === "ada")?.online]).toEqual([200, true]);
+    expect([await asked("/a2a"), await asked("/mcp")]).toEqual([{ id: "ada", name: "Ada", online: true }, { id: "ada", name: "Ada" }]);
+    expect((await as("exposeToA2a", { agent: "ada", on: true })).status).toBe(200);
+    expect(await asked("/a2a")).toEqual({ id: "ada", name: "Ada" });
   });
 
   test("ends with its access: revoked, its proposals are withdrawn, its stream ends, its next call is a 401, and your yes comes too late", async () => {

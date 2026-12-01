@@ -209,7 +209,7 @@ describe("the node's card", () => {
 
   test("an agent holding your keys, or in sensitive mode, is never offered, nor one that came to", async () => {
     const w = world();
-    expect(() => w.server.expose({ agent: "kit", on: true })).toThrow(/holds keys/);
+    expect(() => w.server.expose({ agent: "kit", on: true, online: true })).toThrow(/holds keys/);
     expect(() => w.server.expose({ agent: "sam", on: true })).toThrow(/sensitive/);
     expect(() => w.server.expose({ agent: "gone", on: true })).toThrow(/no agent/);
     w.agents.ada!.keys = true;
@@ -554,6 +554,34 @@ describe("what a caller's message becomes", () => {
       w.move(w.last(), { record: { ...done.record!, said: "agent" } });
       expect((await w.call("good", "GetTask", { id: task.id })).result.artifacts.map((a: { artifactId: string }) => a.artifactId)).toEqual(["result", "proof"]);
     }
+  });
+
+  test("reaches no network but its models' unless you allow that of its agent, each time you offer it: said where it stands, and in the ledger (F1)", async () => {
+    const w = world();
+    const seen = async () => [w.server.online("ada"), (await w.server.status()).exposed.find((e) => e.agent === "ada")?.online];
+    expect(await seen()).toEqual([false, false]);
+    w.server.expose({ agent: "ada", on: true, online: true });
+    expect([await seen(), w.server.online("lin")]).toEqual([[true, true], false]);
+    expect(w.ledger.at(-1)).toMatchObject({ resource: "a2a.serve", target: "ada", detail: "ada; its tasks can reach the internet, and from this node's sandboxes your network" });
+    // (Offered again without it, it isn't; nor once taken back, or came to hold a key or your private data, or is gone.)
+    w.server.expose({ agent: "ada", on: true, description: "Ada fixes imports." });
+    expect([await seen(), w.ledger.at(-1)!.detail]).toEqual([[false, false], "ada; its tasks reach their models and no other network"]);
+    for (const end of ["taken back", "keys", "sensitive", "gone"] as const) {
+      const it = world();
+      it.server.expose({ agent: "ada", on: true, online: true });
+      expect([end, it.server.online("ada")]).toEqual([end, true]);
+      if (end === "taken back") it.server.expose({ agent: "ada", on: false });
+      else if (end === "gone") delete it.agents.ada;
+      else it.agents.ada![end] = true;
+      expect([end, it.server.online("ada")]).toEqual([end, false]);
+    }
+    // One offered before there was a choice (an older node's database) reaches none.
+    const path = join(mkdtempSync(join(tmpdir(), "a2a-older-")), "a2a.db");
+    const older = new Database(path);
+    older.exec("CREATE TABLE exposed (agent TEXT PRIMARY KEY, description TEXT NOT NULL, exposed_at INTEGER NOT NULL); INSERT INTO exposed VALUES ('ada', 'Ada.', 1)");
+    older.close();
+    const had = world({ path, expose: [] });
+    expect([had.server.exposed(), had.server.online("ada")]).toEqual([[{ agent: "ada", description: "Ada.", online: false, exposedAt: 1 }], false]);
   });
 
   test("is judged by what the task itself says: an answered one this node has no row of, or given to another agent since, is no other's to start or to say (L1)", async () => {

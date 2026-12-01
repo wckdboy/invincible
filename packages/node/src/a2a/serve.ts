@@ -27,7 +27,7 @@ import {
   type InvincibleReceipt,
   nestsWithin,
 } from "@invincible/core/a2a";
-import { appArm, appName, asShown, b64u, canonical, CONNECTED_APP, type NodeIdentity, plainLine, plainText, sameOrigin, signingPublicKey, type TeamTask } from "@invincible/core";
+import { APP_ANSWERED_ONLINE, appArm, appName, asShown, b64u, canonical, CONNECTED_APP, type NodeIdentity, plainLine, plainText, sameOrigin, signingPublicKey, type TeamTask } from "@invincible/core";
 import type { LedgerEntryInput } from "@invincible/sandbox";
 import { z } from "zod";
 import { encoded } from "../jwks.ts";
@@ -247,6 +247,9 @@ export class A2AServer {
       CREATE TABLE IF NOT EXISTS served_push (
         id TEXT NOT NULL, task TEXT NOT NULL, grant TEXT NOT NULL, url TEXT NOT NULL, token TEXT, scheme TEXT,
         credentials TEXT, last TEXT, failures INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL DEFAULT 0, ver TEXT NOT NULL, PRIMARY KEY (task, id));`);
+    // (Offered before there was a choice: its tasks reach no network.)
+    const columns = new Set(this.db.query<{ name: string }, []>("PRAGMA table_info(exposed)").all().map((c) => c.name));
+    if (!columns.has("online")) this.db.exec("ALTER TABLE exposed ADD COLUMN online INTEGER NOT NULL DEFAULT 0");
     this.now = deps.now ?? Date.now;
     this.resolve = deps.resolve ?? systemResolve;
     this.fetch = deps.fetch ?? fetch;
@@ -282,8 +285,8 @@ export class A2AServer {
     this.changed();
   }
 
-  exposed(): { agent: string; description: string; exposedAt: number }[] {
-    return this.db.query<{ agent: string; description: string; exposed_at: number }, []>("SELECT * FROM exposed ORDER BY exposed_at, agent").all().map((r) => ({ agent: r.agent, description: r.description, exposedAt: r.exposed_at }));
+  exposed(): { agent: string; description: string; online: boolean; exposedAt: number }[] {
+    return this.db.query<{ agent: string; description: string; online: number; exposed_at: number }, []>("SELECT * FROM exposed ORDER BY exposed_at, agent").all().map((r) => ({ agent: r.agent, description: r.description, online: r.online === 1, exposedAt: r.exposed_at }));
   }
 
   /** Offer one of your agents (or take it back). One you gave keys to, or that works in sensitive mode, never is. */
@@ -299,18 +302,25 @@ export class A2AServer {
     if (agent.keys) throw new ServeError(422, `${agent.name} holds keys of yours: an agent connected apps may ask is never given one (take its keys away first)`);
     if (agent.sensitive) throw new ServeError(422, `${agent.name} works in sensitive mode, on your private data: it is never offered to connected apps`);
     const description = plainLine(input.description ?? "") || `${agent.name}, an agent with a computer of its own: its work is checked by commands and an independent reviewer.`;
-    this.db.query("INSERT INTO exposed (agent, description, exposed_at) VALUES (?, ?, ?) ON CONFLICT(agent) DO UPDATE SET description = excluded.description").run(input.agent, description.slice(0, SERVE_LIMITS.description), this.now());
-    this.deps.ledger?.({ class: "modify", resource: "a2a.serve", target: input.agent, verdict: "allow", reason: "you offered an agent to connected apps over A2A", detail: input.agent });
+    // (Its tasks' network is said each time it is offered: left out, they reach none but their models'.)
+    const online = input.online === true;
+    this.db.query("INSERT INTO exposed (agent, description, online, exposed_at) VALUES (?, ?, ?, ?) ON CONFLICT(agent) DO UPDATE SET description = excluded.description, online = excluded.online").run(input.agent, description.slice(0, SERVE_LIMITS.description), online ? 1 : 0, this.now());
+    this.deps.ledger?.({ class: "modify", resource: "a2a.serve", target: input.agent, verdict: "allow", reason: "you offered an agent to connected apps over A2A", detail: `${input.agent}; its tasks ${online ? APP_ANSWERED_ONLINE.replace(/^it /, "") : "reach their models and no other network"}` });
     this.changed();
   }
 
   /** The agents it offers now: those you chose that are still yours, hold no keys and don't work in sensitive mode. */
-  private offered(): { agent: NonNullable<ReturnType<A2ATeam["agent"]>>; description: string }[] {
+  private offered(): { agent: NonNullable<ReturnType<A2ATeam["agent"]>>; description: string; online: boolean }[] {
     const team = this.ports.team?.();
     return this.exposed().flatMap((e) => {
       const agent = team?.agent(e.agent);
-      return agent && !agent.keys && !agent.sensitive ? [{ agent, description: e.description }] : [];
+      return agent && !agent.keys && !agent.sensitive ? [{ agent, description: e.description, online: e.online }] : [];
     });
+  }
+
+  /** Whether an answered task of an agent's may be on that agent's own network: one it offers now, where you allowed it. */
+  online(agent: string): boolean {
+    return this.offered().some((o) => o.agent.id === agent && o.online);
   }
 
   /** Whether an agent is one it offers now. */

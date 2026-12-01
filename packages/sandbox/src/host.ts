@@ -460,6 +460,8 @@ export interface TaskVmInput {
   task: string;
   /** A connected app's task; left out, another node's. */
   app?: true;
+  /** On no network but its models' gateway's, whatever its agent's VM is on (an app's answered task). */
+  offline?: true;
   /** The agent's own VM on this host, whose image, size and network it is made with: nothing of its store is shared. */
   beside: string;
   run: string;
@@ -2769,7 +2771,8 @@ export class SandboxHost {
 
   /**
    * A VM of its own for another node's task (the owner's decision of 27 November 2026, the fabric's R3-1 (a)): from the
-   * agent's VM's image, as big as it and on its network, with a /work of its own (a volume, gone with it) and a HOME of
+   * agent's VM's image, as big as it and on its network (an app's answered task's on the models' gateway's alone, unless the
+   * owner allowed the agent's: `offline`), with a /work of its own (a volume, gone with it) and a HOME of
    * its own in memory. Nothing of the agent's store is in it: the task works on a clone of the agent's repository of its
    * own, and its changes come back to the agent's side as a patch (the fifth fabric review's R5-3, by the reviewer's
    * first option: pipe). Leased the task's models alone (never your keys, nor its repository), renewed with the agent's
@@ -2785,7 +2788,7 @@ export class SandboxHost {
     // (A task that ends while its VM waits for room leaves the queue: none is made for it then. The fourth review's I-2. Its
     // disk as big as its agent's, where this host holds a VM's disk to a size: its clone of the repository is in it.)
     const vm = await this.create(
-      { network: own.network, image: own.image, cpus: own.cpus, memoryGb: own.memoryGb, ...(own.disk ? { diskGb: own.disk.limitGb } : {}), ttlMinutes: input.ttlMinutes, persistent: false, run: input.run, isolation: own.isolation },
+      { network: input.offline && own.network === "online" ? "gateway" : own.network, image: own.image, cpus: own.cpus, memoryGb: own.memoryGb, ...(own.disk ? { diskGb: own.disk.limitGb } : {}), ttlMinutes: input.ttlMinutes, persistent: false, run: input.run, isolation: own.isolation },
       { task: input.task, beside: input.beside, ...(signal ? { signal } : {}) },
     );
     // (Under the agent's VM's label, which its task's spend and budget are counted by. Its token is its own.)
@@ -2796,7 +2799,7 @@ export class SandboxHost {
       await this.destroy(vm.id, { run: input.run }).catch(() => {});
       throw new SandboxError(`could not give ${whose}'s VM its lease, so it was removed`, 424);
     }
-    this.opts.ledger({ class: "modify", resource: "sandbox.task-lease", target: vm.name, verdict: "allow", run: input.run, detail: `${whose} ${input.task}: a VM of its own beside ${containerName(input.beside)}, sharing nothing of its store; model access capped at ${TEAM_LEASE_MINUTES} minutes and 500 requests, for ${input.models.join(", ") || "no model"} alone` });
+    this.opts.ledger({ class: "modify", resource: "sandbox.task-lease", target: vm.name, verdict: "allow", run: input.run, detail: `${whose} ${input.task}: a VM of its own beside ${containerName(input.beside)}, sharing nothing of its store${input.offline ? ", with no network but its models'" : ""}; model access capped at ${TEAM_LEASE_MINUTES} minutes and 500 requests, for ${input.models.join(", ") || "no model"} alone` });
     return vm;
   }
 

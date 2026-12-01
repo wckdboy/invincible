@@ -1711,6 +1711,7 @@ export function createApp(ctx: AppContext) {
       origin: publicOrigin,
       nameOf: (device) => ctx.store.device(device)?.name ?? null,
       agents: () => (ctx.team ? ctx.team.store.agents().map((a) => ({ id: a.id, name: a.name })) : []),
+      online: (agent) => ctx.a2aServer?.online(agent) ?? false,
       ownTools: appTools(""),
       // (An embedder that can't be told to be yours counts as paid.)
       indexed: () => {
@@ -3587,7 +3588,9 @@ export function createApp(ctx: AppContext) {
         const bound = teamMember(member.id).workspace;
         if (!bound || bound.node !== ctx.identity.id || !ctx.sandbox) throw new Error(`${task.app ? "a connected app's" : "another node's"} task runs beside its agent's VM on this node, and this agent's VM isn't here`);
         const providers = keyedProviders().filter((id) => models.some((ref) => ref.startsWith(`${id}/`)));
-        return taskVms.open({ vm: bound.id, task: task.id, ...(task.app ? { app: true as const } : {}), providers, models }, signal);
+        // (One whose answer goes back to an app reaches its models alone, unless you allowed its agent's network.)
+        const offline = task.app?.answered === true && !ctx.a2aServer?.online(task.assignee);
+        return taskVms.open({ vm: bound.id, task: task.id, ...(task.app ? { app: true as const } : {}), ...(offline ? { offline: true as const } : {}), providers, models }, signal);
       },
       // An agent's own task's gates in rounds of their own beside its VM, asked for an agent whose setting asks for them
       // (Agent.rounds: own-task gates, step 3), where this node makes rounds and its VM is here. None for a task, and they

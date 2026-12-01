@@ -593,6 +593,9 @@ export const A2AExposeInput = z.strictObject({
   on: z.boolean(),
   /** What its skill says of it, in your words (its card is public): its job is never used, which may be private. */
   description: z.string().trim().max(300).optional(),
+  /** Whether its tasks may be on its agent's own network (the internet, and what this node's sandboxes reach); left out, they
+   * reach their models alone. Said each time it is offered. */
+  online: z.boolean().optional(),
 });
 export type A2AExposeInput = z.infer<typeof A2AExposeInput>;
 

@@ -1,5 +1,6 @@
 import { holdsSecret, type OutsideAgentView, outsideCalled, outsideGivenBy, outsideInWords as inWords, outsideNeedsYou, type OutsideSignature, outsideStateWords, type OutsideTaskView, unseenNamed } from "@invincible/core/a2a-words";
 import { type AppAsk, outsideAppAsk } from "@invincible/core/app-ask";
+import { APP_ANSWERED_ONLINE } from "@invincible/core/apps-words";
 import { asShown } from "@invincible/core/plain";
 import type { GivenRow } from "./given.ts";
 import { firstSentence } from "./result.ts";
@@ -108,3 +109,6 @@ export function outsideAskWords(task: OutsideTaskView): { title: string; lede: s
   if (task.state === "input-required") return { title: `${outsideCalled(task.agentName)} asks you`, lede: `${who} asks this of “${task.title}”. Its words, not Invincible's: your answer goes to it.` };
   return { title: `Sign in for ${inWords(task.agentName)}`, lede: `${who} needs you to sign in before it goes on with “${task.title}”. Its words, not Invincible's:` };
 }
+
+/** What an offered agent's tasks for apps reach, under its switch. */
+export const networkWords = (offered: { online: boolean }): string => (offered.online ? `${APP_ANSWERED_ONLINE[0]!.toUpperCase()}${APP_ANSWERED_ONLINE.slice(1)}.` : "Its tasks reach their models and no other network.");

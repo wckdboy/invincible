@@ -973,7 +973,9 @@ test; 182 of them (connected apps' own that hold A2A's asks among them) were tak
   and the web, the CLI and `inv` say first that its answer goes back to the app (tested each). What comes of giving it again is
   a task of its own, whose answer goes to nobody. Resuming its agent or its conversation doesn't take it up, and one the app
   canceled is taken up by nobody (tested). Each run of it after the first, resumed or taken up by itself after a restart, is
-  charged to its grant's day before it begins, whatever is left of it, and isn't run where it can't be (tested). The same message, sent again or twice at once, is
+  charged to its grant's day before it begins, whatever is left of it, and isn't run where it can't be (tested); one you
+  declined, its charge given back, and took up later is charged on the day it runs, once (tested). Nothing of it begins once its app's
+  access has ended, waiting its turn, taken up by you or by itself after a restart (tested). The same message, sent again or twice at once, is
   asked once (tested). Past a limit, or where it can't be made, it is rejected in fixed words; why (a grant's id, its money,
   an agent's node) is in this node's log alone (tested; S6, S7). A call's body is 256 KB and 32 levels deep at most, counted before anything is made of it
   (tested); a grant keeps its last twenty rejected tasks (tested).
@@ -1003,16 +1005,35 @@ test; 182 of them (connected apps' own that hold A2A's asks among them) were tak
   (tested; M3, L6); it runs, once you approve it, in a VM of its own beside your agent's, sharing nothing of it, with that
   agent's gates and reviewer.
 - **What it is told of yours** (the final review's M1). A task whose answer goes back to an app is told what is listed and
-  nothing else: who its agent is, its job (the instructions you, or whoever made it, wrote), what the app asked, its own
-  workspace, gates and steps, its reviewer's notes, and your steers. Its runtime builds that list apart
+  nothing else:
+  - who its agent is (its name and handle), and its job (the instructions you, or whoever made it, wrote);
+  - what the app asked, and by what name it calls itself;
+  - the node's own words, the same for every task: how it works, is audited and reviewed, the name of the model it runs on,
+    and its VM (its paths, and whether it has a desktop or hardware tools);
+  - its own workspace (its agent's repository as it is now), plan, gates, steps, what they printed, and its changes;
+  - its reviewer's and its audits' words, and your steers;
+  - that a rule of yours refused a command, that a check of yours passed or failed, and that most of its budget is spent:
+    each in a fixed sentence, with no word or figure of yours.
+
+  Its runtime builds that list apart
   (`answeredTold`, team-runtime.ts), and a test holds what its run asks the node for to a list that was read: no memory, no
   notes of its agent's, no skill, no other work's result, no archive, no word of another agent's or of the primary's. Your tripwires hold it and your checks
-  run, and neither's name, words or output is told (`yoursUnsaid`, run.ts). It has no tool but its VM's. In its agent's
+  run, and neither's name, words or output is told, nor what it spent or may spend (`yoursUnsaid`, run.ts; tested, F2 of the
+  short re-check: no figure of yours in any prompt of one). It has no tool but its VM's. In its agent's
   repository it starts only from that as it is now, never from a clone other work left. Tested with a fact planted in each:
   in its plan, its work with a shell and with tools, its gates, its steers, its review and what that sends back, its audit,
   the planner's models taking it, and its repository; and over a real node, with your memory, notes, skills and archive, its agent's earlier work and its workspace, against
   the same words given by you (which are given all but the archive, as no task is). It isn't handed to another node, and has no agent of its own to pass work to (by construction:
   nothing in its run can). The consent page, the Agents page and the CLI say what it sees.
+- **What it reaches** (F1 of the short re-check, 1 December 2026). Its VM is on the models' gateway's network alone, whatever
+  its agent's own is: it reaches the models its lease names, held to their own tools (a provider's web search and fetch are
+  taken out of a held call; what a provider fetches of itself, an image a call names by its address, is between it and
+  the provider), and no internet, no network of yours, no search, no key of yours and no repository. You may allow
+  it its agent's own network, for each agent you offer, each time you offer it (`invincible a2a expose <agent> --online`, or the
+  Agents page; off until you say): then the consent page, the Agents page and the CLI say that it can reach the internet, and
+  from this node's sandboxes your network, and the ledger has a line. Offered again without it, taken back, or given a key of
+  yours since, it doesn't (tested each, and over a real node by the network its VM was made on). One offered by an older
+  version reaches none. A VM under way keeps the network it was made with.
 - **Data leaving.** You are told that what an agent says goes back, where you allow the app and beside each answer to it, and
   so is the agent, outside the marks (tested); an app over MCP reads how its task ended and no more. What goes back is whether it was proven (counts and a verdict), never its cost (tested; L2 of the final review), and of work that was proven
   what its agent said as it ended it, never the node's words of how it ended (its budget spent before it said it was done, and
@@ -1023,8 +1044,8 @@ test; 182 of them (connected apps' own that hold A2A's asks among them) were tak
   domain-separated (a newline in it), and a JWS signing input never holds one, so no signature of either kind passes
   for the other (by construction; not tested apart).
 - **Residual risk.** A task you approve does what its caller's words ask, within your agent's job, its VM, its gates and
-  its budget: whatever it can read (its agent's instructions, its repository, the web from an online VM) its caller can
-  ask it to say back, and nothing but that scan reviews its answer before it goes. Offer an agent with no repository or
+  its budget: whatever it can read (its agent's instructions, its repository, and where you allowed its network the web and
+  what this node's sandboxes reach) its caller can ask it to say back, and nothing but that scan reviews its answer before it goes. Offer an agent with no repository or
   instructions you'd keep private, or none: a key is withheld only where it has a key's shape. A caller's push credentials are kept in this node's `a2a.db` (600) as it gave them. **Not held:** how
   long a push address took to be refused. Which names resolve here, and to what, is never said (S2), but a connected app
   that asks many times, within its calls a minute, may tell by the time a name that resolves on your network from one that

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { LEASE_FILE, NOTES_DIR } from "@invincible/core";
-import { containerName, type DockerRunner, LABEL, type LayoutEntry, memoryLayoutMoves, memoryTokenStore, SandboxHost, seatVolumeName, TEAM_LEASE_MINUTES, volumeName, withoutInput } from "../src/index.ts";
+import { containerName, type DockerRunner, LABEL, type LayoutEntry, memoryLayoutMoves, memoryTokenStore, NETWORKS, SandboxHost, seatVolumeName, TEAM_LEASE_MINUTES, volumeName, withoutInput } from "../src/index.ts";
 
 /*
  * Layout 2 on an agent's VM (layout.ts; the owner's decisions of 27 November 2026): made in it new, moved to it from layout
@@ -21,7 +21,7 @@ const LISTED: LayoutEntry[] = [
   { name: "repo", to: "work", kind: "dir", bytes: 4096 },
 ];
 
-function fake(opts: { engine?: string; disk?: boolean; layout?: "2"; sharing?: boolean; runFails?: boolean; leaseFails?: (container: string) => boolean; extendFails?: boolean; listCut?: boolean; checkFails?: string; backFails?: boolean; labelFails?: boolean; layout2?: boolean; listWaits?: Promise<void>; stopFails?: boolean } = {}) {
+function fake(opts: { engine?: string; disk?: boolean; layout?: "2"; sharing?: boolean; runFails?: boolean; leaseFails?: (container: string) => boolean; extendFails?: boolean; listCut?: boolean; checkFails?: string; backFails?: boolean; labelFails?: boolean; layout2?: boolean; listWaits?: Promise<void>; stopFails?: boolean; reaches?: "online" | "gateway" } = {}) {
   const containers = new Map<string, { labels: Record<string, string>; mounts: Mount[]; status: string; image: string }>();
   const calls: string[][] = [];
   /** The modes MOVE_PY was run in, in order, and the word each was given (the move's own), if any. */
@@ -50,7 +50,7 @@ function fake(opts: { engine?: string; disk?: boolean; layout?: "2"; sharing?: b
   const work = opts.disk ? `/var/lib/invincible-workspaces/${ID}` : null;
   containers.set(containerName(ID), {
     labels: {
-      [LABEL]: "1", [`${LABEL}.id`]: ID, [`${LABEL}.node`]: "test", [`${LABEL}.run`]: RUN, [`${LABEL}.network`]: "gateway", [`${LABEL}.ephemeral`]: "false",
+      [LABEL]: "1", [`${LABEL}.id`]: ID, [`${LABEL}.node`]: "test", [`${LABEL}.run`]: RUN, [`${LABEL}.network`]: opts.reaches ?? "gateway", [`${LABEL}.ephemeral`]: "false",
       [`${LABEL}.isolation`]: "vm", [`${LABEL}.providers`]: "openai", [`${LABEL}.disk`]: opts.disk ? "20" : "none", [`${LABEL}.created`]: "1000", [`${LABEL}.expires`]: "2000",
       ...(opts.layout ? { [`${LABEL}.layout`]: opts.layout } : {}),
     },
@@ -608,6 +608,19 @@ describe("another node's task's VM", () => {
     expect(f.tokens.revoked).toEqual(["test-only-hash-2"]);
     // And it is known as what it is: a task's, which no route reaches into.
     expect(await f.host.taskVms()).toEqual([]);
+  });
+
+  // The short re-check of A2A's final review, F1 (1 December 2026).
+  test("made with no network is on the models' gateway's alone, whatever its agent's is; otherwise on its agent's", async () => {
+    for (const [own, offline, made] of [["online", true, "gateway"], ["gateway", true, "gateway"], ["online", undefined, "online"], ["gateway", undefined, "gateway"]] as const) {
+      const f = fake({ layout: "2", reaches: own });
+      const vm = await f.host.createTaskVm({ ...task, app: true, ...(offline ? { offline } : {}) });
+      expect([own, offline, vm.network]).toEqual([own, offline, made]);
+      const run = f.calls.find((a) => a[0] === "run" && a.includes(`${LABEL}.task=${task.task}`))!;
+      // (Every one of them is on the gateway's network; one that is online, on the internet's besides.)
+      expect([own, offline, run.filter((_, i) => run[i - 1] === "--network")]).toEqual([own, offline, made === "online" ? [NETWORKS.online.name, NETWORKS.gateway.name] : [NETWORKS.gateway.name]]);
+      expect([own, offline, f.ledger.find((e) => e.resource === "sandbox.task-lease")?.detail?.includes("with no network but its models'")]).toEqual([own, offline, offline === true]);
+    }
   });
 
   test("its lease ended as its task ends (R4-7) is revoked then, and never renewed with its agent's again, whatever becomes of the VM", async () => {

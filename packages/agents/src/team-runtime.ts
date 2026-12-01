@@ -922,8 +922,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
   }
   const whoIs = (agent: Agent): string => `You are ${agent.name} (${agent.id}), one of the owner's agents, with a job of your own; the primary leads the work. Say plainly what you did, what you checked and what you could not do. This VM and coding harness are tools for your assigned work. Keep your contributions attributable to your own name.`;
   /**
-   * A task whose answer goes back to a connected app (TeamTaskApp.answered) is told this, and nothing else: who its agent
-   * is, and its job. No memory, no notes, no skills, no other work's results: whatever goes into its prompts may come out
+   * A task whose answer goes back to a connected app (TeamTaskApp.answered) is told this, and nothing else of yours beside
+   * what is asked and its own work: who its agent is, and its job. No memory, no notes, no skills, no other work's results: whatever goes into its prompts may come out
    * in what it says (docs/SECURITY.md). What isn't here isn't told.
    */
   const answeredTold = (agent: Agent): Told => ({ instructions: [whoIs(agent), brief(agent, false) ?? agent.instructions].filter(Boolean).join("\n\n"), context: () => undefined });

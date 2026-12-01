@@ -17,12 +17,12 @@ import { type PrimaryTool, TOOLS } from "../src/tools.ts";
 const ORIGIN = "https://node.example.test";
 const VERIFIER = "v".repeat(48);
 
-function world() {
+function world(online = new Set<string>()) {
   const db = new Database(":memory:");
   let apps: Apps | null = null;
   const auth = new AuthServer({ db, origin: () => ORIGIN, on: () => true, resources: [APP_RESOURCE], consentPath: (id) => `/#/apps/allow/${id}`, onEvent: (e) => apps?.event(e) });
   auth.register(A2A_RESOURCE);
-  apps = new Apps({ db, auth, origin: () => ORIGIN, agents: () => [{ id: "ada", name: "Ada" }], ownTools: [], indexed: () => false, ledger: () => {}, notice: () => {}, clearNotice: () => {} });
+  apps = new Apps({ db, auth, origin: () => ORIGIN, agents: () => [{ id: "ada", name: "Ada" }], online: (id) => online.has(id), ownTools: [], indexed: () => false, ledger: () => {}, notice: () => {}, clearNotice: () => {} });
   apps.setOn({ kind: "admin", device: "n_admin", scopes: ["fleet:admin", "mind:read", "chat", "mind:write", "connect", "sandbox"] }, true);
   return { auth, apps };
 }
@@ -37,12 +37,18 @@ async function ask(auth: AuthServer, resource: string, scope: string): Promise<s
 }
 
 test("every app is listed, an A2A grant beside an MCP one, each saying which resource it is for", async () => {
-  const { auth, apps } = world();
+  const online = new Set<string>();
+  const { auth, apps } = world(online);
   await apps.consent({ ...admin, scopes: [...admin.scopes] }, { request: await ask(auth, "/mcp", "mind:read chat"), allow: true, scopes: ["mind:read", "chat"] }, ORIGIN);
   const a2aRequest = await ask(auth, "/a2a", "chat sandbox");
   // The consent page is told what the A2A endpoint offers, and that nothing of it waits.
   expect(apps.request({ ...admin, scopes: [...admin.scopes] }, a2aRequest)).toMatchObject({ resource: { path: "/a2a", label: "A2A", answered: true }, offered: ["chat"], waits: [], asked: ["chat"], unknown: ["sandbox"] });
   expect(apps.request({ ...admin, scopes: [...admin.scopes] }, await ask(auth, "/mcp", "chat")).resource).toEqual({ path: "/mcp", label: "MCP" });
+  // Of each agent, whether what it is asked there may reach the network, which it may only where you allowed it: never at MCP's. F1.
+  const agentsAt = async (resource: string) => apps.request({ ...admin, scopes: [...admin.scopes] }, resource === "/a2a" ? a2aRequest : await ask(auth, resource, "chat")).agents;
+  expect([await agentsAt("/a2a"), await agentsAt("/mcp")]).toEqual([[{ id: "ada", name: "Ada" }], [{ id: "ada", name: "Ada" }]]);
+  online.add("ada");
+  expect([await agentsAt("/a2a"), await agentsAt("/mcp")]).toEqual([[{ id: "ada", name: "Ada", online: true }], [{ id: "ada", name: "Ada" }]]);
   const a2a = await apps.consent({ ...admin, scopes: [...admin.scopes] }, { request: a2aRequest, allow: true, scopes: ["chat"], agents: ["ada"], dailyUsd: 3 }, ORIGIN);
   expect(a2a.grant).toMatchObject({ resource: { path: "/a2a", label: "A2A" }, scopes: ["chat"], waiting: [], agents: ["ada"], dailyUsd: 3 });
   const listed = (await apps.list({ ...admin, scopes: [...admin.scopes] })).grants.map((g) => [g.resource.label, g.client.name]);

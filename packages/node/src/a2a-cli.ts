@@ -1,4 +1,4 @@
-import { APP_ANSWERED_SEES, plainLine, plainText, shownExactly, type RouteName } from "@invincible/core";
+import { APP_ANSWERED_ONLINE, APP_ANSWERED_SEES, plainLine, plainText, shownExactly, type RouteName } from "@invincible/core";
 import { type A2AServeStatus, type OutsideAgentView, outsideCalled, outsideGivenBy, outsideKeyProvider, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a";
 import { outsideAskLines } from "./app-ask-lines.ts";
 
@@ -38,10 +38,12 @@ checked; sending one a task is outward, and waits for your yes unless you allowe
 Your agents over A2A (this node's A2A server: its signed card at its public origin; each caller authorized by
 this node's authorization server and held to its grant: which agents, a spend limit a day)
   a2a serve [on|off]                serve them, or stop (off until you say); with none, where it stands and why
-  a2a expose <agent> on|off ["<what its skill says>"]
+  a2a expose <agent> on|off [--online] ["<what its skill says>"]
                                     offer one of your agents to connected apps, or take it back (none until you say;
                                     one holding your keys, or in sensitive mode, never). Its card is public: the words
-                                    are yours, never its job's`;
+                                    are yours, never its job's. Its tasks reach their models and no other network;
+                                    with --online (said each time you offer it) they may be on its own VM's: the
+                                    internet, and from this node's sandboxes your network`;
 
 const indent = (text: string) => plainText(text).trimEnd().split("\n").map((l) => `    ${l}`).join("\n");
 
@@ -80,7 +82,7 @@ function showTask(t: OutsideTaskView, print: (s: string) => void): void {
 function printServing(s: A2AServeStatus, print: (line: string) => void): void {
   print(s.served ? `Serving your exposed agents over A2A: its card is at ${s.card}` : `Not serving over A2A${s.why ? `: ${s.why}` : ""}.${s.on ? "" : " Turn it on with invincible a2a serve on."}`);
   if (!s.exposed.length) print("No agent is exposed: invincible a2a expose <agent> on");
-  for (const e of s.exposed) print(`  ${e.agent} · ${plainLine(e.description)}`);
+  for (const e of s.exposed) print(`  ${e.agent} · ${plainLine(e.description)}${e.online ? ` · ${APP_ANSWERED_ONLINE}` : ""}`);
   if (s.exposed.length) print(`What an agent says at the end goes back to the app that asked. ${APP_ANSWERED_SEES}`);
 }
 
@@ -105,10 +107,14 @@ export async function a2aCommand(api: Api, sub: string | undefined, args: string
     return;
   }
   if (sub === "expose") {
-    const agent = need(args[0], 'a2a expose <agent> on|off ["<what its skill says>"]');
-    if (args[1] !== "on" && args[1] !== "off") throw new Error('usage: invincible a2a expose <agent> on|off ["<what its skill says>"]');
+    const usage = 'a2a expose <agent> on|off [--online] ["<what its skill says>"]';
+    const agent = need(args[0], usage);
+    // (--online offers it, as `on` does: there is nothing to allow of one that isn't.)
+    const online = flags.online === true;
+    const on = args[1] === undefined && online ? "on" : args[1];
+    if ((on !== "on" && on !== "off") || (on === "off" && online)) throw new Error(`usage: invincible ${usage}`);
     const description = args.slice(2).join(" ").trim();
-    printServing(await api.call<A2AServeStatus>("exposeToA2a", { agent, on: args[1] === "on", ...(description ? { description } : {}) }), print);
+    printServing(await api.call<A2AServeStatus>("exposeToA2a", { agent, on: on === "on", ...(online ? { online } : {}), ...(description ? { description } : {}) }), print);
     return;
   }
   if (sub === "help") {

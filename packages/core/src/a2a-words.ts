@@ -237,7 +237,8 @@ export interface A2AServeStatus {
   why: string | null;
   origin: string | null;
   card: string | null;
-  exposed: { agent: string; description: string; exposedAt: number }[];
+  /** `online`: its tasks may be on its agent's own network (you allowed it). */
+  exposed: { agent: string; description: string; online: boolean; exposedAt: number }[];
 }
 
 /** Whether it waits on you (an ask in Needs you): to send it, an answer, or a sign-in. */

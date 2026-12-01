@@ -1,7 +1,7 @@
 import { A2A_LIMITS, type A2AServeStatus, type OutsideAgentView, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a-words";
 import { APP_ANSWERED_SEES } from "@invincible/core/apps-words";
 import { type Ctx, errorMessage } from "../context.ts";
-import { outsideAskWords, outsideCalled, outsideEcho, outsideLine, outsideSent, outsideUnsendable, signatureWords } from "../lib/outside.ts";
+import { networkWords, outsideAskWords, outsideCalled, outsideEcho, outsideLine, outsideSent, outsideUnsendable, signatureWords } from "../lib/outside.ts";
 import { relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, field, list, listRow, section, switchControl } from "../ui/controls.ts";
 import { confirmAction, openSheet } from "../ui/dialog.ts";
@@ -85,15 +85,26 @@ export function servingSection(ctx: Ctx, signal: AbortSignal): HTMLElement | nul
           sub: status.served ? h("span", {}, "Its card is at ", h("span", { class: "tech" }, status.card ?? "")) : `Not served${status.why ? `: ${status.why}` : ""}.`,
           wrap: true,
         }),
-        ...agents.map((agent) => {
+        ...agents.flatMap((agent) => {
           const never = agent.keys?.length ? "It holds keys of yours: never offered." : agent.sensitive ? "It works in sensitive mode: never offered." : null;
-          return listRow({
+          const offered = status!.exposed.find((e) => e.agent === agent.id);
+          const offer = listRow({
             lead: "user",
             title: switchControl(`Offer ${agent.name}`, exposed.has(agent.id), (on) => void change("/api/a2a/expose", { agent: agent.id, on }), { disabled: Boolean(never) && !exposed.has(agent.id) }),
-            sub: never ?? (exposed.has(agent.id) ? (status!.exposed.find((e) => e.agent === agent.id)?.description ?? "") : "Not offered"),
+            sub: never ?? (offered ? offered.description : "Not offered"),
             wrap: true,
             key: `expose:${agent.id}`,
           });
+          if (!offered || never) return [offer];
+          // (Its words are kept as they are: offering it again says them, and its network, anew.)
+          const network = listRow({
+            lead: "globe",
+            title: switchControl(`Let ${agent.name}'s tasks for apps use its network`, offered.online, (online) => void change("/api/a2a/expose", { agent: agent.id, on: true, online, description: offered.description })),
+            sub: networkWords(offered),
+            wrap: true,
+            key: `network:${agent.id}`,
+          });
+          return [offer, network];
         }),
       ]),
     );
