@@ -76,7 +76,51 @@ describe("that a model is at work", () => {
   });
   const said = (events: ChatStreamEvent[]) => events.filter((e) => e.type === "thinking");
 
-  test("is said once it has shown nothing for a while, at most twice a second: how long, and how much it has sent unseen; never a word of it", async () => {
+  // (These two watch the whole process, so each is alone; every other waits beside the rest, each an answer of its own.)
+  test("is counted from what was shown last: a look's step as its words; and nothing goes on counting once it has ended", async () => {
+    const [set, clear] = [globalThis.setInterval, globalThis.clearInterval];
+    const under = new Set<unknown>();
+    globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => { const timer = set(...args); under.add(timer); return timer; }) as typeof setInterval;
+    globalThis.clearInterval = ((timer: Parameters<typeof clearInterval>[0]) => { under.delete(timer); clear(timer); }) as typeof clearInterval;
+    try {
+      const { events } = await answered([streamed(async (put) => {
+        await Bun.sleep(150);
+        put(part(0, "look", "{}"));
+        put(part(1, "find", "{}"));
+        await Bun.sleep(400);
+        put(END);
+      }), say("Done.")], { ctx: { quietSaidMs: 200 }, run: async () => "x" });
+      const told = said(events);
+      expect(told.length).toBeGreaterThanOrEqual(1);
+      // (From the call's beginning it would be said at 200 ms, 50 ms after the step.)
+      expect(events.findIndex((e) => e.type === "thinking")).toBeGreaterThan(events.findIndex((e) => e.type === "tool"));
+      expect(told[0]!.ms).toBeLessThan(400);
+      expect(told[0]!.chars).toBeLessThan(3);
+      expect(under.size).toBe(0);
+    } finally {
+      Object.assign(globalThis, { setInterval: set, clearInterval: clear });
+    }
+  });
+
+  test("a call that fails while that is being taken fails as it would, and nothing is left unhandled", async () => {
+    const unhandled: unknown[] = [];
+    const note = (error: unknown) => void unhandled.push(error);
+    process.on("unhandledRejection", note);
+    try {
+      const { kinds, events } = await answered([streamed(async (put) => {
+        put({ choices: [{ delta: { content: "First." } }] });
+        await Bun.sleep(150);
+        throw new Error("the line dropped");
+      })], { slow: 100, ctx: { quietSaidMs: 20 } });
+      expect(kinds.slice(0, 3)).toEqual(["model", "text First.", "thinking"]);
+      expect(events.at(-1)).toMatchObject({ type: "error", error: expect.stringContaining("the line dropped") });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", note);
+    }
+  });
+
+  test.concurrent("is said once it has shown nothing for a while, at most twice a second: how long, and how much it has sent unseen; never a word of it", async () => {
     const { events, kinds } = await answered([thinks], { ctx: { quietSaidMs: 200 } });
     const told = said(events);
     expect(told.length).toBeGreaterThanOrEqual(2);
@@ -91,7 +135,7 @@ describe("that a model is at work", () => {
     expect(kinds.slice(-2)).toEqual(["text It is.", "done"]);
   });
 
-  test("within the first two seconds, whoever answers, whether its provider sends its thinking or nothing at all", async () => {
+  test.concurrent("within the first two seconds, whoever answers, whether its provider sends its thinking or nothing at all", async () => {
     const silent = streamed(async (put) => {
       await Bun.sleep(1_700);
       put({ choices: [{ delta: { content: "It is." }, finish_reason: "stop" }] });
@@ -102,7 +146,7 @@ describe("that a model is at work", () => {
     expect(said(events)[0]!.ms).toBeLessThan(1_500);
   });
 
-  test("is counted over calls, and from a tool's step and its result as from its words", async () => {
+  test.concurrent("is counted over calls, and from a tool's step and its result as from its words", async () => {
     const asks = (name: string, i: number) => streamed(async (put) => {
       await Bun.sleep(900);
       put(part(0, name, `{"i":${i}}`));
@@ -130,7 +174,7 @@ describe("that a model is at work", () => {
     for (const answer of [stepped, long, beside, begun]) expect((await answer).kinds).not.toContain("thinking");
   });
 
-  test("is said of a silent one less often: every two seconds", async () => {
+  test.concurrent("is said of a silent one less often: every two seconds", async () => {
     const silent = streamed(async (put) => {
       await Bun.sleep(1_500);
       put({ choices: [{ delta: { content: "It is." }, finish_reason: "stop" }] });
@@ -145,32 +189,7 @@ describe("that a model is at work", () => {
     expect(said((await answered([stopped], { ctx: { quietSaidMs: 100 } })).events)).toMatchObject([{ chars: 2 }]);
   });
 
-  test("is counted from what was shown last: a look's step as its words; and nothing goes on counting once it has ended", async () => {
-    const [set, clear] = [globalThis.setInterval, globalThis.clearInterval];
-    const under = new Set<unknown>();
-    globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => { const timer = set(...args); under.add(timer); return timer; }) as typeof setInterval;
-    globalThis.clearInterval = ((timer: Parameters<typeof clearInterval>[0]) => { under.delete(timer); clear(timer); }) as typeof clearInterval;
-    try {
-      const { events } = await answered([streamed(async (put) => {
-        await Bun.sleep(150);
-        put(part(0, "look", "{}"));
-        put(part(1, "find", "{}"));
-        await Bun.sleep(400);
-        put(END);
-      }), say("Done.")], { ctx: { quietSaidMs: 200 }, run: async () => "x" });
-      const told = said(events);
-      expect(told.length).toBeGreaterThanOrEqual(1);
-      // (From the call's beginning it would be said at 200 ms, 50 ms after the step.)
-      expect(events.findIndex((e) => e.type === "thinking")).toBeGreaterThan(events.findIndex((e) => e.type === "tool"));
-      expect(told[0]!.ms).toBeLessThan(400);
-      expect(told[0]!.chars).toBeLessThan(3);
-      expect(under.size).toBe(0);
-    } finally {
-      Object.assign(globalThis, { setInterval: set, clearInterval: clear });
-    }
-  });
-
-  test("is said to nobody who isn't watching, and not while it shows its words", async () => {
+  test.concurrent("is said to nobody who isn't watching, and not while it shows its words", async () => {
     expect((await answered([thinks], { live: false, ctx: { quietSaidMs: 100 } })).kinds).not.toContain("thinking");
     const talks = streamed(async (put) => {
       for (let i = 0; i < 10; i++) {
@@ -182,25 +201,7 @@ describe("that a model is at work", () => {
     expect((await answered([talks], { ctx: { quietSaidMs: 400 } })).kinds).not.toContain("thinking");
   });
 
-  test("a call that fails while that is being taken fails as it would, and nothing is left unhandled", async () => {
-    const unhandled: unknown[] = [];
-    const note = (error: unknown) => void unhandled.push(error);
-    process.on("unhandledRejection", note);
-    try {
-      const { kinds, events } = await answered([streamed(async (put) => {
-        put({ choices: [{ delta: { content: "First." } }] });
-        await Bun.sleep(150);
-        throw new Error("the line dropped");
-      })], { slow: 100, ctx: { quietSaidMs: 20 } });
-      expect(kinds.slice(0, 3)).toEqual(["model", "text First.", "thinking"]);
-      expect(events.at(-1)).toMatchObject({ type: "error", error: expect.stringContaining("the line dropped") });
-      expect(unhandled).toEqual([]);
-    } finally {
-      process.off("unhandledRejection", note);
-    }
-  });
-
-  test("is said of a call being written after its words, from the last of them, and stops with the call", async () => {
+  test.concurrent("is said of a call being written after its words, from the last of them, and stops with the call", async () => {
     const writes = streamed(async (put) => {
       put({ choices: [{ delta: { content: "I'll write it." } }] });
       put(part(0, "write", '{"text":"'));
@@ -219,7 +220,7 @@ describe("that a model is at work", () => {
     expect(said(events).at(-1)!.chars).toBeLessThan(60);
   });
 
-  test("Claude's and OpenAI's are counted too: thinking and what a call is given", async () => {
+  test.concurrent("Claude's and OpenAI's are counted too: thinking and what a call is given", async () => {
     const event = (type: string, more: object = {}): string => `event: ${type}\ndata: ${JSON.stringify({ type, ...more })}\n\n`;
     const claude = streamed(async (put) => {
       put(event("message_start", { message: { id: "m", type: "message", role: "assistant", model: "one", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 7, output_tokens: 0 } } }));
@@ -250,7 +251,7 @@ describe("that a model is at work", () => {
 });
 
 describe("the looks it asks for", () => {
-  test("begin as each is asked for, while it goes on asking; each is run once, and the model is given them in its order", async () => {
+  test.concurrent("begin as each is asked for, while it goes on asking; each is run once, and the model is given them in its order", async () => {
     const began = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
     const seen: string[] = [];
     const { ran, kinds, bodies } = await answered(
@@ -285,7 +286,7 @@ describe("the looks it asks for", () => {
     expect(bodies[1].messages.filter((m: any) => m.role === "tool").map((m: any) => [m.tool_call_id, m.content])).toEqual([["c0", "a"], ["c1", "b"], ["c2", "c"]]);
   });
 
-  test("are shown as they begin: before the model has ended asking", async () => {
+  test.concurrent("are shown as they begin: before the model has ended asking", async () => {
     const shown = Promise.withResolvers<void>();
     const steps: string[] = [];
     const fetch = (async () => streamed(async (put) => {
@@ -305,7 +306,7 @@ describe("the looks it asks for", () => {
     expect(steps[0]).toBe("look");
   });
 
-  test("only those that come before anything that may change something: the rest wait for their place", async () => {
+  test.concurrent("only those that come before anything that may change something: the rest wait for their place", async () => {
     let ended = false;
     const order: string[] = [];
     const { ran } = await answered(
@@ -324,7 +325,7 @@ describe("the looks it asks for", () => {
     expect(order).toEqual(["look before", "write after", "find after", "look after"]);
   });
 
-  test("the same asked again isn't begun early, and not at all a third time", async () => {
+  test.concurrent("the same asked again isn't begun early, and not at all a third time", async () => {
     const { ran, bodies } = await answered([streamed(async (put) => {
       for (let i = 0; i < 4; i++) put(part(i, "look", '{"q":1}'));
       put(END);
@@ -333,7 +334,7 @@ describe("the looks it asks for", () => {
     expect(bodies[1].messages.filter((m: any) => m.role === "tool").map((m: any) => m.content.startsWith("Error: Not run"))).toEqual([false, false, true, true]);
   });
 
-  test("each reports once, however slowly what watches it takes what it is told", async () => {
+  test.concurrent("each reports once, however slowly what watches it takes what it is told", async () => {
     for (let slow = 0; slow <= 20; slow += 2) {
       const { events } = await answered([streamed(async (put) => {
         for (let i = 0; i < 7; i++) put(part(i, "look", `{"i":${i}}`));
@@ -346,7 +347,7 @@ describe("the looks it asks for", () => {
     }
   });
 
-  test("one its provider hasn't sent whole as it begins the next isn't begun, nor any after it: each in its place, with all it was given", async () => {
+  test.concurrent("one its provider hasn't sent whole as it begins the next isn't begun, nor any after it: each in its place, with all it was given", async () => {
     let ended = false;
     const order: string[] = [];
     const apart = (first: string, said: string) => streamed(async (put) => {
@@ -367,7 +368,7 @@ describe("the looks it asks for", () => {
     }
   });
 
-  test("two a provider gave one id are two: each is given what its own came to", async () => {
+  test.concurrent("two a provider gave one id are two: each is given what its own came to", async () => {
     const alike = (index: number, q: string) => ({ choices: [{ delta: { tool_calls: [{ index, id: "same", function: { name: "look", arguments: JSON.stringify({ q }) } }] } }] });
     const { ran, bodies } = await answered([streamed(async (put) => {
       for (const [i, q] of ["a", "b", "c"].entries()) put(alike(i, q));
@@ -377,7 +378,7 @@ describe("the looks it asks for", () => {
     expect(bodies[1].messages.filter((m: any) => m.role === "tool").map((m: any) => m.content)).toEqual(["a", "b", "c"]);
   });
 
-  test("not more than eight at once; and none begins early for an answer nobody watches", async () => {
+  test.concurrent("not more than eight at once; and none begins early for an answer nobody watches", async () => {
     let now = 0;
     let most = 0;
     const many = streamed(async (put) => {
@@ -399,7 +400,7 @@ describe("the looks it asks for", () => {
     expect(before).toEqual([false, false]);
   });
 
-  test("one named through use_tool is begun and shown as the tool it stands for", async () => {
+  test.concurrent("one named through use_tool is begun and shown as the tool it stands for", async () => {
     const { kinds } = await answered([streamed(async (put) => {
       put(part(0, "use_tool", '{"name":"find"}'));
       put(part(1, "look", "{}"));
@@ -409,7 +410,7 @@ describe("the looks it asks for", () => {
     expect(kinds.slice(1, 3).sort()).toEqual(["tool find", "tool_result find"].sort());
   });
 
-  test("where its call then fails, what was begun reports, and nothing is run again for nothing: the next model is asked", async () => {
+  test.concurrent("where its call then fails, what was begun reports, and nothing is run again for nothing: the next model is asked", async () => {
     for (const slow of [0, 40]) {
       const meter = new TurnMeter("asked", "planner");
       const { kinds, ran } = await answered([streamed(async (put) => {
@@ -425,7 +426,7 @@ describe("the looks it asks for", () => {
     }
   });
 
-  test("a message of yours that comes while one runs waits for it to report, then is told", async () => {
+  test.concurrent("a message of yours that comes while one runs waits for it to report, then is told", async () => {
     const steering = new Steering();
     const { kinds } = await answered([streamed(async (put) => {
       put(part(0, "look", "{}"));
@@ -440,7 +441,7 @@ describe("the looks it asks for", () => {
     expect(kinds.filter((k) => k.startsWith("tool ")).length).toBe(kinds.filter((k) => k.startsWith("tool_result")).length);
   });
 
-  test("Claude's and OpenAI's begin early too", async () => {
+  test.concurrent("Claude's and OpenAI's begin early too", async () => {
     const event = (type: string, more: object = {}): string => `event: ${type}\ndata: ${JSON.stringify({ type, ...more })}\n\n`;
     const began = Promise.withResolvers<void>();
     const block = (index: number, name: string) =>
