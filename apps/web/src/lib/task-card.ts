@@ -56,11 +56,12 @@ export type TaskAction = "approve" | "decline" | "stop" | "resume" | "again" | "
 
 /** What can be done with a task: a proposal approved or declined, work in hand stopped, work that ended unverified
  * resumed or given again, and verified work it kept shipped as a pull request (not a fix: that goes onto its own). */
-export function taskActions(task: Pick<TeamTask, "status" | "verified" | "changes" | "fix" | "shipped">): TaskAction[] {
+export function taskActions(task: Pick<TeamTask, "status" | "verified" | "changes" | "fix" | "shipped" | "app">): TaskAction[] {
   if (task.status === "proposed") return ["approve", "decline"];
   if (task.status === "queued" || task.status === "running") return ["stop"];
   if (task.status === "done") return !task.verified ? ["again"] : task.changes && !task.fix && !task.shipped ? ["ship"] : [];
-  return ["resume", "again"];
+  // (One its app canceled is taken up again by nobody.)
+  return task.app?.canceled === undefined ? ["resume", "again"] : ["again"];
 }
 
 /**
@@ -69,7 +70,7 @@ export function taskActions(task: Pick<TeamTask, "status" | "verified" | "change
  * verified given again; declining, stopping and the others in its menu. Work in hand, or verified with nothing to ship,
  * has no answer in full: a list of ten queued tasks isn't ten Stops.
  */
-export function taskAnswers(task: Pick<TeamTask, "status" | "verified" | "changes" | "fix" | "shipped">): { prominent: TaskAction | null; rest: TaskAction[] } {
+export function taskAnswers(task: Pick<TeamTask, "status" | "verified" | "changes" | "fix" | "shipped" | "app">): { prominent: TaskAction | null; rest: TaskAction[] } {
   switch (task.status) {
     case "proposed":
       return { prominent: "approve", rest: ["decline"] };
@@ -83,7 +84,7 @@ export function taskAnswers(task: Pick<TeamTask, "status" | "verified" | "change
       return { prominent: "again", rest: ["resume"] };
     case "stopped":
     case "interrupted":
-      return { prominent: "resume", rest: ["again"] };
+      return task.app?.canceled === undefined ? { prominent: "resume", rest: ["again"] } : { prominent: "again", rest: [] };
   }
 }
 

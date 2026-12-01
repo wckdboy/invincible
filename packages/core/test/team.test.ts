@@ -185,9 +185,11 @@ describe("a steer of a running task", () => {
   test("yours to give with fleet:admin, as giving and stopping a task are; your agent's with mind:write, as its giving is", () => {
     expect(routes.steerTeamTask).toMatchObject({ method: "POST", path: "/api/team/steer", scope: "fleet:admin" });
     expect(routes.primarySteer).toMatchObject({ method: "POST", path: "/api/team/primary-steer", scope: "mind:write" });
-    // One schema for both: whoever steers, it is the same words to the same work.
-    // (The same words, but for a change's key: yours to send, never your agent's.)
-    expect(Object.keys(routes.primarySteer.input.shape)).toEqual(Object.keys(routes.steerTeamTask.input.shape).filter((field) => field !== "key"));
+    // Whoever steers, it is the same words to the same work.
+    // (But for a change's key, and the app a task's answer goes back to: yours to send, never your agent's.)
+    expect(Object.keys(routes.primarySteer.input.shape)).toEqual(Object.keys(routes.steerTeamTask.input.shape).filter((field) => field !== "key" && field !== "app"));
+    expect(routes.primarySteer.input.safeParse({ task: "task-abcdefghijkl", text: "x", app: "ag_A" }).success).toBe(false);
+    expect(routes.steerTeamTask.input.safeParse({ task: "task-abcdefghijkl", text: "x", app: "ag_A" }).success).toBe(true);
     for (const field of ["task", "agent", "text"] as const) expect(routes.primarySteer.input.shape[field]).toBe(routes.steerTeamTask.input.shape[field]);
   });
 });

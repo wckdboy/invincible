@@ -106,7 +106,8 @@ export interface A2ALine {
 export interface A2ATeam {
   agent(id: string): { id: string; name: string; role: string; keys: boolean; sensitive: boolean } | null;
   task(id: string): TeamTask | null;
-  stop(id: string, why: string): void;
+  /** A task taken back by the app that asked for it: it ends, and nobody takes it up again. */
+  cancel(id: string): void;
   /** What its work cost at your prices, where it is known. */
   costUsd(task: TeamTask): number | null;
 }
@@ -744,7 +745,7 @@ export class A2AServer {
   private cancel(id: string, grant: A2AGrant): A2ATask {
     const row = this.mine(id, grant);
     if (A2A_TERMINAL.has(this.view(row).status.state)) throw new ProtocolError("taskNotCancelable", "that task has ended");
-    this.ports.team?.()?.stop(row.team_task!, "Canceled by the connected app that asked for it.");
+    this.ports.team?.()?.cancel(row.team_task!);
     this.record(grant, { class: "modify", name: "CancelTask", outcome: "ok", agent: row.agent });
     this.changed();
     return this.view(row);

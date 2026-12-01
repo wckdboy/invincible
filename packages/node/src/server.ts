@@ -3726,6 +3726,13 @@ export function createApp(ctx: AppContext) {
       mayResumeHanded: (task) => (ctx.handoffs ? ctx.handoffs.resumable(task) : "This node's fabric is off: a task another node handed over isn't taken up again here."),
       resumedHanded: (task) => ctx.handoffs?.resumed(task),
       appStands: (grant) => !appEnded(grant),
+      // Each run of one of its tasks after the first is the app's money too: its day's, as its ask was (`appAsk`).
+      ranAgain: (task) => {
+        const grant = authServer?.grant(task.app!.id);
+        if (!grant || !authServer) throw new Error("its grant isn't on this node");
+        authServer.spent(grant, task.budgetUsd ?? 0, "run_again");
+        apps?.record(grant, "modify", "run_again", "ok", { agent: task.assignee, usd: task.budgetUsd ?? 0 });
+      },
       // What a connected app asked of an agent over A2A isn't started once you offer that agent no longer.
       mayStart: (task) => ctx.a2aServer?.mayStart(task) ?? null,
       onTaskEnded: (task) => {
@@ -6380,7 +6387,7 @@ export function createApp(ctx: AppContext) {
           return one ? { id: one.id, name: one.name, role: one.role, keys: Boolean(one.keys?.length), sensitive: one.sensitive === true } : null;
         },
         task: (id) => service.task(id),
-        stop: (id, why) => service.stopTask(id, why),
+        cancel: (id) => service.cancelByApp(id),
         costUsd: (task) => {
           if (!task.record?.spent.length) return null;
           const cost = costOf(task.record.spent as UsageLine[], moneyOf(ctx.store));

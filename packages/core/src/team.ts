@@ -304,10 +304,14 @@ export interface TeamOutcome {
  * and its reviewer judges the work against its goal and every steer, in order. `task` names the task; `agent`, the task
  * that agent is running now (one only: an agent works one thing at a time). A task takes TEAM_LIMITS.steers in all.
  */
-export const TeamSteerInput = z
-  .strictObject({ task: TeamTaskId.optional(), agent: AgentId.optional(), text: z.string().trim().min(1).max(TEAM_LIMITS.steer) })
-  .refine((input) => Boolean(input.task) !== Boolean(input.agent), "name the task, or the agent whose running task it is (one of them)");
+const STEER_WORDS = { task: TeamTaskId.optional(), agent: AgentId.optional(), text: z.string().trim().min(1).max(TEAM_LIMITS.steer) };
+const oneSteered = (input: { task?: string; agent?: string }): boolean => Boolean(input.task) !== Boolean(input.agent);
+const ONE_STEERED = "name the task, or the agent whose running task it is (one of them)";
+/** Yours: `app`, the connected app whose task it is (its grant), where its answer goes back to it: said back, as TeamControlInput.app. */
+export const TeamSteerInput = z.strictObject({ ...STEER_WORDS, app: z.string().min(1).max(64).optional() }).refine(oneSteered, ONE_STEERED);
 export type TeamSteerInput = z.infer<typeof TeamSteerInput>;
+/** Your agent's: never of a task whose answer goes back to an app, so it names none. */
+export const PrimarySteerInput = z.strictObject(STEER_WORDS).refine(oneSteered, ONE_STEERED);
 
 /** A steer as a task keeps it: whose words (you, or your agent), when, and when its run took them, at which step. */
 export interface TeamSteer {
@@ -741,6 +745,8 @@ export interface TeamTaskApp {
   /** What its agent says at the end goes back to the app, which asked over A2A (absent: the app reads how it ended, and no
    * more). Of its own ask alone: nothing that follows from it is answered. */
   answered?: true;
+  /** When the app canceled it (absent: it didn't): nobody takes it up again. */
+  canceled?: number;
 }
 
 /**

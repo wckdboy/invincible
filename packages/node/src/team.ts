@@ -5,7 +5,7 @@ import {
   type TeamMessage, type TeamTask, type TeamTaskChanges, type TeamTaskInput, type TeamTaskRecord, type TeamTrailEntry, type TeamSnapshot, type TeamRoomView, type TeamOverview, type TeamSeenInput,
   type InterventionKind, type TeamWorkStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamMergeInput,
 } from "../../core/src/team.ts";
-import { CUT_OFF, TeamStore, TeamError, teamInput, teamOutput, teamText, WITHDRAWN, YOURS_STOPPED, type TaskBy, type TaskWords, type TeamAnswer, type TeamAsker, type TeamJob, type TeamSelection } from "./team-store.ts";
+import { APP_CANCELED, CUT_OFF, TeamStore, TeamError, teamInput, teamOutput, teamText, WITHDRAWN, YOURS_STOPPED, type TaskBy, type TaskWords, type TeamAnswer, type TeamAsker, type TeamJob, type TeamSelection } from "./team-store.ts";
 
 export { TeamError } from "./team-store.ts";
 import type { TeamRunContext } from "@invincible/agents";
@@ -51,6 +51,8 @@ export interface TeamServiceOptions {
   mayStart?(task: string): string | null;
   /** A task another node handed over, taken up again by its id: the hand-offs follow it from now (handoff.ts resumed). */
   resumedHanded?(task: TeamTask): void;
+  /** A task whose answer goes back to an app begins again (it ran before): charged to that app's day, before it does. One that can't be isn't run. */
+  ranAgain?(task: TeamTask): void;
   /** Whether a connected app's access still stands (its grant): nothing of its is started once it has ended. Absent: it does. */
   appStands?(grant: string): boolean;
 }
@@ -91,7 +93,7 @@ const spelled = (words: Words): Spelled => ({ goal: letters(words.goal), title: 
 /** Whether work's goal is the whole goal asked for elsewhere. */
 const inGoal = (work: Words, asked: Words): boolean => letters(work.goal) !== "" && letters(work.goal) === letters(asked.goal);
 /** A verb of yours on a connected app's work, as a refusal says it. */
-const YES_TO = { approve: "approve it", resume: "take it up", again: "give it again" } as const;
+const YES_TO = { approve: "approve it", resume: "take it up", again: "give it again", steer: "steer it" } as const;
 /** How a refusal of its own word names what it would have done (TeamService.whyYours). */
 const YOURS_DOING = {
   give: { agent: "giving it work", room: "giving work in it", goal: "giving it again" },
@@ -367,23 +369,35 @@ export class TeamService {
     this.changed();
     this.kick();
   }
-  /** Why a task a connected app asked for isn't the primary's to run some other way: you never approved it. Null: none's, or you did. */
+  /** A task the app that asked for it takes back: it ends, and nobody takes it up again. */
+  cancelByApp(task: string): void {
+    this.accepting();
+    const found = this.store.task(task);
+    if (!found || (found.status !== "running" && found.status !== "queued" && found.status !== "proposed" && found.status !== "interrupted")) return;
+    this.store.markAppCanceled(task);
+    this.stopTask(task, APP_CANCELED);
+  }
+  /** Why a task a connected app asked for isn't the primary's to run some other way: what it says goes back to the app, or you never approved it. Null: none's, or you did. */
   private whyAppsYours(task: TeamTask, doing: string): string | null {
+    if (task.app?.answered) return `What it says at the end goes back to ${appName(task.app.name)}, an app you connected, which asked for it: ${doing} is yours.`;
     return task.app && !task.app.approved ? `An app you connected asked for it and you haven't approved it: ${doing} is yours.` : null;
   }
   /**
    * A yes of yours to a connected app's work: approving it, or taking up or giving again what you never approved. It names
    * the app, as what you were shown did (an older app of yours says no name, and so may have shown it as your own agent's),
-   * and only while the app's access stands: what it asked for is withdrawn with it. Anything else you do to it (`null`)
-   * needs no name, and takes no wrong one.
+   * and only while the app's access stands: what it asked for is withdrawn with it. Work whose answer goes back to the app
+   * asks it each time it is taken up, given again or steered, whatever you approved before. Anything else you do to it
+   * (`null`) needs no name, and takes no wrong one.
    */
   private yesToApp(task: TeamTask, named: string | undefined, doing: keyof typeof YES_TO | null): void {
     const { app } = task;
-    if (!app || !doing || (doing !== "approve" && app.approved !== undefined)) {
+    if (!app || !doing || (doing !== "approve" && !app.answered && (doing === "steer" || app.approved !== undefined))) {
       if (named !== undefined && named !== app?.id) throw new TeamError(400, "That isn't an app's task, or it is another app's.");
       return;
     }
-    if (named !== app.id) throw new TeamError(400, `${appName(app.name)}, an app you connected, asked for this. Update this app or the CLI to ${doing === "again" ? YES_TO.again : YES_TO.approve}: yours doesn't say so yet.`);
+    // (What comes of giving it again is a task of its own, whose answer goes back to nobody.)
+    const back = app.answered && doing !== "approve" && doing !== "again" ? `, and its answer goes back to ${appName(app.name)}` : "";
+    if (named !== app.id) throw new TeamError(400, `${appName(app.name)}, an app you connected, asked for this${back}. Update this app or the CLI to ${doing === "again" ? YES_TO.again : app.answered ? YES_TO[doing] : YES_TO.approve}: yours doesn't say so yet.`);
     if (!(this.options.appStands?.(app.id) ?? true)) throw new TeamError(409, `${appName(app.name)}, the app that asked for this, no longer has access, so you can't ${YES_TO[doing]}: give the work in your own words.`);
   }
   private proposal(task: string): TeamTask {
@@ -576,6 +590,10 @@ export class TeamService {
       if (!running) throw new TeamError(409, `${agent.name} isn't at work on a task now: say it in its conversation, or give it a task.`);
       id = running.id;
     }
+    const steered = this.store.task(id);
+    const theirs = steered && by !== TEAM_OWNER && steered.app?.answered ? this.whyAppsYours(steered, "steering it") : null;
+    if (theirs) throw new TeamError(403, theirs);
+    if (steered && by === TEAM_OWNER) this.yesToApp(steered, input.app, "steer");
     const steer = this.store.steer(id, by, input.text);
     this.changed();
     return { task: this.store.task(id)!, steer };
@@ -747,7 +765,10 @@ export class TeamService {
     const waiting = this.store.restartWaits();
     for (const job of this.store.queued()) {
       if (this.active.size >= this.concurrency) break;
-      if (this.active.has(job.agent) || waiting.has(job.agent) || !this.mayStart(job) || !this.store.claim(job.id)) continue;
+      if (this.active.has(job.agent) || waiting.has(job.agent) || !this.mayStart(job)) continue;
+      const before = job.kind === "task" ? this.store.task(job.id) : null;
+      if (!this.store.claim(job.id)) continue;
+      if (before?.app?.answered && before.app.began !== undefined && !this.charged(before)) continue;
       this.launch(job);
     }
     if (!this.options.answer) return;
@@ -769,6 +790,17 @@ export class TeamService {
     this.store.finish(job.id, "stopped", why);
     this.changed();
     return false;
+  }
+  /** A run of an app's answered task after its first, charged before it begins: whether it was. One that couldn't be ends here. */
+  private charged(task: TeamTask): boolean {
+    try {
+      this.options.ranAgain?.(task);
+      return true;
+    } catch (error) {
+      this.store.finish(task.id, "failed", `Its run couldn't be charged to the app that asked for it, so it wasn't begun: ${String((error as Error).message ?? error)}`);
+      this.changed();
+      return false;
+    }
   }
   private cancel(select: TeamSelection, status: "interrupted" | "stopped", error: string): void {
     for (const active of this.active.values()) {

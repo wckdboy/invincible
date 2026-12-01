@@ -1,4 +1,4 @@
-import { plainLine, TEAM_LIMITS, type TeamSnapshot, type TeamSteer, type TeamTask, type TurnView } from "@invincible/core";
+import { answerGoesBack, plainLine, TEAM_LIMITS, type TeamSnapshot, type TeamSteer, type TeamTask, type TurnView } from "@invincible/core";
 import { CliError, EXIT, usageError } from "./exit.ts";
 import { type Command, resolveTask } from "./io.ts";
 
@@ -37,7 +37,10 @@ export const steerCommand: Command = async (conn, args, flags, io) => {
   const text = wordsOf(args.slice(1));
   const { client } = await conn();
   const found = resolveTask(await client.call<TeamSnapshot>("team"), args[0], USAGE);
-  const { task } = await client.call<{ task: TeamTask; steer: TeamSteer }>("steerTeamTask", { task: found.id, text });
+  // (Where its answer goes back to an app, that is said before your words go, and the app is named to the node.)
+  const back = answerGoesBack(found.app);
+  if (back) io.err(`${plainLine(back)}\n`);
+  const { task } = await client.call<{ task: TeamTask; steer: TeamSteer }>("steerTeamTask", { task: found.id, text, ...(found.app && back ? { app: found.app.id } : {}) });
   if (flags.json) print(JSON.stringify({ task: task.id, waiting: (task.steers ?? []).filter((steer) => !steer.taken).length }));
   else print(`Steered ${task.id}: ${plainLine(task.title)}. It takes your words at its next safe point; inv watch ${task.id} shows where.`);
   return EXIT.ok;

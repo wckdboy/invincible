@@ -26,7 +26,7 @@ import { COMPUTER_START, type ComputeUsage, EffortAsk, EffortLevel } from "./com
 import { DecisionRequest } from "./decisions.ts";
 import { CancelLookInput, ChatPullRequestsInput, ConversationId, LookLaterInput, ProjectBranchInput, ProjectCheckoutInput, ProjectCommitInput, ProjectGitInput, ProjectId, ProjectInput } from "./chats.ts";
 import { AccountAppInput, AccountId, AccountRepositoriesInput, AccountSignInInput, AccountSignInStateInput, AddAccountInput } from "./forges.ts";
-import { AgentId, AgentInput, TeamBacklogInput, TeamMergeInput, TeamOwnDailyInput, TeamPrimaryAgainInput, TeamPrimaryControlInput, TeamChangesInput, TeamCiInput, TeamFirstInput, TeamEngramInput, TeamShipInput, TeamFileInput, TeamFilesInput, TeamRecruitInput, TeamRemoveInput, TeamRoomId, TeamRoomInput, TeamPostInput, TeamSayInput, TeamSeenInput, TeamTaskId, TeamTaskInput, TeamGiveInput, TeamControlInput, TeamOutcomeControlInput, TeamOutcomeInput, TeamSteerInput, TeamWorkspaceRun, AgentModels } from "./team.ts";
+import { AgentId, AgentInput, TeamBacklogInput, TeamMergeInput, TeamOwnDailyInput, TeamPrimaryAgainInput, TeamPrimaryControlInput, TeamChangesInput, TeamCiInput, TeamFirstInput, TeamEngramInput, TeamShipInput, TeamFileInput, TeamFilesInput, TeamRecruitInput, TeamRemoveInput, TeamRoomId, TeamRoomInput, TeamPostInput, TeamSayInput, TeamSeenInput, TeamTaskId, TeamTaskInput, TeamGiveInput, TeamControlInput, TeamOutcomeControlInput, TeamOutcomeInput, PrimarySteerInput, TeamSteerInput, TeamWorkspaceRun, AgentModels } from "./team.ts";
 import { RunGates, RunProgressInput } from "./runs.ts";
 import { type StopReason, TURN_ID } from "./turns.ts";
 import { type ArchiveContextEntry, ArchiveBudgetInput, ArchiveDeleteInput, ArchiveId, ArchiveReindexInput, ArchiveSearchInput, NoteIdeaInput } from "./archive.ts";
@@ -447,7 +447,7 @@ export const routes = {
   /** Its work for the agents: the agent best suited to it takes it, as when you give one; within its allowance for the day. */
   giveToTeam: { method: "POST", path: "/api/team/primary-give", scope: "mind:write", input: TeamGiveInput },
   /** Its words to a running task (its team_steer), as yours reach one: said as its ("Your agent: …"), and within the task's steers. */
-  primarySteer: { method: "POST", path: "/api/team/primary-steer", scope: "mind:write", input: TeamSteerInput },
+  primarySteer: { method: "POST", path: "/api/team/primary-steer", scope: "mind:write", input: PrimarySteerInput },
   /** Its own word on a task of the agents' (its team_approve, team_stop, team_resume): a proposal approved within what it may commit on its own, or declined; work stopped, or taken up again within the same money; said on the task's trail as its, never counted as yours (#28). */
   primaryControl: { method: "POST", path: "/api/team/primary-control", scope: "mind:write", input: TeamPrimaryControlInput },
   /** An ended task given again (its team_again), from a step of it when it names one: on its own word, within its money. */

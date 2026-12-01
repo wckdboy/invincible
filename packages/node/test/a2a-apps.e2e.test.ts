@@ -425,7 +425,7 @@ describe("an app you connect over A2A", () => {
       expect((await as("controlTeam", { task: mine.id, action: "stop" })).status).toBe(200);
       await still("stopped");
       const resumed = await primary("team_resume", { task: mine.id, why: "It should run." });
-      expect([resumed.ok, resumed.told]).toEqual([false, expect.stringContaining(`${YOURS} it and you haven't approved it: taking it up is yours`)]);
+      expect([resumed.ok, resumed.told]).toEqual([false, expect.stringContaining("an app you connected, which asked for it: taking it up is yours")]);
       const again = await primary("team_again", { task: mine.id, why: "It should run." });
       expect([again.ok, again.told]).toEqual([false, expect.stringContaining("is yours")]);
       const given = await primary("team_give", { goal: WORDS });
@@ -435,6 +435,42 @@ describe("an app you connect over A2A", () => {
       expect((await as("controlTeam", { task: mine.id, action: "resume" })).status).toBe(400);
     });
   });
+
+  test("approved by you and ended, only you have it go on, naming the app each time; canceled by the app, nobody does (M2)", async () => {
+    const brief = await connected("/a2a", { agents: ["ada"], dailyUsd: 5 });
+    expect((await as("controlTeam", { agent: "ada", action: "pause" })).status).toBe(200);
+    const { mine, task } = await asks(brief, "Compare the night trains to Vienna in July");
+    expect((await as("controlTeam", { task: mine.id, action: "approve", app: brief.grant })).status).toBe(200);
+    expect((await as("controlTeam", { task: mine.id, action: "stop" })).status).toBe(200);
+    const now = () => taskOf(mine.id);
+    for (const [tool, input] of [["team_resume", { task: mine.id, why: "It should run." }], ["team_again", { task: mine.id, why: "It should run." }], ["team_steer", { task: mine.id, text: "Say more." }]] as const) {
+      const tried = await primary(tool, input);
+      expect([tool, tried.ok, tried.told]).toEqual([tool, false, expect.stringContaining("goes back to “Trip 'Planner”, an app you connected")]);
+    }
+    // An older app of yours names no app where you had approved it: it is told to say so.
+    for (const over of [{}, { app: app.grant }]) {
+      const said = await as<{ error: string }>("controlTeam", { task: mine.id, action: "resume", ...over });
+      expect([said.status, said.body.error]).toEqual([400, "“Trip 'Planner”, an app you connected, asked for this, and its answer goes back to “Trip 'Planner”. Update this app or the CLI to take it up: yours doesn't say so yet."]);
+      expect((await as("createTeamTask", { room: mine.room, assignee: "ada", title: "T", goal: mine.goal, again: mine.id, ...over })).status).toBe(400);
+      expect((await as("steerTeamTask", { task: mine.id, text: "Use it.", ...over })).status).toBe(400);
+    }
+    expect((await now()).status).toBe("stopped");
+    expect((await as("controlTeam", { agent: "ada", action: "resume" })).status).toBe(200);
+    expect((await as("controlTeam", { agent: "ada", action: "pause" })).status).toBe(200);
+    expect((await now()).status).toBe("stopped");
+    expect((await as("controlTeam", { task: mine.id, action: "resume", app: brief.grant })).status).toBe(200);
+    expect((await now()).status).toBe("queued");
+    expect((await call(brief.token, "CancelTask", { id: task.id })).result.status.state).toBe("TASK_STATE_CANCELED");
+    expect(await now()).toMatchObject({ status: "stopped", error: "Canceled by the connected app that asked for it." });
+    const nobody = await as<{ error: string }>("controlTeam", { task: mine.id, action: "resume", app: brief.grant });
+    expect([nobody.status, nobody.body.error]).toEqual([409, "The app that asked for it canceled it, so nobody takes it up again: give the work in your own words."]);
+    // Given again, named, it is a task of yours to read: what it says goes to nobody.
+    const again = await as<{ task: { id: string; app?: { answered?: true } } }>("createTeamTask", { room: mine.room, assignee: "ada", title: "T", goal: mine.goal, again: mine.id, app: brief.grant });
+    expect([again.status, again.body.task.app?.answered]).toEqual([200, undefined]);
+    expect((await as("controlTeam", { task: again.body.task.id, action: "stop" })).status).toBe(200);
+    expect((await as("revokeApp", { id: brief.grant })).status).toBe(200);
+    expect((await as("controlTeam", { agent: "ada", action: "resume" })).status).toBe(200);
+  }, 20_000);
 
   test("approved by you, its words given to an outside agent by the primary ask you still, as the app's, whatever you allowed; once its access has ended, they are refused and what waited is withdrawn (F2)", async () => {
     const brief = await connected("/a2a", { agents: ["ada"], dailyUsd: 5 });

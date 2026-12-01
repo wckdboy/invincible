@@ -7,7 +7,7 @@ import type { Repeated } from "@invincible/core/change-key";
 import { isAbort } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
 import { hasDesktop, hasHardware } from "../lib/desktop.ts";
-import { afterApps, againWords, namesIn, taskAppAsk, taskEcho, wholeFirst } from "../lib/app-asks.ts";
+import { afterApps, againWords, answerGoesBack, namesIn, steerEcho, taskAppAsk, taskEcho, wholeFirst } from "../lib/app-asks.ts";
 import { budgetFrom, gatesFrom, type Given, giveInput, givenTo } from "../lib/give.ts";
 import { Once } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
@@ -277,14 +277,14 @@ export async function answerTask(ctx: Ctx, task: TeamTask, yes: "approve" | "res
     const ok = await confirmAction({
       title: ask.line,
       body: [
-        h("p", {}, ask.note, yes === "resume" ? " Resuming it approves it." : null),
+        yes === "approve" || task.app!.approved === undefined ? h("p", {}, ask.note, yes === "resume" ? " Resuming it approves it." : null) : h("p", {}, answerGoesBack(task.app)),
         h("p", { class: "strong ask-whole" }, task.title),
         h("p", { class: "pre-wrap ask-whole" }, task.goal),
         task.gates.length ? h("p", {}, "Done when these pass:") : null,
         task.gates.length ? h("p", { class: "mono pre-wrap ask-whole" }, task.gates.join("\n")) : null,
         task.budgetUsd !== undefined ? h("p", {}, `It may spend $${task.budgetUsd} at your prices.`) : null,
       ],
-      confirmLabel: yes === "approve" ? "Approve" : "Approve and resume",
+      confirmLabel: yes === "approve" ? "Approve" : task.app!.approved === undefined ? "Approve and resume" : "Resume",
       tone: "primary",
     });
     if (!ok) return false;
@@ -333,10 +333,10 @@ export function steerTask(ctx: Ctx, task: TeamTask, name: string): void {
   const words = h("textarea", { class: "input", required: true, rows: 4, maxlength: TEAM_LIMITS.steer, placeholder: "Use the new schema." });
   const steering = new Once();
   words.addEventListener("input", () => steering.edited());
-  editor(ctx, `Steer “${task.title}”`, `${name} takes your words at the task's next safe point: a command it's running finishes first. The task's reviewer judges the work against them.`, [field("What it should take up", words)], STEER_WORDS.steer, async () => {
+  editor(ctx, `Steer “${task.title}”`, `${name} takes your words at the task's next safe point: a command it's running finishes first. The task's reviewer judges the work against them.${task.app?.answered ? ` ${answerGoesBack(task.app)}` : ""}`, [field("What it should take up", words)], STEER_WORDS.steer, async () => {
     const text = words.value.trim();
     if (findSecrets(text).length) throw new Error("That looks like a secret. Remove it before sending; keys belong in the vault.");
-    const said = await ctx.api.once<Repeated>(steering, "/api/team/steer", { task: task.id, text });
+    const said = await ctx.api.once<Repeated>(steering, "/api/team/steer", { task: task.id, text, ...steerEcho(task) });
     if (!said.repeated) toast(`Steered: ${name} takes it at its next safe point`, { tone: "info" });
   });
 }

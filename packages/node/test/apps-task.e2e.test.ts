@@ -43,6 +43,8 @@ case $all in
   *) printf 'exec\\n' >> ${JSON.stringify(refused)}; exit 125;;
 esac
 `);
+/** Whether TASK_FAILS is sent back each time. */
+let failing = true;
 /** What each call of a model's was sent, whole. */
 const asked: string[] = [];
 const models = Bun.serve({
@@ -52,7 +54,7 @@ const models = Bun.serve({
     const body = (await request.json()) as { model: string; tools?: unknown[]; messages: { role: string; content: unknown }[] };
     asked.push(JSON.stringify(body));
     const sse = (delta: unknown) => new Response(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
-    if (body.model === "reviewer") return sse({ content: "PASS\nIts evidence shows the file written." });
+    if (body.model === "reviewer") return sse({ content: JSON.stringify(body.messages).includes("TASK_FAILS") && failing ? "REVISE\nIt isn't written." : "PASS\nIts evidence shows the file written." });
     if (body.model !== "engineer") return sse({ content: "1. Write the file." });
     const tag = /TASK_([A-Z]+)/.exec(JSON.stringify(body.messages))?.[1]?.toLowerCase() ?? "unknown";
     const worked = body.messages.some((m) => m.role === "assistant" || m.role === "tool");
@@ -173,4 +175,31 @@ test("a task whose answer goes back to the app is given no memory, note, skill, 
   const { task: yours } = await api<{ task: TeamTask }>("createTeamTask", { room: before.room, assignee: "ada", title: "Yours", goal, dependsOn: [before.id], budgetUsd: 2 });
   await ended(yours.id);
   expect([...new Set(asked.flatMap((body) => body.match(/PLANTED[a-z]+/g) ?? []))].sort()).toEqual(["PLANTEDbefore", "PLANTEDmemory", "PLANTEDnotes", "PLANTEDskill"]);
+});
+
+// The final review of A2A's server, M2: resumed, an answered task spent its budget anew, and the app's day never heard of it.
+test("each run of an app's answered task after its first is charged to the app's day, and to nobody else's", async () => {
+  const committed = async () => (await api<{ grants: { id: string; committedUsd: number }[] }>("apps")).grants.find((grant) => grant.id === GRANT.id)!.committedUsd;
+  const team = new TeamStore(join(home.dir, "team.db"));
+  const room = team.direct("ada").id;
+  const ask = (answered: boolean) => team.createTask({ room, assignee: "ada", title: "Fails", goal: "TASK_FAILS: write the file.", budgetUsd: 2 }, { words: { of: "app", app: { ...GRANT, ...(answered ? { answered: true as const } : {}) } } });
+  const [answered, plain] = [ask(true), ask(false)];
+  team.close();
+  const before = await committed();
+  for (const one of [answered, plain]) {
+    await api("controlTeam", { task: one.id, action: "approve", app: GRANT.id });
+    await ended(one.id);
+    expect((await task(one.id)).status).toBe("failed");
+  }
+  expect(await committed()).toBe(before);
+  await expect(api("controlTeam", { task: answered.id, action: "resume" })).rejects.toThrow("400");
+  failing = false;
+  await api("controlTeam", { task: answered.id, action: "resume", app: GRANT.id });
+  await api("controlTeam", { task: plain.id, action: "resume" });
+  for (const one of [answered, plain]) {
+    await until(async () => (await task(one.id)).status === "done", 45_000, `${one.id} done`);
+  }
+  expect(await committed()).toBe(Math.round((before + 2) * 100) / 100);
+  const lines = (await api<{ entries: { resource: string; detail?: string }[] }>("ledger")).entries.filter((line) => line.resource === "app" && line.detail?.includes("tool=run_again"));
+  expect(lines.map((line) => line.detail)).toEqual([expect.stringContaining("agent=ada usd=2.00 ok")]);
 });

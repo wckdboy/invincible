@@ -51,6 +51,18 @@ describe("inv steer <task>", () => {
     expect(io.stdout()).toBe("Steered task-a1b2c3d4e5f6: Fix the flaky link sync test. It takes your words at its next safe point; inv watch task-a1b2c3d4e5f6 shows where.\n");
   });
 
+  test("to work whose answer goes back to an app, it says so first and names the app; an app's other work, and yours, as before", async () => {
+    const app = { id: `ag_${"A".repeat(22)}`, name: "Claude\u001b[2J" };
+    const steered = async (of: TeamTask["app"]) => {
+      const n = node([task(of ? { app: of } : {})]);
+      const io = testIo({});
+      expect(await steerCommand(n.conn, ["a1b2", "Use it."], flags(), io)).toBe(EXIT.ok);
+      return [io.stderr(), n.asked.at(-1)!.input];
+    };
+    expect(await steered({ ...app, answered: true, approved: 1 })).toEqual(["Its answer goes back to “Claude[2J”.\n", { task: "task-a1b2c3d4e5f6", text: "Use it.", app: app.id }]);
+    for (const of of [{ ...app, approved: 1 }, undefined]) expect(await steered(of)).toEqual(["", { task: "task-a1b2c3d4e5f6", text: "Use it." }]);
+  });
+
   test("--json: one object, the task and how many of its steers wait for it", async () => {
     const io = testIo({});
     expect(await steerCommand(node([task({ steers: [{ by: "primary", text: "Keep the old reader.", at: 0 }] })]).conn, ["task-a1b2c3d4e5f6", "Use the new schema."], flags({ json: true }), io)).toBe(EXIT.ok);

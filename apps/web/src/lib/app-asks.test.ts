@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ActionView, TeamTask } from "@invincible/core";
-import { actionAppAsk, actionEcho, afterApps, askedByApp, againWords, taskAppAsk, taskEcho, wholeFirst, yesLabel } from "./app-asks.ts";
+import { actionAppAsk, actionEcho, afterApps, answerGoesBack, askedByApp, againWords, steerEcho, taskAppAsk, taskEcho, wholeFirst, yesLabel } from "./app-asks.ts";
 import { proposedLine, givenLine } from "./task-card.ts";
 
 /* A connected app's asks, on every surface of the web's that lists them: the app first, never as your agent's or an agent's of yours. */
@@ -46,6 +46,15 @@ test("given again, it says whose work it is, and that giving it is your yes wher
   expect(againWords(its())).toBe("Connected app “Claude” asked for this, and you haven't approved it: giving it again approves it. It stays the app's work.");
   expect(againWords(its({ app: { ...APP, approved: 1 } }))).toBe("Connected app “Claude” asked for this. It stays the app's work.");
   expect(againWords({ app: undefined })).toBeNull();
+});
+
+// The final review of A2A's server, M2.
+test("where what its agent says goes back to the app, a yes to it opens what it says first each time, your words to it name the app, and giving it again says its answer doesn't", () => {
+  const answered = its({ status: "stopped", app: { ...APP, answered: true, approved: 1 } });
+  const plain = its({ status: "stopped", app: { ...APP, approved: 1 } });
+  expect([wholeFirst(answered, "resume"), yesLabel(answered, "resume"), steerEcho(answered), answerGoesBack(answered.app)]).toEqual([true, "Review…", { app: APP.id }, "Its answer goes back to “Claude”."]);
+  expect([wholeFirst(plain, "resume"), yesLabel(plain, "resume"), steerEcho(plain), answerGoesBack(plain.app), steerEcho({})]).toEqual([false, "Resume", {}, null, {}]);
+  expect(againWords(answered)).toBe("Connected app “Claude” asked for this. It stays the app's work. What comes of giving it again stays with you: it doesn't go back to “Claude”.");
 });
 
 test("a task of yours that would wait for an app's is said to become the app's, where one is among those it may wait for", () => {

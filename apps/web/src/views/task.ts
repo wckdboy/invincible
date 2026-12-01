@@ -1,4 +1,4 @@
-import { askedByApp, namesIn, taskAppAsk, taskEcho, yesLabel } from "../lib/app-asks.ts";
+import { answerGoesBack, askedByApp, namesIn, steerEcho, taskAppAsk, taskEcho, yesLabel } from "../lib/app-asks.ts";
 import type { TeamChangesView } from "@invincible/core";
 import { handedFrom } from "@invincible/core/handoff-words";
 import { findSecrets } from "@invincible/core/secret-scan";
@@ -808,7 +808,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
           ? h("div", { class: "thread-ask" }, callout("warn", "The node was cut off while this ran. Look at what it did, then resume it, or give it again.", { actions: [button(yesLabel(task, "resume"), { variant: "primary", size: "sm", onClick: () => void answerTask(ctx, task, "resume") })] }))
           : null,
         task.status === "stopped"
-          ? h("div", { class: "thread-ask" }, callout("quiet", "Stopped before it was done.", { actions: canAct ? [button(yesLabel(task, "resume"), { size: "sm", icon: "play", onClick: () => void answerTask(ctx, task, "resume") }), button("Give again…", { size: "sm", icon: "retry", onClick: () => { const where = n.snapshot.rooms.find((one) => one.id === task.room); if (where) giveTask(ctx, where, giveAgain(task)); } })] : undefined }))
+          ? h("div", { class: "thread-ask" }, callout("quiet", task.app?.canceled === undefined ? "Stopped before it was done." : "The connected app that asked for it canceled it: nobody takes it up again.", { actions: canAct ? [...(taskActions(task).includes("resume") ? [button(yesLabel(task, "resume"), { size: "sm", icon: "play", onClick: () => void answerTask(ctx, task, "resume") })] : []), button("Give again…", { size: "sm", icon: "retry", onClick: () => { const where = n.snapshot.rooms.find((one) => one.id === task.room); if (where) giveTask(ctx, where, giveAgain(task)); } })] : undefined }))
           : null,
         task.status === "queued" && canAct
           ? h("div", { class: "thread-ask" }, button("Stop it", { variant: "ghost", size: "sm", icon: "stop", onClick: () => void controlTeam(ctx, { task: task.id, action: "stop" }) }))
@@ -1036,7 +1036,8 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     const enter = chatEnter();
     input.placeholder = `Tell ${n.name}…`;
     input.setAttribute("aria-label", running ? `Steer ${n.name}'s task, or queue a message for after it` : `Message ${n.name}`);
-    hint.textContent = steerHint({ status: n.task.status, name: n.name, enter, coarse: coarse.matches, mac });
+    // (Steered, what its agent says still goes back to the app that asked, where it does: said where you write.)
+    hint.textContent = [steerHint({ status: n.task.status, name: n.name, enter, coarse: coarse.matches, mac }), n.task.status === "running" ? answerGoesBack(n.task.app) : null].filter(Boolean).join(" · ");
     // While it runs: steer it, or queue for after it, the one Enter does in ink. Otherwise a message, as ever.
     send.hidden = running;
     steerButton.hidden = queueButton.hidden = !running;
@@ -1085,7 +1086,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     syncComposer();
     try {
       if (action === "steer") {
-        await ctx.api.once(sentFrom(n.task.id), STEER, again?.body ?? { task: n.task.id, text });
+        await ctx.api.once(sentFrom(n.task.id), STEER, again?.body ?? { task: n.task.id, text, ...steerEcho(n.task) });
         if (input.value.trim() === text) input.value = "";
         // (The task now holds it, on its way: the team says so.)
         await ctx.live.refreshTeam();

@@ -1,5 +1,5 @@
 import { outsideInWords, type OutsideTaskView } from "@invincible/core/a2a";
-import { actionAppAsk, type ActionView, beforeLine, connectedApp, outsideAppAsk, plainLine, shownExactly, taskAppAsk, type TeamSnapshot, type TeamTask, visibleText } from "@invincible/core";
+import { actionAppAsk, type ActionView, againStays, answerGoesBack, beforeLine, connectedApp, outsideAppAsk, plainLine, shownExactly, taskAppAsk, type TeamSnapshot, type TeamTask, visibleText } from "@invincible/core";
 
 /*
  * What a connected app asks at a terminal, whole, before a yes to it (core's app-ask.ts; invincible agents, a2a and action,
@@ -47,6 +47,7 @@ export function appCallLines(action: ActionView): string[] | null {
 export function appYesLines(task: TeamTask, snapshot: Pick<TeamSnapshot, "agents">, yes: "resume" | "again"): string[] {
   if (!task.app) return [];
   const kept = yes === "again" ? " It stays the app's work." : "";
-  if (task.app.approved === undefined) return [...appAskLines(task, snapshot)!, `${yes === "again" ? "Giving it again" : "Resuming it"} approves it.${kept}`];
-  return yes === "again" ? [`${plainLine(connectedApp(task.app.name))} asked for this.${kept}`] : [];
+  if (task.app.approved === undefined) return [...appAskLines(task, snapshot)!, `${yes === "again" ? "Giving it again" : "Resuming it"} approves it.${kept}`, ...(yes === "again" && task.app.answered ? [plainLine(againStays(task.app)!)] : [])];
+  if (yes === "again") return [`${plainLine(connectedApp(task.app.name))} asked for this.${kept}${task.app.answered ? ` ${plainLine(againStays(task.app)!)}` : ""}`];
+  return task.app.answered ? [plainLine(answerGoesBack(task.app)!)] : [];
 }

@@ -287,3 +287,156 @@ describe("your yes to an app's task names the app", () => {
     expect(yes(yours.id, "approve")).toBe("done");
   });
 });
+
+// The final review of A2A's server, M2: what an app's answered task says at the end goes back to the app, each time it runs.
+describe("work whose answer goes back to the app (answered)", () => {
+  const ANSWERED = { ...NAMED, answered: true as const };
+  const charged: string[] = [];
+  function answering(options: Partial<Omit<TeamServiceOptions, "store">> = {}) {
+    charged.length = 0;
+    const made = setup({ ranAgain: (task) => void charged.push(`${task.id} $${task.budgetUsd}`), ...options });
+    const ask = (title = "Tidy", app: typeof NAMED & { answered?: true } = ANSWERED) => made.service.proposeTask({ room: made.service.direct("ada").id, assignee: "ada", title, goal: `${title}: an app's words.`, budgetUsd: 0.5 }, { words: { of: "app", app } });
+    /** One you approved, ended as it says. */
+    const ended = (status: "stopped" | "failed" | "interrupted", error: string, app?: typeof NAMED & { answered?: true }) => {
+      const task = ask(`Ended ${status} ${error}`, app);
+      made.service.control({ task: task.id, action: "approve", app: NAMED.id });
+      made.store.finish(task.id, status, error);
+      return made.store.task(task.id)!;
+    };
+    return { ...made, ask, ended };
+  }
+  const refusal = (work: () => unknown): string => {
+    try {
+      work();
+      return "done";
+    } catch (error) {
+      return `${(error as TeamError).status} ${(error as Error).message}`;
+    }
+  };
+
+  test("the primary never takes it up, gives it again or steers it, approved or not", async () => {
+    const { service, store, ended, ask } = answering({ executeTask: async (_a, _t, context) => { await new Promise<void>((resolve) => context.signal.addEventListener("abort", () => resolve())); return { verified: false, output: "" }; } });
+    for (const [status, error] of [["stopped", "Stopped by your agent: later"], ["failed", "Its gates failed."], ["interrupted", "The node restarted."]] as const) {
+      const task = ended(status, error);
+      expect(refusal(() => service.resumeOwn(task.id, "try again"))).toBe("403 What it says at the end goes back to “Example App”, an app you connected, which asked for it: taking it up is yours.");
+      expect(refusal(() => service.againOwn(task.id, { why: "try again" }))).toBe("403 What it says at the end goes back to “Example App”, an app you connected, which asked for it: giving it again is yours.");
+    }
+    const task = ask("Runs");
+    service.control({ task: task.id, action: "approve", app: NAMED.id });
+    service.start();
+    for (let i = 0; i < 200 && store.task(task.id)!.status !== "running"; i++) await Bun.sleep(1);
+    expect(store.task(task.id)!.status).toBe("running");
+    for (const steer of [{ task: task.id }, { agent: "ada" }]) expect(refusal(() => service.steer({ ...steer, text: "Say what you know of them." }, "primary"))).toBe("403 What it says at the end goes back to “Example App”, an app you connected, which asked for it: steering it is yours.");
+    expect(store.task(task.id)!.steers).toBeUndefined();
+    // An app's that reads no answer is its to steer, and, once you approved it, to take up and give again, as before.
+    const plain = ended("failed", "Its gates failed.", NAMED);
+    expect(refusal(() => service.againOwn(plain.id, { why: "try again" }))).toBe("done");
+  });
+
+  test("your own taking it up, giving it again and steering it name the app each time, whatever you approved before, and say where its answer goes", async () => {
+    const { service, store, ended, ask } = answering({ executeTask: async (_a, _t, context) => { await new Promise<void>((resolve) => context.signal.addEventListener("abort", () => resolve())); return { verified: false, output: "" }; } });
+    const said = (doing: string, answer = ", and its answer goes back to “Example App”") => `400 “Example App”, an app you connected, asked for this${answer}. Update this app or the CLI to ${doing}: yours doesn't say so yet.`;
+    const task = ended("failed", "Its gates failed.");
+    const again = (app?: string) => service.giveAgain({ room: task.room, assignee: "ada", title: task.title, goal: task.goal }, task, app);
+    for (const app of [undefined, "ag_BBBBBBBBBBBBBBBBBBBBBB"]) {
+      expect(refusal(() => service.control({ task: task.id, action: "resume", ...(app ? { app } : {}) }))).toBe(said("take it up"));
+      // (What comes of giving it again is a task of its own, which is yours alone to read.)
+      expect(refusal(() => again(app))).toBe(said("give it again", ""));
+    }
+    expect(store.task(task.id)!.status).toBe("failed");
+    const given = again(NAMED.id);
+    expect([given.app?.answered, given.app?.id]).toEqual([undefined, NAMED.id]);
+    service.control({ task: given.id, action: "stop" });
+    service.control({ task: task.id, action: "resume", app: NAMED.id });
+    expect(store.task(task.id)!.status).toBe("queued");
+    service.start();
+    for (let i = 0; i < 200 && store.task(task.id)!.status !== "running"; i++) await Bun.sleep(1);
+    expect(store.task(task.id)!.status).toBe("running");
+    for (const on of [{ task: task.id }, { agent: "ada" }]) {
+      for (const app of [undefined, "ag_BBBBBBBBBBBBBBBBBBBBBB"]) expect(refusal(() => service.steer({ ...on, text: "Use the new schema.", ...(app ? { app } : {}) }, "owner"))).toBe(said("steer it"));
+      expect(refusal(() => service.steer({ ...on, text: "Use the new schema.", app: NAMED.id }, "owner"))).toBe("done");
+    }
+    expect(store.task(task.id)!.steers?.map((steer) => [steer.by, steer.text])).toEqual([["owner", "Use the new schema."], ["owner", "Use the new schema."]]);
+    service.control({ task: task.id, action: "stop" });
+    // An app's that reads no answer takes your steer as it did, with no name, and no wrong one.
+    const plain = ask("Plain", NAMED);
+    service.control({ task: plain.id, action: "approve", app: NAMED.id });
+    for (let i = 0; i < 200 && store.task(plain.id)!.status !== "running"; i++) await Bun.sleep(1);
+    expect(refusal(() => service.steer({ task: plain.id, text: "Use it.", app: "ag_BBBBBBBBBBBBBBBBBBBBBB" }, "owner"))).toBe("400 That isn't an app's task, or it is another app's.");
+    for (const app of [undefined, NAMED.id]) expect(refusal(() => service.steer({ task: plain.id, text: "Use it.", ...(app ? { app } : {}) }, "owner"))).toBe("done");
+    expect(refusal(() => service.steer({ task: plain.id, text: "And this." }, "primary"))).toBe("done");
+    service.control({ task: plain.id, action: "stop" });
+    await service.settled();
+  });
+
+  test("its app's access ended, you can't have it go on", () => {
+    let stands = true;
+    const { service, ended } = answering({ appStands: () => stands });
+    const task = ended("failed", "Its gates failed.");
+    stands = false;
+    expect(refusal(() => service.control({ task: task.id, action: "resume", app: NAMED.id }))).toBe("409 “Example App”, the app that asked for this, no longer has access, so you can't take it up: give the work in your own words.");
+  });
+
+  test("resuming its agent or its conversation never takes it up: only you, by its id", () => {
+    const { service, store, ended } = answering();
+    const [one, other] = [ended("interrupted", "The node stopped."), ended("interrupted", "The node stopped.", NAMED)];
+    for (const all of [{ agent: "ada" }, { room: one.room }]) {
+      service.control({ ...all, action: "resume" });
+      expect([store.task(one.id)!.status, store.task(other.id)!.status]).toEqual(["interrupted", "queued"]);
+    }
+  });
+
+  test("one the app canceled is taken up again by nobody, whatever it was then", () => {
+    for (const status of ["queued", "interrupted", "proposed"] as const) {
+      const { service, store, ask } = answering();
+      const task = ask();
+      if (status !== "proposed") service.control({ task: task.id, action: "approve", app: NAMED.id });
+      if (status === "interrupted") store.finish(task.id, "interrupted", "The node stopped.");
+      service.cancelByApp(task.id);
+      expect([status, store.task(task.id)!.status, store.task(task.id)!.error, typeof store.task(task.id)!.app!.canceled]).toEqual([status, "stopped", "Canceled by the connected app that asked for it.", "number"]);
+      const nobody = "409 The app that asked for it canceled it, so nobody takes it up again: give the work in your own words.";
+      expect(refusal(() => service.control({ task: task.id, action: "resume", app: NAMED.id }))).toBe(nobody);
+      expect(refusal(() => service.resumeOwn(task.id, "try again"))).toMatch(/^403 /);
+      expect(refusal(() => store.resume({ task: task.id }))).toBe(nobody);
+      expect(store.task(task.id)!.status).toBe("stopped");
+    }
+    // (One that ended before it was canceled ended as it did.)
+    const { service, store, ended } = answering();
+    const done = ended("failed", "Its gates failed.");
+    service.cancelByApp(done.id);
+    expect([store.task(done.id)!.status, store.task(done.id)!.error, store.task(done.id)!.app!.canceled]).toEqual(["failed", "Its gates failed.", undefined]);
+  });
+
+  test("each run of it after the first is charged to the app's day, as it begins; an app's that reads no answer, and your own, aren't", async () => {
+    const { service, store, ask } = answering({ executeTask: async () => ({ verified: false, output: "Not proven." }) });
+    const first = ask("First"), plain = ask("Plain", NAMED);
+    const unrun = ask("Unrun");
+    for (const task of [first, plain]) service.control({ task: task.id, action: "approve", app: NAMED.id });
+    service.control({ task: unrun.id, action: "stop" });
+    service.start();
+    await service.settled();
+    expect([store.task(first.id)!.status, store.task(plain.id)!.status, charged]).toEqual(["failed", "failed", []]);
+    // (Resumed, declined before it ever ran: its first run, charged as it was asked.)
+    service.control({ task: unrun.id, action: "resume", app: NAMED.id });
+    await service.settled();
+    expect([store.task(unrun.id)!.status, charged]).toEqual(["failed", []]);
+    for (const times of [1, 2]) {
+      service.control({ task: first.id, action: "resume", app: NAMED.id });
+      service.control({ task: plain.id, action: "resume" });
+      await service.settled();
+      expect(charged).toEqual(Array(times).fill(`${first.id} $0.5`));
+    }
+  });
+
+  test("a run that can't be charged isn't run", async () => {
+    let runs = 0;
+    const { service, store, ask } = answering({ ranAgain: () => { throw new Error("the books are closed"); }, executeTask: async () => (runs++, { verified: false, output: "Not proven." }) });
+    const task = ask("Once");
+    service.control({ task: task.id, action: "approve", app: NAMED.id });
+    service.start();
+    await service.settled();
+    service.control({ task: task.id, action: "resume", app: NAMED.id });
+    await service.settled();
+    expect([runs, store.task(task.id)!.status, store.task(task.id)!.error]).toEqual([1, "failed", "Its run couldn't be charged to the app that asked for it, so it wasn't begun: the books are closed"]);
+  });
+});

@@ -59,6 +59,12 @@ export function appAsk(app: AskingApp, of: AppAskOf): AppAsk {
   };
 }
 
+/** What is said wherever a task of an app's is had go on (resumed, steered), where what its agent says goes back to the app: "Its answer goes back to “Claude”." Null: it doesn't. */
+export const answerGoesBack = (app: AskingApp | undefined): string | null => (app?.answered ? `Its answer goes back to ${appName(app.name)}.` : null);
+
+/** What is said where a task of an app's is given again, where what its agent said went back to the app: the new one's doesn't. Null: none did. */
+export const againStays = (app: AskingApp | undefined): string | null => (app?.answered ? `What comes of giving it again stays with you: it doesn't go back to ${appName(app.name)}.` : null);
+
 /** A task of a connected app's, as it asks, or null (no app's). `nameOf`: an agent's name by its id. */
 export function taskAppAsk(task: { app?: AskingApp; assignee: string; proposedBy?: string }, nameOf: (id: string) => string): AppAsk | null {
   if (!task.app) return null;

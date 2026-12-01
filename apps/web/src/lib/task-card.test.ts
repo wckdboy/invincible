@@ -128,6 +128,9 @@ describe("a task where it was given, as the iPhone's TaskCardView says it (I10)"
     expect(taskAnswers(task("failed", { verified: false }))).toEqual({ prominent: "again", rest: ["resume"] });
     expect(taskAnswers(task("stopped", { verified: false }))).toEqual({ prominent: "resume", rest: ["again"] });
     expect(taskAnswers(task("interrupted", { verified: false }))).toEqual({ prominent: "resume", rest: ["again"] });
+    // One its app canceled is taken up again by nobody (A2A's final review, M2).
+    const canceled = task("stopped", { verified: false, app: { id: `ag_${"A".repeat(22)}`, name: "Claude", answered: true, canceled: 1 } });
+    expect([taskAnswers(canceled), taskActions(canceled)]).toEqual([{ prominent: "again", rest: [] }, ["again"]]);
   });
 
   test("its answers are the ones it always had, and verified work can be given again besides", () => {

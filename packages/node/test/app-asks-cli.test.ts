@@ -79,6 +79,14 @@ test("agents approve, resume and again print the whole of an app's ask before th
   expect(once.lines[0]).toBe("connected app “Claude[2J” asked for this. It stays the app's work.");
   expect(once.sent).toEqual({ name: "createTeamTask", input: expect.objectContaining({ app: APP.id }) });
   expect((await before("resume", ["task", "task-appasked0001"], approved)).lines).toEqual(["resume: task task-appasked0001"]);
+  // Where what its agent says goes back to the app, that is said each time, whatever you approved (A2A's final review, M2);
+  // of giving it again, that its answer doesn't.
+  const answered = { app: { ...APP, approved: 1, answered: true as const }, status: "failed" as const };
+  const goesOn = await before("resume", ["task", "task-appasked0001"], answered);
+  expect([goesOn.lines, goesOn.sent]).toEqual([["Its answer goes back to “Claude[2J”.", "resume: task task-appasked0001"], { name: "controlTeam", input: { action: "resume", task: "task-appasked0001", app: APP.id } }]);
+  expect((await before("again", ["task-appasked0001"], answered)).lines[0]).toBe("connected app “Claude[2J” asked for this. It stays the app's work. What comes of giving it again stays with you: it doesn't go back to “Claude[2J”.");
+  const unseen = await before("again", ["task-appasked0001"], { app: { ...APP, answered: true }, status: "failed" });
+  expect(unseen.lines).toContain("What comes of giving it again stays with you: it doesn't go back to “Claude[2J”.");
 });
 
 test("inv allow and inv again print the whole of it too, and name the app; where they would show nothing, they give no yes to what you haven't approved", async () => {

@@ -46,6 +46,9 @@ export class TeamError extends Error {
 /** How work reads that you stopped, paused or declined: your word, which only you take back (TeamService.resumeOwn). */
 export const YOURS_STOPPED: ReadonlyMap<string, string> = new Map([["Stopped by you.", "You stopped it"], ["Paused by you.", "You paused it"], ["Declined by you.", "You declined it"]]);
 /** How work a crash cut off reads: what it had done is yours to review before it runs again. */
+/** How a task the app that asked for it canceled is said to have ended, and why nobody takes it up again. */
+export const APP_CANCELED = "Canceled by the connected app that asked for it.";
+export const APP_CANCELED_STAYS = "The app that asked for it canceled it, so nobody takes it up again: give the work in your own words.";
 export const CUT_OFF = "The node stopped during this work. Review it before resuming.";
 /** How a proposal of the primary's own reads that it took back (backlog.ts, TeamService.declineOwn): never one you declined. */
 export const WITHDRAWN = "Withdrawn by your agent";
@@ -391,8 +394,10 @@ export class TeamStore {
   }
   /** You approved a connected app's task (your approval, or your resume of it): said on it from then on. */
   markAppApproved(key: string): void { this.markApp(key, "approved"); }
-  /** When a connected app's task was first approved, or first began: kept from the first time. */
-  private markApp(key: string, what: "approved" | "began"): void {
+  /** The app that asked for a task canceled it: nobody takes it up again. */
+  markAppCanceled(key: string): void { this.markApp(key, "canceled"); }
+  /** When a connected app's task was first approved, first began, or was canceled by it: kept from the first time. */
+  private markApp(key: string, what: "approved" | "began" | "canceled"): void {
     const row = this.jobRow(key);
     const data = row?.kind === "task" ? (JSON.parse(row.data) as { app?: TeamTaskApp }) : null;
     if (data?.app && data.app[what] === undefined) this.db.query("UPDATE team_jobs SET data=? WHERE id=?").run(JSON.stringify({ ...data, app: { ...data.app, [what]: this.now() } }), key);
@@ -1371,7 +1376,10 @@ export class TeamStore {
   resume(select: TeamSelection): void {
     this.db.transaction(() => {
       const handed = (r: JobRow) => r.kind === "task" && String((JSON.parse(r.data) as { givenBy?: unknown }).givenBy ?? "").startsWith("node:");
-      const found = this.db.query<JobRow, []>("SELECT * FROM team_jobs WHERE status IN ('interrupted','stopped','failed') ORDER BY seq").all().filter((r) => matches(jobOf(r), select) && (select.task || (r.status === "interrupted" && !handed(r))));
+      // (Nor one whose answer goes back to an app: only by its id, its app named; and one that app canceled, not at all.)
+      const app = (r: JobRow) => (r.kind === "task" ? (JSON.parse(r.data) as { app?: TeamTaskApp }).app : undefined);
+      const found = this.db.query<JobRow, []>("SELECT * FROM team_jobs WHERE status IN ('interrupted','stopped','failed') ORDER BY seq").all().filter((r) => matches(jobOf(r), select) && (select.task || (r.status === "interrupted" && !handed(r) && !app(r)?.answered)));
+      if (found.some((r) => app(r)?.canceled !== undefined)) throw new TeamError(409, APP_CANCELED_STAYS);
       // What a removed worker left unfinished is never started again: asked for by name it says so, otherwise it is passed over.
       const rows = found.filter((r) => this.agent(r.agent));
       if (select.task && found.length && !rows.length) throw new TeamError(410, "That task's agent was removed. Revise the task for another agent.");

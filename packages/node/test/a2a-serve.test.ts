@@ -111,7 +111,7 @@ function world(opts: Options = {}) {
     },
   };
   const move = (id: string, over: Partial<TeamTask>) => Object.assign(tasks.get(id)!, { ...over, updatedAt: Date.now() + 1 });
-  const team: A2ATeam = { agent: (id) => (meets("card"), agents[id] ?? null), task: (id) => tasks.get(id) ?? null, stop: (id) => void move(id, { status: "stopped" }), costUsd: (task) => (meets("costUsd"), task.status === "done" ? 0.37 : null) };
+  const team: A2ATeam = { agent: (id) => (meets("card"), agents[id] ?? null), task: (id) => tasks.get(id) ?? null, cancel: (id) => void move(id, { status: "stopped" }), costUsd: (task) => (meets("costUsd"), task.status === "done" ? 0.37 : null) };
   const ledger: LedgerEntryInput[] = [];
   let signs = 0;
   let origins = 0;
