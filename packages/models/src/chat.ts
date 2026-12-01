@@ -1,6 +1,6 @@
 import { canonical, type ChatMessage, type ChatStreamEvent, handoffPrices, type Json, type Price, priceFor, type Prices, pricesOf, redact, type Usage } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
-import { type ModelMessage, RefusalError, refusalWords, type ToolCall, type ToolImage, type ToolSpec, ToolsUnsupportedError, type TurnEnd } from "./adapters.ts";
+import { type ModelMessage, RefusalError, refusalWords, type ToolCall, type ToolImage, type ToolOutcome, type ToolSpec, ToolsUnsupportedError, type TurnEnd } from "./adapters.ts";
 import { conversationFor } from "./responses.ts";
 import { isEmbeddingModel } from "./embeddings.ts";
 import { PRIMARY_SYSTEM, runtimeContext, SHOW_GUIDE, TOOL_GUIDE } from "./persona.ts";
@@ -184,6 +184,11 @@ export interface ChatTools {
    */
   readOnly?(call: ToolCall): boolean;
   /**
+   * Whether this call may run beside others of its round: it only looks, and what it comes to changes nothing about what
+   * another may do. Absent, or false: it runs alone, in its place.
+   */
+  together?(call: ToolCall): boolean;
+  /**
    * The call this one stands for, where a tool calls another (use_tool): what is shown, counted and run is that tool's own
    * call. Its provider is given its own back, as it made it. Absent: every call stands for itself.
    */
@@ -192,6 +197,9 @@ export interface ChatTools {
 
 /** What a context holds by part, with the messages before this one beside the history it already counts. */
 const withHistory = (parts: Record<"memory" | "context" | "history", number>, earlier: number) => ({ ...parts, history: parts.history + earlier });
+
+/** How many of a round's calls run at once, at most. */
+const TOGETHER = 8;
 
 /** Tool rounds per answer; past it every call is refused, and then the answer ends. */
 export const MAX_TOOL_ROUNDS = 12;
@@ -544,33 +552,58 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
         }
         if (round > MAX_TOOL_ROUNDS) throw new Error(`stopped after ${MAX_TOOL_ROUNDS} rounds of tools without an answer`);
         emitted = true;
-        const outcomes = [];
-        for (const made of calls) {
-          const call = tools!.resolve?.(made) ?? made;
-          const { title, input } = tools!.describe(call);
-          yield { type: "tool", id: call.id, name: call.name, title, input };
-          const ran = req.meter?.tool(call.name, made !== call || offered.some((s) => s.name === call.name));
-          exchange += call.name.length + JSON.stringify(call.input ?? null).length;
-          // A tool that is running always finishes and reports. One that hasn't started when a message
-          // arrives isn't run: every call still gets its outcome, and this one's says why.
-          const runs = !steering?.waiting && round < MAX_TOOL_ROUNDS;
-          if (runs && !tools!.readOnly?.(call)) changed = true;
-          const asked = `${call.name}\n${canonical((call.input ?? null) as Json)}`;
-          const before = repeats.get(asked);
-          const outcome = steering?.waiting
-            ? NOT_RUN
-            : round >= MAX_TOOL_ROUNDS
-              ? { content: `No more tools for this answer (${MAX_TOOL_ROUNDS} rounds). Answer with what you have.`, isError: true, summary: "no more tools for this answer" }
-              : before && before.times >= SAME_ANSWER_LIMIT
-                ? sameAgain(call.name)
-                : await tools!.run(call, req.signal);
-          if (outcome !== NOT_RUN && !(before && before.times >= SAME_ANSWER_LIMIT) && round < MAX_TOOL_ROUNDS) {
-            repeats.set(asked, before && before.content === outcome.content ? { content: outcome.content, times: before.times + 1 } : { content: outcome.content, times: 1 });
+        const outcomes: ToolOutcome[] = [];
+        for (let next = 0; next < calls.length; ) {
+          // Calls that only look run together; one that may change something, alone and in its place. (The same call asked
+          // again waits for the first, so what it said is known.)
+          const batch: { at: number; call: ToolCall; known: boolean; asked: string }[] = [];
+          while (next < calls.length && batch.length < TOGETHER) {
+            const made = calls[next]!;
+            const call = tools!.resolve?.(made) ?? made;
+            const asked = `${call.name}\n${canonical((call.input ?? null) as Json)}`;
+            const together = tools!.together?.(call) === true;
+            if (batch.length && (!together || batch.some((b) => b.asked === asked))) break;
+            batch.push({ at: next++, call, known: made !== call || offered.some((s) => s.name === call.name), asked });
+            if (!together) break;
           }
-          ran?.(!outcome.isError, outcome.content.length);
-          exchange += outcome.content.length;
-          yield { type: "tool_result", id: call.id, name: call.name, ok: !outcome.isError, summary: outcome.summary };
-          outcomes.push({ id: call.id, content: outcome.content, ...(outcome.isError ? { isError: true } : {}), ...("images" in outcome && outcome.images?.length ? { images: outcome.images } : {}) });
+          const running = new Map<number, Promise<{ at: number; call: ToolCall; outcome: Omit<ToolOutcome, "id"> & { summary: string } }>>();
+          for (const { at, call, known, asked } of batch) {
+            const { title, input } = tools!.describe(call);
+            yield { type: "tool", id: call.id, name: call.name, title, input };
+            const ran = req.meter?.tool(call.name, known);
+            exchange += call.name.length + JSON.stringify(call.input ?? null).length;
+            // A tool that is running always finishes and reports. One that hasn't started when a message
+            // arrives isn't run: every call still gets its outcome, and this one's says why.
+            const runs = !steering?.waiting && round < MAX_TOOL_ROUNDS;
+            if (runs && !tools!.readOnly?.(call)) changed = true;
+            const before = repeats.get(asked);
+            const same = !!before && before.times >= SAME_ANSWER_LIMIT;
+            const outcome = steering?.waiting
+              ? NOT_RUN
+              : round >= MAX_TOOL_ROUNDS
+                ? { content: `No more tools for this answer (${MAX_TOOL_ROUNDS} rounds). Answer with what you have.`, isError: true, summary: "no more tools for this answer" }
+                : same
+                  ? sameAgain(call.name)
+                  : tools!.run(call, req.signal);
+            running.set(
+              at,
+              Promise.resolve(outcome).then((outcome) => {
+                if (outcome !== NOT_RUN && !same && round < MAX_TOOL_ROUNDS) {
+                  repeats.set(asked, before && before.content === outcome.content ? { content: outcome.content, times: before.times + 1 } : { content: outcome.content, times: 1 });
+                }
+                ran?.(!outcome.isError, outcome.content.length);
+                return { at, call, outcome };
+              }),
+            );
+          }
+          // Each is said as it ends; the model is given them in the order it asked.
+          while (running.size) {
+            const { at, call, outcome } = await Promise.race(running.values());
+            running.delete(at);
+            exchange += outcome.content.length;
+            yield { type: "tool_result", id: call.id, name: call.name, ok: !outcome.isError, summary: outcome.summary };
+            outcomes[at] = { id: call.id, content: outcome.content, ...(outcome.isError ? { isError: true } : {}), ...(outcome.images?.length ? { images: outcome.images } : {}) };
+          }
         }
         conversation.answer(outcomes);
         resumed = spoke;

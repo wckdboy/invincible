@@ -1457,6 +1457,13 @@ export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: u
       const call = resolve(asked);
       return (kept.length > 0 && call.name === "find_tool") || byName.get(call.name)?.annotations?.readOnlyHint === true;
     },
+    // Beside others of its round: only looks, and can put nothing private in the answer (callConnector's alone can), so it
+    // changes nothing about what another may carry out.
+    together: (asked: ToolCall) => {
+      const call = resolve(asked);
+      const t = byName.get(call.name);
+      return (kept.length > 0 && call.name === "find_tool") || (t?.annotations?.readOnlyHint === true && !t.routes.includes("callConnector"));
+    },
     async run(asked) {
       const call = resolve(asked);
       if (kept.length && call.name === "find_tool") return found(call.input);

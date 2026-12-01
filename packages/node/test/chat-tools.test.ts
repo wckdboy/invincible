@@ -823,6 +823,13 @@ describe("one answer's tools", () => {
     for (const name of ["remember", "sandbox_run", "connector_call", "connector_request", "note_idea", "request_secret"]) expect(`${name}: ${only(name)}`).toBe(`${name}: false`);
     // A tool that isn't its is nothing it may run twice.
     expect(only("vault_read")).toBe(false);
+    // Beside others of a round, the same: never one that changes something, nor the one whose answer may be private
+    // (what it puts in the answer decides what another may carry out).
+    const beside = (name: string) => tools.together?.({ id: "x", name, input: {} });
+    for (const name of ["recall", "fleet", "team", "web_search", "archive_search", "connector_tool"]) expect(`${name}: ${beside(name)}`).toBe(`${name}: true`);
+    for (const name of ["remember", "sandbox_run", "connector_call", "team_give", "vault_read"]) expect(`${name}: ${beside(name)}`).toBe(`${name}: false`);
+    // Nothing that may put something private in an answer says it only looks: whatever it is, it would run alone.
+    expect(TOOLS.filter((t) => t.routes.includes("callConnector")).map((t) => [t.name, t.annotations?.readOnlyHint === true])).toEqual([["connector_call", false]]);
   });
 
   test("a recall gives long memories in short (a run's whole report is thousands of characters), and whole when asked", async () => {
