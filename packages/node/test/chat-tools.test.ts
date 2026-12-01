@@ -316,9 +316,35 @@ describe("your chat history", () => {
     release.resolve();
     await until("the fold", () => daemon.chats.told(id).story !== null);
     expect(daemon.chats.told(id).story!.text).toBe("You sent notes G and H.");
+    expect(folds).toHaveLength(1);
     // What was said meanwhile is after the story, none of it lost.
     expect(daemon.chats.told(id).recent.map((m) => m.content).at(-1)).toBe("Here it is.");
     expect(daemon.chats.told(id).recent.some((m) => m.content.includes("(note I)"))).toBe(true);
+  });
+
+  test("a chat deleted while it is folded keeps no story", async () => {
+    const admin = home.adminToken();
+    folds.length = 0;
+    const release = Promise.withResolvers<void>();
+    fold = async () => {
+      await release.promise;
+      return say("You sent notes X and Y.")();
+    };
+    script = [say("Noted X.")];
+    const { id } = conversationOf(await ask(admin, `${"x".repeat(8_000)} (note X)`, { save: true }));
+    script = [say("Noted Y.")];
+    await ask(admin, `${"y".repeat(8_000)} (note Y)`, { conversation: id });
+    await until("the fold begun", () => folds.length > 0);
+    expect((await call("deleteConversation", { id }, admin)).status).toBe(200);
+    release.resolve();
+    // (Its answer read, and what follows it run: another chat's turn, whole.)
+    fold = say("What was said.");
+    script = [say("Yes.")];
+    await ask(admin, "Is anything kept of it?");
+    await Bun.sleep(20);
+    expect(daemon.chats.told(id)).toEqual({ story: null, recent: [] });
+    // And nothing is said to have gone wrong: there was nothing left to fold.
+    expect(logs.filter((line) => line.startsWith(`fold ${id}:`))).toEqual([]);
   });
 
   test("a long chat's story goes with its answer when the archive has something on the question too", async () => {
@@ -583,7 +609,8 @@ describe("what goes with a message", () => {
       expect((await recalled("Which keeper trimmed the beacon at Skagen?")).every((m) => m.text.includes("lighthouse lamp"))).toBe(true);
       expect((await recalled("Maud?")).map((m) => m.text)).toEqual(["The lighthouse keeper is called Maud."]);
       // What is about it comes before what mentions it, however many do.
-      for (let i = 0; i < 12; i++) await keep(`${"A long report of the day's work, the weather and the visitors at the gate. ".repeat(12)} The anchor was seen, and the winch, number ${i}.`);
+      // (Reports that name it over and over, so many that the index, which weighs a word by how few memories hold it, says nothing.)
+      for (let i = 0; i < 24; i++) await keep(`${`The anchor and the winch. ${"A long report of the day's work, the weather and the visitors at the gate. ".repeat(4)}`.repeat(5)} Number ${i}.`);
       await keep("The anchor winch was mended on Tuesday.");
       const [best, ...others] = await recalled("Who mended the anchor winch?");
       expect(best!.text).toBe("The anchor winch was mended on Tuesday.");

@@ -568,6 +568,10 @@ The models layer, carried (§10):
   - the planner and the reviewer default to the strongest models first (`LEAD` in `packages/models/src/roster.ts`);
   - the engineer, and the agents' own roles, to the coding plans and the cheaper open models first;
   - swift's chores to local and fast ones;
+  - your own messages are answered first by a quick model that doesn't think (the role `chat`: the swift role's models
+    until you hire some), which hands over to the planner's when the answer plans, codes, gives work or needs thought
+    (`front` in `packages/models/src/chat.ts`). The planner's first model hired for `chat` answers everything itself;
+    a model, a role or a level of thinking you choose with a message stands;
   - an audit of an agent's running task, a chore of its own (`audit`): on the reviewer's models until you hire some,
     so the reviewer's strongest answer for the review that decides, and a cheaper one can look in every 20 commands.
   - A roster you set is never reordered. Work stuck on the engineer's models goes up to the planner's (§6, escalation);

@@ -111,6 +111,8 @@ test("a turn that failed is kept as failed, and one that was stopped as stopped"
       new Response(
         new ReadableStream({
           async start(controller) {
+            // (It had begun to answer.)
+            controller.enqueue(new TextEncoder().encode(frame({ choices: [{ delta: { content: "Let me" } }] })));
             asked.resolve();
             await held.promise;
             controller.close();
@@ -122,13 +124,16 @@ test("a turn that failed is kept as failed, and one that was stopped as stopped"
   const answer = await call("chat", { messages: [{ role: "user", content: "Take your time" }], save: true });
   const read = answer.text();
   await asked.promise;
+  for (let i = 0; i < 200 && !daemon.turns.running()[0]?.spec.conversation; i++) await Bun.sleep(5);
+  await Bun.sleep(50);
   const { turns: running } = (await (await call("turns")).json()) as { turns: { id: string; state: string }[] };
   expect((await call("stopTurn", { turn: running.find((t) => t.state === "running")!.id })).status).toBe(200);
   await read;
   held.resolve();
   const { turns } = await feel();
   expect(turns).toHaveLength(before + 2);
-  expect(turns[0]).toMatchObject({ state: "stopped", word: null });
+  expect(turns[0]).toMatchObject({ state: "stopped" });
+  expect(turns[0]!.word).toBeGreaterThanOrEqual(0);
 });
 
 test("the doctor's table is drawn from it, and --json is it", async () => {

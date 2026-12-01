@@ -150,6 +150,10 @@ describe("prompt caching", () => {
       expect(last.indexOf("not part of the message")).toBeLessThan(last.indexOf("Recalled"));
       expect(last.indexOf("(The message:)")).toBeGreaterThan(last.indexOf("Recalled"));
       expect(textOf(rest(monday)[0]!)).toContain("Recalled: the dentist on Monday.");
+      // After anything but a message of words (what tools came to), it is context, as it was.
+      const results = await asked([{ role: "user", content: "Post hi." }, { role: "assistant", content: "Posted." }], "Recalled: nothing.");
+      expect(JSON.stringify(rest(results))).not.toContain("Recalled");
+      expect(head(results)).toContain("Recalled: nothing.");
       // Nothing to go with it: the question as it was asked.
       expect(textOf(rest(await asked([{ role: "user", content: "Hi" }], undefined)).at(-1)!)).toBe("Hi");
     });

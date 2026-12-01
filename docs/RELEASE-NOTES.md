@@ -4,6 +4,18 @@ What a release has to say beyond its commits: what you must do, and by when. The
 
 ## Next
 
+- **Your chat answers at once.**
+  - **What changes:** your message is answered first by a quick model that doesn't think (the swift role's, until you
+    hire models for the role `chat`), with a third of the prompt there was; it hands over by itself to your planner's
+    model when the answer plans, codes, gives work or needs thought, saying first what it will do. A chat's call carries
+    nine tools whole and finds the rest as it needs them; a long chat is folded after its answer, never before; calls that
+    only look run together. `invincible doctor --chat` prints how your last 20 answers felt.
+  - **What you do:** nothing. To choose who answers first: `invincible roster set chat <provider/model>`; with your
+    planner's own first model there, it answers everything itself, as before. A model or an effort chosen with a message
+    stands.
+  - **What you may see:** the model beside an answer may be the swift role's. Your words go to its provider too.
+  - **Where it is said:** docs/ARCHITECTURE.md §7; docs/BENCHMARKS.md, "chat-feel"; docs/SECURITY.md, "A quick model
+    answers first".
 - **Connected apps: your node as a remote MCP server for claude.ai, ChatGPT, Grok, Cursor and VS Code.**
   - **What changes:** off until you turn it on (`invincible apps on`, or Settings ▸ Permissions ▸ Connected apps, with a
     public origin set). An app you allow reads what you choose, asks the agents you name for tasks and calls your

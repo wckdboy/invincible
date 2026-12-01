@@ -228,7 +228,9 @@ Keys & models (keys are typed into a hidden prompt — never into chat, never on
   roster | roster set <role> <provider/model>... | roster rm <role> | roster check <provider/model>... [--only format,reads,places]
   roster effort <role> <auto|low|medium|high|xhigh|max>
                                   how hard its models think: auto (the default) by the step, routine turns less and hard
-                                  ones more; or one level you choose, whatever the step
+                                  ones more; or one level you choose, whatever the step. (The role chat, the swift
+                                  role's models until you hire some, answers you first without thinking and hands over to
+                                  the planner's what needs more; the planner's own first model there: it answers all)
   ask [--role planner] [--model provider/model] [--project id] [--chat id] [--temp] [--detach] <prompt>
                                   kept in your chat history (the app's too) unless --temp; --chat goes on with one.
                                   The turn runs on the node: Ctrl-C stops it; a terminal that goes away stops

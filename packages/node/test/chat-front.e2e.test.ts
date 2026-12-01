@@ -107,6 +107,21 @@ describe("your message is answered first by a quick model", () => {
     }
   });
 
+  test("a connector's read is the quick one's to make, as it was installed; a call that isn't a read is handed over", async () => {
+    const tool = (name: string, cls: string) => ({ remote: name, description: `What ${name} does.`, params: {}, class: cls, schema: "x".repeat(43) });
+    daemon.store.emit(daemon.identity, "connector.set", { id: "notes", manifest: { id: "notes", label: "Notes", origin: "https://notes.example.test", mcp: { path: "/mcp" }, tools: { find: tool("find", "read"), add: tool("add", "create"), share: tool("share", "outward") } } });
+    script = { quick: [toCall("connector_call", { connector: "notes", tool: "find" }), say("None found.")] };
+    const read = await ask("Find my note on the harbour.");
+    expect(asked()).toEqual(["quick", "quick"]);
+    expect(read.some((e) => e.type === "tool" && e.name === "connector_call")).toBe(true);
+    for (const name of ["add", "share", "nothing"]) {
+      script = { quick: [toCall("connector_call", { connector: "notes", tool: name })], strong: [say("I'd ask first.")] };
+      const events = await ask("Add a note.");
+      expect([name, asked()]).toEqual([name, ["quick", "strong"]]);
+      expect(events.some((e) => e.type === "tool")).toBe(false);
+    }
+  });
+
   test("it looks for itself, and keeps what you tell it", async () => {
     script = { quick: [toCall("recall", { query: "harbour" }), toCall("remember", { text: "The harbour opens at nine." }), say("Kept.")] };
     const events = await ask("The harbour opens at nine: remember it.");

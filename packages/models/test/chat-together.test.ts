@@ -76,7 +76,7 @@ test("one that may change something runs alone and in its place: after all asked
 
 test("the same call asked three times in one round isn't run a third time, together or not", async () => {
   let ran = 0;
-  const { given } = await answered(["look", "look", "look"], async () => (ran++, "the same"));
+  const { given } = await answered(["look", "look", "look"], async () => (ran++, await Bun.sleep(5), "the same"));
   expect(ran).toBe(2);
   expect(given.map(([, content]: [string, string]) => content.startsWith("Error: Not run: look was called"))).toEqual([false, false, true]);
 });
