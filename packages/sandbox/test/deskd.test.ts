@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
@@ -54,6 +55,23 @@ const running: Running[] = [];
 afterEach(() => {
   for (const r of running.splice(0)) r.stop();
 });
+const mine = new AsyncLocalStorage<Running[]>();
+/** A test whose waits pass beside others': what it started ends with it, and nothing of theirs does (one whose time was up, with the file). */
+const besides: Running[][] = [];
+afterAll(() => {
+  for (const r of besides.flat()) r.stop();
+});
+const beside = (test: () => Promise<void>) => () => {
+  const started: Running[] = [];
+  besides.push(started);
+  return mine.run(started, async () => {
+    try {
+      await test();
+    } finally {
+      for (const r of started) r.stop();
+    }
+  });
+};
 
 /** A fake xdotool on the PATH, for what deskd still hands to it (text the keyboard has no keys for). */
 function bin(dir: string, trace: string): string {
@@ -79,7 +97,7 @@ async function deskd(env: Record<string, string> = {}): Promise<Running> {
     trace: () => readFileSync(trace, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((t) => t.call !== "serving"),
     stop: () => proc.kill(),
   };
-  running.push(r);
+  (mine.getStore() ?? running).push(r);
   return r;
 }
 
@@ -1599,7 +1617,7 @@ describe("light by default (C1 step 10): an unused desktop stops, and the next c
     return false;
   };
 
-  test("left unused, it stops as `desktop stop` does, each window closed first; the agent's next command starts it again and is told, once", async () => {
+  test.concurrent("left unused, it stops as `desktop stop` does, each window closed first; the agent's next command starts it again and is told, once", beside(async () => {
     if (!built) return;
     const r = await deskd({ INVINCIBLE_DESKTOP_IDLE: IDLE });
     expect((await desktop(r, ["click", "10", "20"])).code).toBe(0);
@@ -1613,9 +1631,9 @@ describe("light by default (C1 step 10): an unused desktop stops, and the next c
     expect(next.err).toMatch(/^desktop: this desktop was stopped after 3\.0 s with nothing done on it and no one watching, its windows closed as a person closes them; this command started it again, a fresh screen \(the browser's profile, and what is signed in there, are kept in \/work\)\.\n/);
     expect((await desktop(r, ["click", "10", "20"])).err).not.toContain("was stopped");
     expect(existsSync(join(r.run, "idle-stopped"))).toBe(false);
-  }, LIMIT);
+  }), LIMIT);
 
-  test("started and never used after (the node's start, as a desktop task's work begins), it stops as any unused desktop does, and the agent's first command is told", async () => {
+  test.concurrent("started and never used after (the node's start, as a desktop task's work begins), it stops as any unused desktop does, and the agent's first command is told", beside(async () => {
     if (!built) return;
     const r = await deskd({ INVINCIBLE_DESKTOP_IDLE: IDLE });
     expect((await desktop(r, ["start"])).code).toBe(0);
@@ -1625,9 +1643,9 @@ describe("light by default (C1 step 10): an unused desktop stops, and the next c
     const next = await desktop(r, ["click", "10", "20"], { INVINCIBLE_DESKTOP_IDLE: "60" });
     expect(next.code).toBe(0);
     expect(next.err).toContain("this desktop was stopped after 3.0 s with nothing done on it and no one watching");
-  }, LIMIT);
+  }), LIMIT);
 
-  test("a deskd the client started on its own, after an idle stop, ends with its test as the one the test started does", async () => {
+  test.concurrent("a deskd the client started on its own, after an idle stop, ends with its test as the one the test started does", beside(async () => {
     if (!built) return;
     const r = await deskd({ INVINCIBLE_DESKTOP_IDLE: IDLE });
     expect((await desktop(r, ["click", "10", "20"])).code).toBe(0);
@@ -1662,39 +1680,51 @@ describe("light by default (C1 step 10): an unused desktop stops, and the next c
     rmSync(trace);
     for (let i = 0; i < 40 && !ended(); i++) await Bun.sleep(100);
     expect(ended()).toBe(true);
-  }, LIMIT);
+  }), LIMIT);
 
-  test("used, held or watched, it stays up; watched no more, it stops", async () => {
+  test.concurrent("used, held or watched, it stays up; watched no more, it stops", beside(async () => {
     if (!built) return;
     const watched = join(mkdtempSync(join(root, "watch-")), "watched");
-    const r = await deskd({ INVINCIBLE_DESKTOP_IDLE: IDLE, INVINCIBLE_DESKTOP_OWNER_UID: me, DESKD_WATCHED: watched });
-    // Each for 4 s, longer than it sits unused before it stops. (Its stops are counted from its first command: one a
-    // starved machine made before it came isn't one while it was used.)
-    expect((await desktop(r, ["windows"])).code).toBe(0);
-    const before = calls(r.trace(), "stop").length;
-    // Used: a command every 0.1 s.
-    for (let i = 0; i < 40; i++) {
+    // Each for 4 s, longer than it sits unused before it stops, and each a desktop of its own. (Its stops are counted from
+    // its first command: one a starved machine made before it came isn't one while it was used.)
+    const begun = async (env: Record<string, string> = {}) => {
+      const r = await deskd({ INVINCIBLE_DESKTOP_IDLE: IDLE, INVINCIBLE_DESKTOP_OWNER_UID: me, ...env });
       expect((await desktop(r, ["windows"])).code).toBe(0);
-      await Bun.sleep(100);
-    }
-    expect(calls(r.trace(), "stop")).toHaveLength(before);
+      return { r, before: calls(r.trace(), "stop").length };
+    };
+    // Used: a command every 0.1 s.
+    const used = async () => {
+      const { r, before } = await begun();
+      for (let i = 0; i < 40; i++) {
+        expect((await desktop(r, ["windows"])).code).toBe(0);
+        await Bun.sleep(100);
+      }
+      expect(calls(r.trace(), "stop")).toHaveLength(before);
+    };
     // Held: the owner has it, with nothing asked.
-    const node = await opened(r, true);
-    expect(await node.ask({ id: 1, name: "take", input: { idle: 30 } })).toMatchObject({ ok: true, took: true });
-    await Bun.sleep(4000);
-    expect(calls(r.trace(), "stop")).toHaveLength(before);
-    expect(await node.ask({ id: 2, name: "release" })).toMatchObject({ ok: true, released: true });
-    await node.close();
+    const held = async () => {
+      const { r, before } = await begun();
+      const node = await opened(r, true);
+      expect(await node.ask({ id: 1, name: "take", input: { idle: 30 } })).toMatchObject({ ok: true, took: true });
+      await Bun.sleep(4000);
+      expect(calls(r.trace(), "stop")).toHaveLength(before);
+      expect(await node.ask({ id: 2, name: "release" })).toMatchObject({ ok: true, released: true });
+      await node.close();
+    };
     // Watched: the stream's encoder runs, with nothing asked; then no one watches, and it stops.
-    writeFileSync(watched, "");
-    await Bun.sleep(4000);
-    expect(calls(r.trace(), "stop")).toHaveLength(before);
-    rmSync(watched);
-    expect(await stopped(r, STOPS_WITHIN, before)).toBe(true);
+    const looked = async () => {
+      const { r, before } = await begun({ DESKD_WATCHED: watched });
+      writeFileSync(watched, "");
+      await Bun.sleep(4000);
+      expect(calls(r.trace(), "stop")).toHaveLength(before);
+      rmSync(watched);
+      expect(await stopped(r, STOPS_WITHIN, before)).toBe(true);
+    };
+    await Promise.all([used(), held(), looked()]);
     // (Its forty commands and two 4 s waits took 59 s with 2 % of a core: three times that.)
-  }, 180_000);
+  }), 180_000);
 
-  test("a command that comes as the unused desktop stops, its deskd still holding the lock, starts deskd again as it waits, and is answered", async () => {
+  test.concurrent("a command that comes as the unused desktop stops, its deskd still holding the lock, starts deskd again as it waits, and is answered", beside(async () => {
     if (!built) return;
     // The deskd that stops for being unused holds deskd.lock until it has gone, and one started meanwhile leaves at once
     // (one deskd at a time). Here the test's deskd is stopped outright and the lock held 2 s after, as a stopping deskd
@@ -1712,9 +1742,9 @@ describe("light by default (C1 step 10): an unused desktop stops, and the next c
     const left = new Set(said.filter((t) => t.call === "left").map((t) => t.pid as number));
     expect(left.size).toBeGreaterThanOrEqual(1);
     expect(said.filter((t) => t.call === "serving" && !left.has(t.pid as number))).toHaveLength(2);
-  }, LIMIT);
+  }), LIMIT);
 
-  test("asking only whether it is up keeps it from nothing; and the owner's look that starts it again leaves the agent's word for the agent", async () => {
+  test.concurrent("asking only whether it is up keeps it from nothing; and the owner's look that starts it again leaves the agent's word for the agent", beside(async () => {
     if (!built) return;
     const r = await deskd({ INVINCIBLE_DESKTOP_IDLE: IDLE, INVINCIBLE_DESKTOP_OWNER_UID: me });
     expect((await desktop(r, ["click", "10", "20"])).code).toBe(0);
@@ -1738,7 +1768,7 @@ describe("light by default (C1 step 10): an unused desktop stops, and the next c
     expect(JSON.stringify(look)).not.toContain("was stopped");
     await node.close();
     expect((await desktop(r, ["click", "10", "20"])).err).toContain("this desktop was stopped after 3.0 s");
-  }, LIMIT);
+  }), LIMIT);
 });
 
 describe("the accessibility tree beside the pixels (step 6)", () => {
