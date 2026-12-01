@@ -15,7 +15,7 @@ import { type HelperRun, MacScreen, type ShellRun } from "../src/mac-screen.ts";
 import { chatTools, type PrimaryTool, TOOLS, toolsFor } from "../src/tools.ts";
 import { TeamStore } from "../src/team-store.ts";
 import { startWorld } from "./a2a-world.ts";
-import { offeredIn } from "./offered.ts";
+import { offeredIn, ownWords } from "./offered.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -495,7 +495,7 @@ test("with writing first turned off, a task it gave from a kept chat ends and no
     const on = await given("Count the importer's files.", "Count the files");
     script = [say("Ada counted them.")];
     await looked(on);
-    expect(String(his[0]?.messages?.at(-1)?.content)).toStartWith("(Your node writes this, not the owner and not you: When the task you gave @");
+    expect(ownWords(his[0]?.messages?.at(-1)?.content)).toStartWith("(Your node writes this, not the owner and not you: When the task you gave @");
     expect(String(his[0]?.messages?.at(-1)?.content)).toContain("“Count the files”");
     expect(await kept(on)).toBe(true);
     expect(await kept(off)).toBe(false);

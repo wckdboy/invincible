@@ -108,6 +108,52 @@ describe("prompt caching", () => {
     expect(monday.system.at(-1)).toEqual({ type: "text", text: "Recalled: the dentist on Monday." });
     expect(friday.system.at(-1)).toEqual({ type: "text", text: "Recalled: a flight on Friday." });
   });
+
+  /*
+   * What changes with each question (what it recalls for it, the time) goes with the question (ChatRequest.beside), after
+   * everything said before: so the persona, the tools and the chat so far are the same text from one turn to the next, and
+   * a provider reads them from its cache. (On DeepSeek the tools come after the system message: with the memories in it,
+   * a chat's next turn read 2,304 of its 17,771 tokens from the cache, 1 December 2026.)
+   */
+  for (const kind of ["anthropic", "openai"] as const) {
+    test(`what goes with one question comes after all that was said before it, marked as not yours (${kind})`, async () => {
+      const identity = newNodeIdentity();
+      const store = new LedgerStore(":memory:");
+      foundFleet(store, identity, { fleetName: "homelab", nodeName: "n" });
+      const vault = new Vault(store, identity);
+      if (kind === "anthropic") vault.set("m", "test-anthropic-key-FAKE-0000", { provider: "m", origin: "https://anthropic.test" });
+      store.emit(identity, "provider.set", { id: "m", kind, baseUrl: kind === "anthropic" ? "https://anthropic.test" : "http://127.0.0.1:9/v1", ...(kind === "anthropic" ? { secret: "m" } : {}) });
+      store.emit(identity, "roster.set", { role: "planner", models: ["m/one"] });
+      const tools: ChatTools = { specs: [post], describe: () => ({ title: "Post", input: "" }), run: async () => ({ content: "posted", summary: "posted" }) };
+      const spoken = kind === "anthropic" ? answer("Noted.") : () => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "Noted." }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+      const asked = async (messages: { role: "user" | "assistant"; content: string }[], beside: string | undefined) => {
+        const model = scripted([spoken as never]);
+        for await (const _ of chat({ store, vault, fetch: model.fetch }, { messages, context: "What you told it.", ...(beside ? { beside } : {}), tools }));
+        return model.bodies[0];
+      };
+      const said = [{ role: "user" as const, content: "What's on Monday?" }, { role: "assistant" as const, content: "The dentist." }];
+      const monday = await asked(said.slice(0, 1), "Recalled: the dentist on Monday.");
+      const friday = await asked([...said, { role: "user", content: "And Friday?" }], "Recalled: a flight on Friday.");
+      const textOf = (m: { content: unknown }): string => (typeof m.content === "string" ? m.content : JSON.stringify(m.content));
+      // The same beginning, word for word: what it is told of itself, its tools; and what was said, as it was said.
+      const head = (b: any) => (kind === "anthropic" ? JSON.stringify([b.system, b.tools]) : JSON.stringify([b.messages[0], b.tools]));
+      expect(head(friday)).toBe(head(monday));
+      expect(head(friday)).toContain("What you told it.");
+      expect(head(friday)).not.toContain("Recalled");
+      const rest = (b: any): { role: string; content: unknown }[] => (kind === "anthropic" ? b.messages : b.messages.slice(1));
+      expect(rest(friday).slice(0, 2).map((m) => [m.role, textOf(m)])).toEqual([["user", "What's on Monday?"], ["assistant", "The dentist."]]);
+      // With the question alone: marked as its node's, then the question, last and whole.
+      const last = textOf(rest(friday).at(-1)!);
+      expect(rest(friday).at(-1)!.role).toBe("user");
+      expect(last).toContain("Recalled: a flight on Friday.");
+      expect(last.endsWith("And Friday?")).toBe(true);
+      expect(last.indexOf("not part of the message")).toBeLessThan(last.indexOf("Recalled"));
+      expect(last.indexOf("(The message:)")).toBeGreaterThan(last.indexOf("Recalled"));
+      expect(textOf(rest(monday)[0]!)).toContain("Recalled: the dentist on Monday.");
+      // Nothing to go with it: the question as it was asked.
+      expect(textOf(rest(await asked([{ role: "user", content: "Hi" }], undefined)).at(-1)!)).toBe("Hi");
+    });
+  }
 });
 
 /*

@@ -9,6 +9,7 @@ import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import { chatTools, type PrimaryTool, type ToolApi, TOOLS } from "../src/tools.ts";
 import { embeddingsServer, HOSTILE_PAGE } from "./archive-fixtures.ts";
+import { toldIn } from "./offered.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -68,7 +69,7 @@ async function ask(token: string, content: string, extra: object = {}): Promise<
     .filter((l) => l.startsWith("data: "))
     .map((l) => JSON.parse(l.slice(6)) as ChatStreamEvent);
 }
-const systemOf = (body: any): string => body.messages.find((m: { role: string }) => m.role === "system")?.content ?? "";
+const systemOf = (body: any): string => toldIn(body);
 
 beforeAll(async () => {
   const { identity, keystore } = await home.createIdentity("file");

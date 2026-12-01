@@ -9,6 +9,7 @@ import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import { LocalClient } from "../src/loop-tasks.ts";
 import { askCommand, type Io } from "../src/turn-cli.ts";
+import { ownWords } from "./offered.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -105,7 +106,7 @@ describe("files you attach to a message", () => {
     const asked = bodies.at(-1).messages.at(-1);
     expect(asked.role).toBe("user");
     expect(asked.content.at(-1)).toEqual({ type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from(PNG).toString("base64")}` } });
-    const words = asked.content[0].text as string;
+    const words = ownWords(asked.content[0].text);
     expect(words).toStartWith("Why does this fail?\n\nThe owner attached a file to this message, named \"test.log\" (its name is whoever made it's, not the owner's words).");
     expect(words).toContain(`<file-${log.id.slice(0, 16)}>\nFAIL db.test.ts\n  connect ECONNREFUSED 127.0.0.1:5432\n\n</file-${log.id.slice(0, 16)}>`);
   });
@@ -127,14 +128,15 @@ describe("files you attach to a message", () => {
     await ask({ conversation: chat, messages: [{ role: "user", content: "And how do I fix it?" }] });
     const [, first, , last] = bodies.at(-1).messages;
     expect(first.content.at(-1).image_url.url).toStartWith("data:image/png;base64,");
-    expect(last).toEqual({ role: "user", content: "And how do I fix it?" });
+    expect({ ...last, content: ownWords(last.content) }).toEqual({ role: "user", content: "And how do I fix it?" });
   });
 
   test("a message of pictures alone is titled by what it carries, and is given the model with words that say so", async () => {
     bodies.length = 0;
     const alone = (await ask({ save: true, messages: [{ role: "user", content: "", attachments: [shot] }] }))!;
     expect((await json<{ conversation: ConversationView }>(call("conversation", { id: alone }))).conversation.title).toBe("shot.png");
-    expect(bodies.at(-1).messages.at(-1).content[0]).toEqual({ type: "text", text: "(No words with it: only what is attached.)" });
+    const [alone0] = bodies.at(-1).messages.at(-1).content;
+    expect({ ...alone0, text: ownWords(alone0.text) }).toEqual({ type: "text", text: "(No words with it: only what is attached.)" });
     await json(call("deleteConversation", { id: alone }));
   });
 

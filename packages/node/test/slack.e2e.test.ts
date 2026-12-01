@@ -9,6 +9,7 @@ import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import { fromSlack } from "../src/slack.ts";
+import { saidIn } from "./offered.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -53,7 +54,7 @@ const model = Bun.serve({
   hostname: "127.0.0.1",
   async fetch(req) {
     const body = (await req.json()) as { messages: { role: string; content: unknown }[] };
-    const last = body.messages.filter((m) => m.role === "user").at(-1);
+    const last = saidIn(body).filter((m) => m.role === "user").at(-1);
     const words = typeof last?.content === "string" ? last.content : JSON.stringify(last?.content ?? "");
     asked.push(words);
     const text = /2\+2/.test(words) ? 'It is **4**.\n\n```choices ["Again", "Thanks"]\n```' : `You said: ${words.slice(-40)}`;

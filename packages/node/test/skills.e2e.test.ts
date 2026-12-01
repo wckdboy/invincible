@@ -14,6 +14,7 @@ import { runOnNode } from "../src/run-cli.ts";
 import { RAW_GITHUB } from "../src/skill-import.ts";
 import { TOOLS } from "../src/tools.ts";
 import { fakeDocker } from "./fake-docker.ts";
+import { toldIn } from "./offered.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -80,7 +81,7 @@ const models = Bun.serve({
   hostname: "127.0.0.1",
   fetch: async (req) => {
     const body = (await req.json()) as { messages: { role: string; content: string }[]; tools?: { function: { name: string } }[] };
-    const system = body.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
+    const system = toldIn(body);
     const turns = body.messages.filter((m) => m.role !== "system");
     const first = turns[0]?.content ?? "";
     let role = "planner";

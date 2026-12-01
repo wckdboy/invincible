@@ -1474,7 +1474,7 @@ export function createApp(ctx: AppContext) {
         ? `Its checkout on your computer is ${projectCheckout(project.id)}: work on it there (clone ${repo ? "its repository" : "or start it"} there first if the folder isn't there yet), on a branch of its own for each piece of work, and leave your changes uncommitted until the owner asks you to commit; they review them as they stand.`
         : null,
       project.instructions ? `The owner's instructions for this project (follow them unless they conflict with your policy):\n${project.instructions}` : null,
-      memories.length ? fenceMemories("What you remember about it:", memories) : null,
+      memories.length ? fenceMemories("What you remember about it:", memories, steadyNonce(memories.map((m) => `${m.trust}\u0000${m.text}`))) : null,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -2269,12 +2269,17 @@ export function createApp(ctx: AppContext) {
     const aboutYou = yours ? aboutYouContext() : null;
     const recalled = yours && recallFor ? memoryContext(about ?? said(recallFor), !!request.coding) : null;
     meter.part("memory", (aboutYou?.length ?? 0) + (recalled?.length ?? 0));
-    const knownWith = (projectText: string | null): string | undefined => (yours ? [aboutYou, projectText, recalled, clock].filter(Boolean).join("\n\n") || undefined : undefined);
-    const known = knownWith(project ? projectContext(project, kept?.worktree ?? null) : null);
+    // What stays the same from one turn to the next (what you told it of you, your project), and what is this question's
+    // alone (what is recalled for it, the time): in a chat, the second goes with the question, after everything said
+    // before, so a provider's cache reads the rest (chat's `beside`); a run's prompt is the same text throughout, as it was.
+    const stableWith = (projectText: string | null): string | undefined => (yours ? [aboutYou, projectText].filter(Boolean).join("\n\n") || undefined : undefined);
+    const beside = [recalled, clock].filter(Boolean).join("\n\n") || undefined;
+    const stable = stableWith(project ? projectContext(project, kept?.worktree ?? null) : null);
+    const known = yours ? [stable, beside].filter(Boolean).join("\n\n") || undefined : undefined;
     // The archive's most relevant entries, fenced as data: with tools by default; runs ask for it at their start.
     const fromArchive = yours && (wantArchive ?? wantTools !== false) && asked.role === "user";
     // What it is about, for the archive and its skills: the question, or `about` when the last message holds more (a room's answer).
-    return { request, wantTools, kept, messages, asked, recallFor, project, known, knownWith, fromArchive, attempt, run, topic: about ?? said(asked), story, upTo, zone: clockZone, meter };
+    return { request, wantTools, kept, messages, asked, recallFor, project, known, stable, stableWith, beside, fromArchive, attempt, run, topic: about ?? said(asked), story, upTo, zone: clockZone, meter };
   }
 
   /**
@@ -2343,7 +2348,7 @@ export function createApp(ctx: AppContext) {
    */
   function turnSpec(ready: ReturnType<typeof prepareAnswer>, p: Principal, opts: { held?: LookHeld | null } = {}): TurnSpec {
     const { request, messages, asked, project, fromArchive, kept, topic, zone, meter } = ready;
-    let known = ready.known;
+    let stable = ready.stable;
     const agent = primaryFor(p);
     const role = request.role ?? "planner";
     const waits: TurnSpec["waits"] = { actions: [], secrets: [] };
@@ -2398,7 +2403,7 @@ export function createApp(ctx: AppContext) {
           const ended: ChatStreamEvent = { type: "tool_result", id, name: "worktree", ok: made !== null, summary: made ? `${made.path}, on ${made.branch}` : `not made (${why || "no answer"}): it works in the project's checkout, on a branch of its own` };
           keepStep(shown, ended);
           yield ended;
-          if (made) known = ready.knownWith(projectContext(project, made));
+          if (made) stable = ready.stableWith(projectContext(project, made));
         }
         try {
           // Yours, with its tools: it never waits for a slot.
@@ -2418,7 +2423,8 @@ export function createApp(ctx: AppContext) {
               sent = [...told.recent.map(({ role, content, attachments }) => ({ role, content, ...(attachments ? { attachments } : {}) })), asked];
             }
           }
-          let context = [story ? storyContext(story) : null, known].filter(Boolean).join("\n\n") || undefined;
+          const context = [stable, story ? storyContext(story) : null].filter(Boolean).join("\n\n") || undefined;
+          let beside = ready.beside;
           if (story) meter.part("history", storyContext(story).length);
           if (fromArchive) {
             const found = await meter.waited("archive", () => ctx.archive.context(topic, { hideKinds: contextHidden(p) })).catch((error) => {
@@ -2426,8 +2432,8 @@ export function createApp(ctx: AppContext) {
               return null;
             });
             if (found) {
-              // (After the chat's story and what it knows: never instead of them.)
-              context = [context, found.text].filter(Boolean).join("\n\n");
+              // (With what it recalled: never instead of it.)
+              beside = [found.text, beside].filter(Boolean).join("\n\n");
               const event: ChatStreamEvent = { type: "archive", entries: found.entries };
               keepStep(shown, event);
               yield event;
@@ -2435,14 +2441,14 @@ export function createApp(ctx: AppContext) {
             // Its skills that bear on your question, fenced as data like the rest (skills.ts).
             const skills = await meter.waited("skills", async () => answerSkills(topic));
             if (skills) {
-              context = [context, skills.text].filter(Boolean).join("\n\n");
+              beside = [skills.text, beside].filter(Boolean).join("\n\n");
               const event = skillsStep(skills);
               keepStep(shown, event);
               yield event;
             }
           }
           // What your messages carry is read now, as the model is given them (uploads.ts).
-          for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(sent, ctx.uploads), tools, context, signal, steering, meter }))) {
+          for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(sent, ctx.uploads), tools, context, beside, signal, steering, meter }))) {
             keepStep(shown, event);
             if (event.type === "done") state = "done";
             else if (event.type === "error" && !signal.aborted) state = "error";

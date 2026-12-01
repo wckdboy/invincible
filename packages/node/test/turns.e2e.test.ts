@@ -10,6 +10,7 @@ import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import { LocalClient } from "../src/loop-tasks.ts";
 import { askCommand, type Io, queueCommand, turnsCommand } from "../src/turn-cli.ts";
+import { ownWords, saidIn } from "./offered.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -316,7 +317,7 @@ describe("a turn outlives the connection that started it", () => {
     expect(await json(admin("stopTurn", { turn: turn.id }))).toMatchObject({ stopped: false, state: "stopped" });
     pace.go();
     // Only one model call was ever made for it: nothing is retried.
-    expect(bodies.filter((b) => b.messages.at(-1)?.content === "Write a long report.")).toHaveLength(1);
+    expect(bodies.filter((b) => ownWords(b.messages.at(-1)?.content) === "Write a long report.")).toHaveLength(1);
   });
 });
 
@@ -510,7 +511,7 @@ describe("the queue", () => {
     expect(kept.queue).toEqual([]);
     expect(kept.state).toBe("done");
     // What each model call saw: the kept history, then the queued message, like any message.
-    expect(bodies.at(-1).messages.filter((m: any) => m.role !== "system").map((m: any) => m.content)).toEqual(["Do one.", "Working on one.", "Do two.", "Two is done.", "Do four."]);
+    expect(saidIn(bodies.at(-1)).map((m) => m.content)).toEqual(["Do one.", "Working on one.", "Do two.", "Two is done.", "Do four."]);
   });
 
   test("Send now on a queued message steers the turn under way", async () => {
