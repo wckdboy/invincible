@@ -47,7 +47,9 @@ export async function appsCommand(api: Api, sub: string | undefined, rest: strin
     if (!view.on) return console.log("Apps can't connect to this node now. Those you allowed are kept; their calls are refused until you turn apps on again.");
     if (!view.endpoint) return console.log("Apps may connect, but this node has no public origin yet: set one (invincible connect origin <https://…>) and add its /mcp in your app.");
     console.log(`Apps may connect. In claude.ai, ChatGPT, Grok, Cursor or VS Code, add this as a remote MCP server:\n  ${bold(view.endpoint)}`);
-    console.log(dim("You allow each one on your node's own page, from a device of yours. invincible apps lists them."));
+    console.log(`In Claude Code: ${bold(`claude mcp add --transport http invincible ${view.endpoint}`)}, then ${bold("claude mcp login invincible")}`);
+    console.log("claude.ai, ChatGPT and Grok call it from their own servers: they need this address on the internet (docs/CONNECTED-APPS.md says what that opens). An app on a machine of yours needs it reachable from there alone.");
+    console.log(dim("You allow each one on your node's own page, from a browser that is a device of yours at that address. invincible apps lists them."));
     return;
   }
   if (sub === "approve" || sub === "decline") {

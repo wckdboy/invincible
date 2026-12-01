@@ -83,6 +83,8 @@ describe("invincible apps", () => {
       { name: "revokeApp", input: { id: "ag_AAAAAAAAAAAAAAAAAAAAAA" } },
     ]);
     expect(printed[0]).toContain("add this as a remote MCP server");
+    // Where it reaches from, and Claude Code's own two commands, as they are typed.
+    expect(printed.slice(1, 4).join("\n")).toBe("In Claude Code: claude mcp add --transport http invincible https://node.example.test/mcp, then claude mcp login invincible\nclaude.ai, ChatGPT and Grok call it from their own servers: they need this address on the internet (docs/CONNECTED-APPS.md says what that opens). An app on a machine of yours needs it reachable from there alone.\nYou allow each one on your node's own page, from a browser that is a device of yours at that address. invincible apps lists them.");
   });
 
   test("what isn't so is refused before anything is sent", async () => {
