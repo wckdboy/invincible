@@ -72,7 +72,9 @@ const REFUSED: [string, (body: Asked) => Response, RegExp][] = [
   ["packed", () => new Response(Bun.gzipSync("{}"), { headers: { "content-type": "application/json", "content-encoding": "gzip" } }), /./],
 ];
 
-describe("a call's own answer", () => {
+// (Each test asks a server at an address of its own: their waits pass beside each other. What stands in for the whole
+// process, in the last, has it to itself.)
+describe.concurrent("a call's own answer", () => {
   for (const [how, answer, why] of REFUSED)
     test(`${how}: unknown for one that changes something, refused for a read`, async () => {
       const said = await ended({ "tools/call": answer });
@@ -95,7 +97,7 @@ describe("a call's own answer", () => {
   }, 20_000);
 });
 
-describe("a call its server took up as a task", () => {
+describe.concurrent("a call its server took up as a task", () => {
   const taskUp: Says = (body) => ({ jsonrpc: "2.0", id: body.id, result: { resultType: "task", ...asTask() } });
   const task = (get: Says) => ({ "tools/call": taskUp, "tasks/get": get });
 
@@ -154,14 +156,14 @@ describe("a call its server took up as a task", () => {
   }, 30_000);
 });
 
-describe("an answer that says it is a task, and isn't one", () => {
+describe.concurrent("an answer that says it is a task, and isn't one", () => {
   test("is the answer it is: no server's word makes the node ask it about a task", async () => {
     const server = serving({ "tools/call": (body) => done(body, { ...text("posted"), _meta: { "invincible/task": asTask() } }), "tasks/get": (body) => done(body, asTask({ status: "completed", result: text("another") })) });
     expect([await ended(server), server.heard.filter((m) => m.startsWith("tasks/"))]).toEqual([expect.objectContaining({ ok: true, body: "posted" }), []]);
   });
 });
 
-describe("a call that waits on you", () => {
+describe.concurrent("a call that waits on you", () => {
   const question = { where: { method: "elicitation/create", params: { mode: "form", message: "Where to?", requestedSchema: { type: "object", properties: { place: { type: "string" } } } } } };
   test("stopped by you is unknown; what its server was told is what it says came of it", async () => {
     const asks = { "tools/call": (body: Asked) => (body.params?.inputResponses ? done(body, text("posted")) : done(body, { resultType: "input_required", inputRequests: question, requestState: "s" })) };
@@ -178,7 +180,7 @@ describe("a call that waits on you", () => {
   }, 30_000);
 });
 
-describe("a call stopped by you, or out of time", () => {
+describe.concurrent("a call stopped by you, or out of time", () => {
   test("is unknown once it left; before that, it wasn't sent; a read is neither", async () => {
     for (const is of ["outward", "read"] as const) {
       const stop = new AbortController();
@@ -195,7 +197,7 @@ describe("a call stopped by you, or out of time", () => {
   }, 30_000);
 });
 
-describe("a call that failed, and is stopped by you as its server is told goodbye", () => {
+describe.concurrent("a call that failed, and is stopped by you as its server is told goodbye", () => {
   /** A 2025 server that keeps a session, and never answers its end: two seconds in which you may press Stop. */
   const lingering = (call: Says): Record<string, Says> => ({
     "server/discover": (body) => fails(body, -32601, "no such method"),
@@ -225,7 +227,7 @@ describe("a call that failed, and is stopped by you as its server is told goodby
   }, 30_000);
 });
 
-describe("a task you stopped, whose calling off is answered with what can't be taken", () => {
+describe.concurrent("a task you stopped, whose calling off is answered with what can't be taken", () => {
   for (const [how, answer] of REFUSED)
     test(`${how}: unknown still, as you stopped it, never what isn't done`, async () => {
       const stop = new AbortController();
@@ -234,7 +236,7 @@ describe("a task you stopped, whose calling off is answered with what can't be t
     }, 20_000);
 });
 
-describe("a call that never left", () => {
+describe.concurrent("a call that never left", () => {
   test("wasn't sent: nothing listening as it went", async () => {
     // (Nothing listens there: what the runtime says of that is its own.)
     const refused = ((url: string | URL | Request, init?: RequestInit) => fetch(String(init?.body).includes('"tools/call"') ? "http://127.0.0.1:1/" : url, init)) as typeof fetch;
