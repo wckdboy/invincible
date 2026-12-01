@@ -13,4 +13,7 @@ internal object Fixture {
     }
 
     fun numbers(j: Json?): List<Double> = j.list.map { it.double!! }
+
+    /** A section's cases, as a test holds them: however many the vectors come to have, and never none, which would hold nothing. */
+    fun some(cases: Collection<*>) = assertTrue("the vectors have none of these", cases.isNotEmpty())
 }

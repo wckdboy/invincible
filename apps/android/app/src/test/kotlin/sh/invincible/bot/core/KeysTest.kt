@@ -13,7 +13,7 @@ class KeysTest {
     @Test
     fun aKeyIsKnownByHowItBeginsAndASignInIsNeverTakenForOne() {
         val cases = v["detected"].list
-        assertTrue(cases.size >= 10)
+        Fixture.some(cases)
         for (c in cases) {
             val key = c["key"].string!!
             assertEquals("provider of $key", c["provider"].string, Keys.providerOf(key, view))

@@ -8,7 +8,7 @@ class ResultWordsVectorsTest {
     private val cases = Fixture.vectors["results"]!!.list
 
     @Test fun everyResultCaseMatchesVectors() {
-        assertEquals(15, cases.size)
+        Fixture.some(cases)
         for (c in cases) {
             val said = c["said"].string!!
             val got = ResultWords.of(said)

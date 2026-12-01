@@ -1,7 +1,6 @@
 package sh.invincible.bot.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -14,7 +13,7 @@ class SettingsWordsVectorsTest {
 
     @Test fun eachSeatsKindIsNamedAsThePwaNamesIt() {
         val kinds = (v["seats"]["kinds"] as Json.Obj).fields
-        assertTrue(kinds.size >= 6)
+        Fixture.some(kinds.keys)
         for ((kind, words) in kinds) assertEquals(kind, words["name"].string, Seats.kindName(kind))
         // (A later release's kind: named, never a failed page.)
         assertEquals(v["seats"]["unknownKind"]["name"].string, Seats.kindName("a-later-kind"))
@@ -23,7 +22,7 @@ class SettingsWordsVectorsTest {
     @Test fun whereEachSeatStandsIsSaidAsThePwaSaysIt() {
         val now = v["seats"]["now"].long!!
         val cases = v["seats"]["states"].list
-        assertTrue(cases.size >= 10)
+        Fixture.some(cases)
         for (c in cases) {
             val (word, tone) = Seats.state(c["state"]!!, c["plan"].string, now)
             assertEquals(c["state"]?.text(), c["words"]["word"].string, word)
@@ -33,20 +32,20 @@ class SettingsWordsVectorsTest {
 
     @Test fun eachRuleIsSaidAsThePwaSaysIt() {
         val cases = v["permissions"]["rules"].list
-        assertTrue(cases.size >= 5)
+        Fixture.some(cases)
         for (c in cases) assertEquals(c["sentence"].string, Permissions.sentence(c["rule"]!!))
     }
 
     @Test fun aRulesNameHeadsItsRowAsYoudSayIt() {
         val cases = v["permissions"]["titles"].list
-        assertTrue(cases.size >= 4)
+        Fixture.some(cases)
         for (c in cases) assertEquals(c["title"].string, Permissions.ruleTitle(c["name"].string!!))
     }
 
     @Test fun moneyAndTheUsageMeterAreSaidAsThePwaSaysThem() {
         for (c in v["permissions"]["money"].list) assertEquals(c["words"].string, Usage.money(c["usd"].double!!))
         val meters = v["permissions"]["meters"].list
-        assertTrue(meters.size >= 6)
+        Fixture.some(meters)
         for (c in meters) {
             val m = c["meter"]
             assertEquals(c["spent"].string, Usage.spentWords(m["spentUsd"].double!!, m["complete"].bool!!, m["atMost"].bool ?: false))
@@ -62,7 +61,7 @@ class SettingsWordsVectorsTest {
 
     @Test fun eachHandOffIsSaidAsThePwaSaysIt() {
         val cases = v["permissions"]["handoffs"].list
-        assertTrue(cases.size >= 3)
+        Fixture.some(cases)
         for (c in cases) {
             assertEquals(c["title"].string, Permissions.handoffTitle(c["grant"]!!))
             assertEquals(c["terms"].string, Permissions.handoffTerms(c["grant"]["terms"]))

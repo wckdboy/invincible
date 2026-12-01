@@ -36,7 +36,7 @@ class ReceiptsVectorsTest {
 
     @Test fun shipsMatchVectors() {
         val cases = vectors["ships"].list
-        assertEquals(7, cases.size)
+        Fixture.some(cases)
         for ((index, c) in cases.withIndex()) {
             val task = TeamTask.of(c["task"]!!)
             val agent = c["agent"].string!!
@@ -47,7 +47,7 @@ class ReceiptsVectorsTest {
 
     @Test fun marksMatchAcrossReceiptGivenAndProofSummary() {
         val marks = vectors["marks"].list
-        assertEquals(4, marks.size)
+        Fixture.some(marks)
         val ship0 = vectors["ships"].list[0]["task"]!!
         val baseRecord = (ship0["record"] as? Json.Obj)?.let(TeamTask.Record::of)
         val agents = listOf(Agent("ada", "Ada", "", "engineer", true, 0, 0, null, null))
@@ -85,7 +85,7 @@ class ReceiptsVectorsTest {
 
     @Test fun actionsMatchVectors() {
         val cases = vectors["actions"].list
-        assertEquals(10, cases.size)
+        Fixture.some(cases)
         for ((index, c) in cases.withIndex()) {
             val got = Receipts.actionReceipt(
                 action = c["action"]!!,

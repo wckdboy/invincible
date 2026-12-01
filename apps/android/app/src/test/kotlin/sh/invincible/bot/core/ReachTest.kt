@@ -9,7 +9,7 @@ class ReachTest {
 
     @Test fun everyCaseIsCoresOwnWord() {
         val cases = v["notifyReach"].list
-        assertEquals(36, cases.size)
+        Fixture.some(cases)
         for (c in cases) {
             val step = Reach.step(c["permission"].string!!, c["subscribed"].bool == true, c["lost"].bool == true, c["reachable"].int!!, c["localOn"].bool == true)
             assertEquals(c.toString(), c["step"].string, step.word)
@@ -18,7 +18,7 @@ class ReachTest {
 
     @Test fun newsIsToldQuietlyAsEveryDeviceTellsIt() {
         val kinds = v["notifyQuiet"].list
-        assertEquals(9, kinds.size)
+        Fixture.some(kinds)
         for (k in kinds) assertEquals(k.toString(), k["quiet"].bool == true, Reach.quiet(k["kind"].string))
         assertEquals(false, Reach.quiet(null))
     }

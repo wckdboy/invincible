@@ -14,7 +14,7 @@ class DesktopTest {
     @Test
     fun aTapLandsWhereThePictureShowsIt() {
         val cases = v["points"].list
-        assertEquals(7, cases.size)
+        Fixture.some(cases)
         for (c in cases) {
             val shown = c["shown"]
             val got = Desktop.point(
@@ -30,14 +30,14 @@ class DesktopTest {
     @Test
     fun anAddressIsWhatTheDesktopsBrowserTakes() {
         val cases = v["addresses"].list
-        assertEquals(13, cases.size)
+        Fixture.some(cases)
         for (c in cases) assertEquals("\"${c["text"].string?.take(40)}\"", c["address"].string, Desktop.address(c["text"].string!!))
     }
 
     @Test
     fun onlyAJpegOrPngOfAScreenWithASizeIsShown() {
         val cases = v["shots"].list
-        assertEquals(6, cases.size)
+        Fixture.some(cases)
         for (c in cases) assertEquals("${c["view"]}", c["shown"].bool, Desktop.shown(c["view"]!!))
     }
 

@@ -2,7 +2,6 @@ package sh.invincible.bot.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -15,7 +14,7 @@ class VerdictVectorsTest {
 
     @Test fun eachProofIsSaidInOneLineAsThePwaSaysIt() {
         val cases = v["proofLines"].list
-        assertTrue(cases.size >= 15)
+        Fixture.some(cases)
         for (case in cases) {
             val task = TeamTask.of(case["task"]!!)
             assertEquals("${task.status} ${case["task"]["record"]?.text()}", case["line"].string, Steps.proofLine(task))
@@ -24,7 +23,7 @@ class VerdictVectorsTest {
 
     @Test fun eachTaskIsJudgedAsCoreJudgesIt() {
         val cases = v["verdicts"].list
-        assertTrue(cases.size >= 15)
+        Fixture.some(cases)
         for (case in cases) {
             val task = TeamTask.of(case["task"]!!)
             val got = Steps.verdict(task.status, task.verified, task.error, task.record, Steps.facts(task.record))

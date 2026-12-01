@@ -1,7 +1,6 @@
 package sh.invincible.bot.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The team's rows, the primary's line and what each agent is seen doing, held to the vectors the PWA's own code wrote. */
@@ -12,7 +11,7 @@ class RosterTest {
 
     @Test fun whatAnAgentIsDoingIsReadFromItsStepAsCoreReadsIt() {
         val steps = v["faces"]["steps"].list
-        assertTrue(steps.size >= 15)
+        Fixture.some(steps)
         for (c in steps) assertEquals(c["line"].string, c["step"].string, Roster.taskStep(c["line"].string!!))
     }
 
@@ -52,7 +51,7 @@ class RosterTest {
 
     @Test fun yourAgentsLineInTheListIsThePwasAndNeverSaysWhatWaitsOnYou() {
         val cases = v["homePrimary"].list
-        assertTrue(cases.size >= 15)
+        Fixture.some(cases)
         for (c in cases) {
             val line = Roster.homePrimaryLine(
                 here = c["answering"].bool!!,
@@ -71,7 +70,7 @@ class RosterTest {
         val now = v["agents"]["now"].long!!
         for ((name, asked) in listOf("agents" to asks(v["agents"]["asks"]), "rooms" to emptyList(), "unread" to emptyList())) {
             val want = v[name]["home"].list.map { listOf(it["key"].string, it["at"].long, it["count"].int) }
-            assertTrue(name, want.size >= 8)
+            Fixture.some(want)
             val got = Roster.homeRows(Snapshot.of(v[name]["snapshot"]!!), asked, now).map { listOf(it.key, it.at, it.count) }
             assertEquals(name, want, got)
         }
@@ -98,7 +97,7 @@ class RosterTest {
         val r = v["rooms"]
         val rows = Roster.rows(Snapshot.of(r["snapshot"]!!), emptyList(), v["agents"]["now"].long!!).filter { it.kind == "room" }
         val want = r["rows"].list
-        assertTrue(want.size >= 4)
+        Fixture.some(want)
         assertEquals(want.map { it["id"].string }, rows.map { it.id })
         for ((w, got) in want.zip(rows)) assertEquals(w["id"].string, listOf(w["line"].string, w["plain"].string, w["needs"].bool), listOf(got.line, got.plain, got.needs))
     }

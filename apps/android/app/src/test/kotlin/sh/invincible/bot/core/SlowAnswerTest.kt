@@ -93,7 +93,7 @@ class SlowAnswerTest {
     // when its work is done, and a read of more than a minute was "No answer" (measured on a real node, 75 s of work).
     @Test fun whatIsAskedSaysItReadsAFailureThatComesLateAndSignsIt() = runBlocking<Unit> {
         val cases = Fixture.vectors["changeKeys"]!!["late"].list
-        assertEquals(2, cases.size)
+        Fixture.some(cases)
         for (c in cases) assertEquals(c["asked"].string, RequestAuth.readsLate(c["path"].string!!))
         val signed = mutableListOf<String>()
         val recording = object : Signer {

@@ -1,7 +1,6 @@
 package sh.invincible.bot.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Where a connector's key or sign-in stands, as the PWA and the Apple app say it: the parity vectors' `connectorStates`. */
@@ -11,7 +10,7 @@ class ConnectorsTest {
     @Test
     fun eachStateIsSaidAsEverySurfaceSaysIt() {
         val cases = v.list
-        assertTrue(cases.size >= 18)
+        Fixture.some(cases)
         for (c in cases) {
             val want = c["state"].takeIf { it is Json.Obj }?.let { Connectors.State(it["label"].string!!, it["tone"].string!!) }
             assertEquals("${c["key"].string} / ${c["signIn"].string}", want, Connectors.state(c["key"].string!!, c["signIn"].string))

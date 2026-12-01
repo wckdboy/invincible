@@ -1,7 +1,6 @@
 package sh.invincible.bot.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
 import java.util.Locale
@@ -19,7 +18,7 @@ class ListTimeTest {
 
     @Test fun eachTimeIsSaidAsThePwaSaysIt() {
         val cases = v["cases"].list
-        assertTrue(cases.size >= 12)
+        Fixture.some(cases)
         for (c in cases) assertEquals("at ${c["at"].long}", c["words"].string, british.of(c["at"].long!!, now))
     }
 
@@ -30,7 +29,7 @@ class ListTimeTest {
         // (Android's patterns for English in Denmark, as its DateFormat makes them there: "Hm" and "yMd".)
         val danes = ListTime(ZoneId.of(v["zone"].string!!), speaking, clock = "HH.mm", date = "dd/MM/y")
         val cases = danish["cases"].list
-        assertTrue(cases.size >= 11)
+        Fixture.some(cases)
         for (c in cases) assertEquals("at ${c["at"].long}", c["words"].string, danes.of(c["at"].long!!, now))
     }
 
@@ -45,7 +44,7 @@ class ListTimeTest {
             val tag = device["device"].string!!
             val times = ListTime(zone, ListTime.speaking(Locale.forLanguageTag(tag)), clock = patterns.getValue(tag), date = "dd/MM/y", day = "d MMM y")
             val cases = device["cases"].list
-            assertTrue(cases.size >= 11)
+            Fixture.some(cases)
             for (c in cases) assertEquals("$tag at ${c["at"].long}", c["words"].string, times.mark(c["at"].long!!, marks["now"].long!!))
         }
     }

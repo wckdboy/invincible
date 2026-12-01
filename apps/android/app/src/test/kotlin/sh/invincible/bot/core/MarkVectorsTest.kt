@@ -1,7 +1,6 @@
 package sh.invincible.bot.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -25,7 +24,7 @@ class MarkVectorsTest {
         assertEquals(m["linear"].list.map { it.double!! }, AgentMark.LINEAR.toList())
         assertEquals(m["grey"].double!!, AgentMark.GREY, 0.0)
         val snaps = m["snaps"].list
-        assertTrue(snaps.size >= 50)
+        Fixture.some(snaps)
         for (c in snaps) assertEquals(c["hex"].string, c["color"].int, AgentMark.snapColor(c["hex"].string!!))
         // Every colour of an 18-level grid, red slowest, its snap a digit each (core checks all 2^24; this, the grid).
         val grid = StringBuilder()

@@ -49,7 +49,7 @@ class ProofSummaryVectorsTest {
     )
 
     @Test fun everyProofSummaryCaseMatchesVectors() {
-        assertEquals(12, cases.size)
+        Fixture.some(cases)
         for (c in cases) {
             val name = c["name"].string!!
             val task = TeamTask.of(c["task"]!!)

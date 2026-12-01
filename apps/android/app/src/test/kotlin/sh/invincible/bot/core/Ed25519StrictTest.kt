@@ -27,6 +27,8 @@ class Ed25519StrictTest {
     }
 
     @Test fun theRuleTakesEveryRFCVectorAndWycheproofsValidOnesAndNothingElse() {
+        // (Literals: RFC 8032's five and Wycheproof's valid ones are published sets. One fewer here would be a signature's rule
+        // held by less than it says, and one more a signature taken that nobody published.)
         val rfc = vectors.filter { it["source"].string!!.startsWith("RFC 8032") }
         assertEquals(5, rfc.size)
         assertTrue(rfc.all { it["valid"].bool == true })

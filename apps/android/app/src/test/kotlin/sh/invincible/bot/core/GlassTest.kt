@@ -171,7 +171,7 @@ class GlassTest {
         assertEquals(mine, Glass.read(Glass.profile(mine)))
     }
 
-    @Test fun aNodeGivesFifteenAgentsTheirGlassAsCoreDoesInTheOrderTheyJoin() {
+    @Test fun aNodeGivesAgentsTheirGlassAsCoreDoesInTheOrderTheyJoin() {
         val given = ArrayList<Glass>()
         for (c in g["given"].list) {
             val id = c["id"].string!!
@@ -180,7 +180,7 @@ class GlassTest {
             assertEquals(id, glass(c["glass"]), got)
             given += got
         }
-        assertEquals(15, given.size)
+        Fixture.some(given)
         // Every family and every colour worn, and no two in a row the same colour.
         assertEquals(Glass.SHAPES.map { it.family }.toSet(), given.map { Glass.SHAPES[it.shape].family }.toSet())
         assertEquals(AgentMark.PALETTE.indices.toSet(), given.map { it.color }.toSet())

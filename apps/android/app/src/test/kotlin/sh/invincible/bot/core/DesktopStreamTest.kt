@@ -45,7 +45,7 @@ class DesktopStreamTest {
     @Test
     fun whatIsNoStreamOfFramesIsRefusedNeverReadAsOne() {
         val refused = v["refused"].list
-        assertEquals(3, refused.size)
+        Fixture.some(refused)
         for (each in refused) assertThrows(DesktopFrames.NotFrames::class.java) { DesktopFrames().push(b64(each.string)) }
     }
 

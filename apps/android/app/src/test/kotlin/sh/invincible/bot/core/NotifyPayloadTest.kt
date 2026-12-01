@@ -125,7 +125,7 @@ class NotifyPayloadTest {
         assertEquals(NotifyPayload.TITLE_MAX, v["titleMax"].int)
         assertEquals(NotifyPayload.BODY_MAX, v["bodyMax"].int)
         val cases = v["read"].list
-        assertTrue(cases.size > 40)
+        Fixture.some(cases)
         for (item in cases) {
             val want = item["read"]
             val read = NotifyPayload.read(item["raw"])

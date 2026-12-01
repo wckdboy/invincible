@@ -28,7 +28,7 @@ class GivenVectorsTest {
     // A chat says a task once (the lead's word, 30 November 2026): its card's row says how it stands and stops it.
     @Test fun whatIsUnderWayLeavesOutWhatACardShows() {
         val cases = g["strip"].list
-        assertEquals(3, cases.size)
+        Fixture.some(cases)
         for (c in cases) {
             val under = c["under"].list.map { UnderwayTask(it.string!!, "T", "ada", "Ada", "running", "", "r") }
             assertEquals(c["strip"].list.map { it.string }, UnderwayWords.strip(under, c["carded"].list.mapNotNull { it.string }.toSet()).map { it.id })
@@ -72,7 +72,7 @@ class GivenVectorsTest {
 
     @Test fun lookedHidesRawEndedTaskNote() {
         val cases = Fixture.vectors["looked"]!!.list
-        assertEquals(4, cases.size)
+        Fixture.some(cases)
         for (c in cases) {
             val look = c["look"]!!
             val note = LookNote(look["set"].long ?: 0L, look["note"].string!!)

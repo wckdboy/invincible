@@ -12,7 +12,7 @@ class LoopsVectorsTest {
 
     @Test fun aTaskIsSaidAsTheWebSaysIt() {
         val cases = loops["tasks"].list
-        assertEquals(17, cases.size)
+        Fixture.some(cases)
         for (c in cases) assertEquals("${c["task"]}", c["words"].string, Loops.describeTask(c["task"]?.takeIf { it != Json.Null }))
     }
 

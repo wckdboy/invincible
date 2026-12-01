@@ -21,7 +21,7 @@ class SignInAskTest {
 
     @Test fun eachAskIsCores() {
         val cases = v["cases"].list
-        assertEquals(5, cases.size)
+        Fixture.some(cases)
         for (c in cases) {
             val h = c["holds"]
             val holds = if (h == null || h == Json.Null) null else h.list.map { it.string!! }

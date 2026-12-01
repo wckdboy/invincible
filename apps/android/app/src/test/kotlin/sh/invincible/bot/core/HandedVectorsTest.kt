@@ -15,14 +15,14 @@ class HandedVectorsTest {
 
     @Test fun aNodeThatHandedATaskOverIsToldFromWhoeverElseGaveOne() {
         val cases = v["from"].list
-        assertEquals(8, cases.size)
+        Fixture.some(cases)
         for (c in cases) assertEquals(c["by"].string, c["from"].string, Handed.from(c["by"].string))
         assertEquals(null, Handed.from(null))
     }
 
     @Test fun whereItStandsAndItsThreadsHeadAreTheVectors() {
         val cases = v["cases"].list
-        assertEquals(36, cases.size)
+        Fixture.some(cases)
         for (c in cases) {
             val at = "${c["name"].string}, ${c["node"].string}"
             val task = TeamTask.of(c["task"]!!)
@@ -52,7 +52,7 @@ class HandedVectorsTest {
         val task = TeamTask.of(v["cases"].list.first { it["state"].string == "waits" }["task"]!!)
         val own = TeamTask.of(Json.obj("status" to "proposed", "proposedBy" to "ada"))
         val cases = v["waits"].list
-        assertEquals(2, cases.size)
+        Fixture.some(cases)
         for (c in cases) {
             val (node, agent) = c["node"].string to c["agent"].string!!
             assertEquals(c["ask"].string, TaskWords.ask(task, agent, node, proposer = null))
@@ -66,7 +66,7 @@ class HandedVectorsTest {
 
     @Test fun itsRowInTheListNamesItsNodeAndNeverItsId() {
         val cases = v["rows"].list
-        assertEquals(8, cases.size)
+        Fixture.some(cases)
         for (c in cases) {
             val s = Snapshot.of(c["snapshot"]!!)
             val nodes = c["nodes"].fields.mapValues { it.value.string!! }

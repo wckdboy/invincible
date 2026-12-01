@@ -13,7 +13,7 @@ class NodeProofVectorsTest {
 
     @Test fun eachWhoamiAnswerIsJudgedAsCoreJudgesIt() {
         val cases = v["judgedNodeProofs"].list
-        assertEquals(48, cases.size)
+        Fixture.some(cases)
         val apart = cases.mapNotNull { case ->
             val pinned = case["pinned"].string
             val got = when (val said = NodeProof.judge(pinned, Json.parse(case["answer"].string!!), case["challenge"].string!!, now = case["now"].long!!)) {

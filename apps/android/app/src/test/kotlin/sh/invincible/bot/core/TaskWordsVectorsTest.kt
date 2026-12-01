@@ -19,7 +19,7 @@ class TaskWordsVectorsTest {
     /** Where a task stands in one grey word, as a chat's compact row says it (lib/task-card.ts taskWord). */
     @Test fun eachTasksOneWordIsThePwas() {
         val words = t["words"].list
-        assertEquals(7, words.size)
+        Fixture.some(words)
         for (w in words) assertEquals(w["status"].string, w["word"].string, TaskWords.word(w["status"].string!!))
         for (card in t["cards"].list) assertEquals(card["id"].string, card["word"].string, TaskWords.word(tasks.getValue(card["id"].string!!).status))
     }

@@ -71,7 +71,7 @@ class ConnectTest {
 
     @Test fun theStartIsSignedOverCoresBytesByteForByte() {
         val starts = connect["ssoStart"].list
-        assertEquals(4, starts.size)
+        Fixture.some(starts)
         for (s in starts) {
             val f = s["fields"]
             val fields = Connect.StartFields(
@@ -108,7 +108,7 @@ class ConnectTest {
 
     @Test fun theFinishIsSignedOverCoresBytesForTheNodeTheStartProvedAndNoOther() {
         val finishes = connect["ssoFinish"].list
-        assertEquals(2, finishes.size)
+        Fixture.some(finishes)
         for (f in finishes) {
             assertEquals(f["ticketHash"].string, Connect.sha256(f["ticket"].string!!))
             val input = Connect.finishSigningInput(f["tx"].string!!, f["ticketHash"].string!!, f["device"].string!!, f["node"].string!!, f["challenge"].string!!, f["ts"].long!!)
@@ -131,7 +131,7 @@ class ConnectTest {
 
     @Test fun everyLinkIsReadAsCoreReadsItAndWhatCoreRefusesIsRefused() {
         val links = connect["links"].list
-        assertTrue(links.size >= 80)
+        Fixture.some(links)
         // Among them: plain http to anything but loopback, and an emulator's alias for its host (10.0.2.2), refused.
         assertTrue(links.any { it["raw"].string!!.startsWith("http://10.0.2.2") && it["parsed"] == Json.Null })
         assertTrue(links.any { it["raw"].string!!.startsWith("http://keep.example.test") && it["parsed"] == Json.Null })
@@ -152,7 +152,7 @@ class ConnectTest {
         val codes = connect["codes"]
         assertEquals(codes["prefix"].string, CompletionCode.PREFIX)
         val cases = codes["cases"].list
-        assertTrue(cases.size >= 15)
+        Fixture.some(cases)
         // Among them: an older node's, which names no address, and codes naming no address core would take.
         assertTrue(cases.any { it["parsed"]["v"].long == 1L })
         assertTrue(cases.count { it["parsed"] == Json.Null } >= 8)

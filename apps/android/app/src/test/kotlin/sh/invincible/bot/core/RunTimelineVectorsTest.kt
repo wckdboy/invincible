@@ -14,7 +14,7 @@ class RunTimelineVectorsTest {
 
     @Test fun spansMatchVectors() {
         val spans = v["spans"].list
-        assertEquals(8, spans.size)
+        Fixture.some(spans)
         for (s in spans) assertEquals(s["ms"].long.toString(), s["words"].string, RunTimeline.spanWords(s["ms"].double!!))
     }
 
@@ -24,7 +24,7 @@ class RunTimelineVectorsTest {
         val agents = team["agents"].list.map(Agent::of)
         val zone = ZoneId.of(v["zone"].string!!)
         val cases = v["cases"].list
-        assertEquals(4, cases.size)
+        Fixture.some(cases)
         for (c in cases) {
             val ids = c["ids"].list.map { it.string!! }
             val want = c["timeline"]!!

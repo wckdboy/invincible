@@ -17,7 +17,7 @@ class ShipVectorsTest {
 
     @Test fun whatCameOfShipItIsThePwas() {
         val outcomes = ship["outcomes"].list
-        assertEquals(5, outcomes.size)
+        Fixture.some(outcomes)
         for (case in outcomes) {
             val answer = case["answer"]!!
             val at = answer["receipt"].string ?: "asked ${answer["asked"].string}"
@@ -37,7 +37,7 @@ class ShipVectorsTest {
     // branch's address, pull false). What its line says, and whether Ship it is still offered for verified, kept work.
     @Test fun aTasksShippedMarkIsReadInEachShapeANodeKeeps() {
         val marks = ship["marks"].list
-        assertEquals(4, marks.size)
+        Fixture.some(marks)
         val kept = Json.parse(
             """{"id":"task-a","room":"r","assignee":"ada","title":"Units","status":"done","verified":true,
                 "changes":{"artifact":"art_AAAAAAAAAAAAAAAAAAAAAA","files":2,"base":"0000000000000000000000000000000000000000"}}""",

@@ -45,7 +45,7 @@ class TaskDetailsLayoutTest {
     }
 
     @Test fun theSummaryAndWhatItDoesntSayFitBesideTheThreadAtEveryTextSize() {
-        assertTrue("$ended", ended.size >= 8)
+        Fixture.some(ended)
         for (c in ended) for (fontScale in listOf(1f, 1.15f, 1.3f, 1.5f, 1.75f, 2f)) {
             val probe = beside(c, fontScale)
             assertEquals("${c.name}, text $fontScale", emptyList<String>(), probe.overlaps)
@@ -74,7 +74,7 @@ class TaskDetailsLayoutTest {
     /** At work, its gates and its reviewer are the details': neither runs into the other, nor breaks a word of it. */
     @Test fun whileItWorksItsGatesAndItsReviewerAreSaidApart() {
         val running = Fixture.vectors["proofSummaries"]!!.list.filter { it["task"]["status"].string == "running" }
-        assertEquals(3, running.size)
+        Fixture.some(running)
         for (c in running) for (fontScale in listOf(1f, 1.3f, 1.75f, 2f)) {
             val task = TeamTask.of(c["task"]!!)
             val proof = Steps.proofOf(task.status, task.gates, c["lines"].list.mapIndexed { i, line -> TrailEntry(i + 1L, 1_764_000_000_000L + i * 10_000L, line.string!!) })

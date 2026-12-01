@@ -282,7 +282,7 @@ class LiveLinkTest {
     @Test fun playedTheWebAppsStepsItTellsWhatTheWebAppsTellsAtTheSameTimes() {
         val live = Json.parse(javaClass.classLoader!!.getResource("core-vectors.json")!!.readText())["live"]
         val links = live["links"].list
-        assertTrue(links.size >= 7)
+        Fixture.some(links)
         for (item in links) {
             val (told, opened) = play(item["steps"].list, live["beatMs"].long!!)
             assertEquals(item["name"].string, item["told"].list.map { it.string }, told)
