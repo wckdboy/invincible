@@ -205,6 +205,18 @@ describe("what a quick model may run", () => {
     expect(light("vault_read")).toBe(false);
   });
 
+  test("it is offered only what it may run: none of the planner's tools is listed to it, or read to it, so it hands over instead of trying", () => {
+    const listed = [...tools.quick!.map((s) => s.name), ...[...tools.quick!.find((s) => s.name === "find_tool")!.description.matchAll(/^- ([a-z_]+): /gm)].map((m) => m[1]!)].filter((name) => name !== "find_tool" && name !== "use_tool");
+    // (connector_call is: a read of it is its to make, and any other is handed over.)
+    expect(listed.sort()).toEqual(TOOLS.map((t) => t.name).filter((name) => light(name) || name === "connector_call").sort());
+    // The planner's own list is whole, as it was.
+    const whole = tools.specs.find((s) => s.name === "find_tool")!.description;
+    for (const name of ["team_give", "sandbox_run", "computer", "loop_draft"]) expect(whole).toContain(`- ${name}: `);
+    // A caller with few tools: those it may run, as they are.
+    const few = chatTools(TOOLS.filter((t) => ["recall", "sandbox_run", "remember"].includes(t.name)), api, String, { few: true });
+    expect(few.quick!.map((s) => s.name)).toEqual(["recall", "remember"]);
+  });
+
   test("a connector's read, as it was installed; never a call that changes something, or one it can't tell", () => {
     expect(light("connector_call", { connector: "mail", tool: "search" })).toBe(true);
     for (const input of [{ connector: "mail", tool: "send" }, { connector: "bank", tool: "search" }, {}, { connector: 7, tool: "search" }]) expect(light("connector_call", input)).toBe(false);

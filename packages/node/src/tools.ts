@@ -1404,13 +1404,16 @@ export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: u
   }));
   // A chat's: a few go whole, the rest are found (FEW).
   const kept = opts.few && toolChars(whole) > FEW_OVER ? tools.filter((t) => !FEW.has(t.name)) : [];
-  const specs = !kept.length
-    ? whole
-    : [
-        ...whole.filter((s) => FEW.has(s.name)),
+  const offer = (mine: (t: PrimaryTool) => boolean) => {
+    const given = whole.filter((s) => mine(byName.get(s.name)!));
+    const back = kept.filter(mine);
+    return !back.length
+      ? given
+      : [
+        ...given.filter((s) => FEW.has(s.name)),
         {
           name: "find_tool",
-          description: `Read others of your tools before you call them: what each does, whole, and the arguments it takes. Then call it with use_tool. They are yours as much as the ones you see here; name the ones you want:\n${kept.map((t) => `- ${t.name}: ${t.title}`).join("\n")}`,
+          description: `Read others of your tools before you call them: what each does, whole, and the arguments it takes. Then call it with use_tool. They are yours as much as the ones you see here; name the ones you want:\n${back.map((t) => `- ${t.name}: ${t.title}`).join("\n")}`,
           inputSchema: { type: "object", properties: { names: { type: "array", minItems: 1, maxItems: FIND_MOST, items: { type: "string" }, description: "Their names, from the list" } }, required: ["names"], additionalProperties: false },
         },
         {
@@ -1419,6 +1422,11 @@ export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: u
           inputSchema: { type: "object", properties: { name: { type: "string", description: "The tool's name" }, input: { type: "object", description: "Its arguments" } }, required: ["name"], additionalProperties: false },
         },
       ];
+  };
+  const specs = offer(() => true);
+  // A quick model that answers first is offered what it may run, so it hands over what it may not instead of trying it.
+  const looks = (t: PrimaryTool): boolean => t.annotations?.readOnlyHint === true || LIGHT.has(t.name);
+  const quick = offer((t) => looks(t) || t.name === "connector_call");
   /** The call a use_tool stands for: that tool's own, with its input. (One that names no tool is named as no tool is.) */
   const resolve = (call: ToolCall): ToolCall => {
     if (!kept.length || call.name !== "use_tool") return call;
@@ -1447,6 +1455,7 @@ export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: u
   let held: LookHeld | null = opts.held ?? null;
   return {
     specs,
+    quick,
     ...(kept.length ? { resolve } : {}),
     describe: (asked: ToolCall) => {
       const call = resolve(asked);
@@ -1465,12 +1474,13 @@ export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: u
     },
     light: (asked: ToolCall) => {
       const call = resolve(asked);
-      if ((kept.length > 0 && call.name === "find_tool") || LIGHT.has(call.name)) return true;
+      if (kept.length > 0 && call.name === "find_tool") return true;
       if (call.name === "connector_call") {
         const { connector, tool } = (call.input ?? {}) as { connector?: unknown; tool?: unknown };
         return typeof connector === "string" && typeof tool === "string" && opts.reads?.(connector, tool) === true;
       }
-      return byName.get(call.name)?.annotations?.readOnlyHint === true;
+      const t = byName.get(call.name);
+      return t !== undefined && looks(t);
     },
     // Beside others of its round: only looks, and can put nothing private in the answer (callConnector's alone can), so it
     // changes nothing about what another may carry out.

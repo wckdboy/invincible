@@ -19,7 +19,7 @@ const down = () => new Response("over capacity", { status: 500 });
 
 type Reply = () => Response;
 /** One answer: the quick model's replies, then the strong one's; what each was sent, what ran, what you saw. */
-async function answered(replies: { quick?: Reply[]; strong?: Reply[] }, opts: { request?: Partial<ChatRequest>; swift?: string[]; quietMs?: number; came?: (call: ToolCall) => { content: string; summary: string; isError?: boolean } } = {}) {
+async function answered(replies: { quick?: Reply[]; strong?: Reply[] }, opts: { request?: Partial<ChatRequest>; swift?: string[]; quietMs?: number; quickSpecs?: ChatTools["specs"]; came?: (call: ToolCall) => { content: string; summary: string; isError?: boolean } } = {}) {
   const identity = newNodeIdentity();
   const store = new LedgerStore(":memory:");
   foundFleet(store, identity, { fleetName: "homelab", nodeName: "n" });
@@ -36,6 +36,7 @@ async function answered(replies: { quick?: Reply[]; strong?: Reply[] }, opts: { 
   const ran: string[] = [];
   const tools: ChatTools = {
     specs: ["recall", "remember", "team_give"].map((name) => ({ name, description: `What ${name} does.`, inputSchema: { type: "object" } })),
+    ...(opts.quickSpecs ? { quick: opts.quickSpecs } : {}),
     describe: (call) => ({ title: `The title of ${call.name}`, input: "" }),
     readOnly: (call) => call.name === "recall",
     together: (call) => call.name === "recall",
@@ -205,6 +206,12 @@ describe("a quick model answers first", () => {
     expect(feel.tools.map((t) => t.name)).toEqual(["recall"]);
     // What it was told of what was begun is this turn's.
     expect(feel.calls[2]!.chars.turn).toBeGreaterThan(feel.calls[0]!.chars.turn + "what recall came to".length);
+  });
+
+  test("it is offered the tools that are its, where they are said; the strong one, all", async () => {
+    const quick = [{ name: "recall", description: "What recall does.", inputSchema: { type: "object" } }];
+    const { sent } = await answered({ quick: [toCall(["hand_over", {}])], strong: [say("It is.")] }, { quickSpecs: quick });
+    expect(sent.map((s) => toolNames(s.body))).toEqual([["recall", "hand_over"], ["recall", "remember", "team_give"]]);
   });
 
   test("with no tools at all it may still hand over; without a front nothing changes", async () => {

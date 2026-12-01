@@ -181,6 +181,8 @@ const sameAgain = (name: string) => ({
  */
 export interface ChatTools {
   specs: ToolSpec[];
+  /** What a quick model that answers first is offered (ChatRequest.front): the tools it may run. Absent: `specs`. */
+  quick?: ToolSpec[];
   /** The tool's title and a short, safe summary of the arguments, for the user's view. */
   describe(call: ToolCall): { title: string; input: string };
   /** A result may carry pictures: models that see get them, the rest their descriptions. */
@@ -496,7 +498,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
       return fresh;
     };
     let conversation = start();
-    let offered = first ? [...(tools?.specs ?? []), HAND_OVER] : (tools?.specs ?? req.clientTools ?? []);
+    let offered = first ? [...(tools?.quick ?? tools?.specs ?? []), HAND_OVER] : (tools?.specs ?? req.clientTools ?? []);
     let emitted = false;
     if (first) quickAsked = true;
     try {
