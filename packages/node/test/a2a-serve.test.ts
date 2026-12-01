@@ -105,13 +105,13 @@ function world(opts: Options = {}) {
       if (used + input.budgetUsd > daily) return { ok: false, status: 403, why: `that budget ($${input.budgetUsd.toFixed(2)}) is more than this app has left of its $${daily.toFixed(2)} a day ($${(daily - used).toFixed(2)})` };
       charged.set(grant.id, used + input.budgetUsd);
       asked.push({ grant: grant.id, ...input });
-      const task = { id: `task-${String(tasks.size).padStart(12, "0")}`, room: "r", assignee: input.agent, title: input.title, goal: input.goal, dependsOn: [], gates: ["bun test packages/secret-place"], budgetUsd: input.budgetUsd, status: "proposed", verified: false, progress: "", output: "", error: null, chainId: "c", createdAt: Date.now(), updatedAt: Date.now() } as unknown as TeamTask;
+      const task = { id: `task-${String(tasks.size).padStart(12, "0")}`, room: "r", assignee: input.agent, title: input.title, goal: input.goal, dependsOn: [], gates: ["bun test packages/secret-place"], budgetUsd: input.budgetUsd, status: "proposed", verified: false, progress: "", output: "", error: null, chainId: "c", app: { id: grant.id, name: grant.client.name, answered: true }, createdAt: Date.now(), updatedAt: Date.now() } as unknown as TeamTask;
       tasks.set(task.id, task);
       return { ok: true, task };
     },
   };
   const move = (id: string, over: Partial<TeamTask>) => Object.assign(tasks.get(id)!, { ...over, updatedAt: Date.now() + 1 });
-  const team: A2ATeam = { agent: (id) => (meets("card"), agents[id] ?? null), task: (id) => tasks.get(id) ?? null, cancel: (id) => void move(id, { status: "stopped" }), costUsd: (task) => (meets("costUsd"), task.status === "done" ? 0.37 : null) };
+  const team: A2ATeam = { agent: (id) => (meets("card"), agents[id] ?? null), task: (id) => (meets("task"), tasks.get(id) ?? null), cancel: (id) => void move(id, { status: "stopped" }), costUsd: (task) => (meets("costUsd"), task.status === "done" ? 0.37 : null) };
   const ledger: LedgerEntryInput[] = [];
   let signs = 0;
   let origins = 0;
@@ -325,7 +325,7 @@ describe("a call whose own checking fails", () => {
     const stream = await w.rpc("good", "SubscribeToTask", { id: task.id });
     const reader = stream.body!.getReader();
     expect(new TextDecoder().decode((await reader.read()).value)).toContain(task.id);
-    w.fail("costUsd", new Error("the store\u001b[2J\nis closed"));
+    w.fail("task", new Error("the store\u001b[2J\nis closed"));
     w.move(w.last(), done);
     for (;;) if ((await reader.read()).done) break;
     const [line] = w.logged.filter((l) => l.includes("a stream ended"));
@@ -521,13 +521,45 @@ describe("what a caller's message becomes", () => {
     for (const end of ["taken back", "keys", "sensitive", "gone"] as const) {
       const w = world();
       await w.send("good", "Fix it");
-      const task = w.last();
-      expect([w.server.mayStart(task), w.server.mayStart("task-of-nobodys")]).toEqual([null, null]);
+      const task = w.tasks.get(w.last())!;
+      // (An app's that reads no answer, yours, and one of an agent you never offered that isn't an app's: none of it.)
+      const { app: _app, ...yours } = task;
+      const others = [yours as TeamTask, { ...task, app: { id: "g1", name: "Example App" } }, { ...yours, assignee: "max" } as TeamTask];
+      expect([task, ...others].map((one) => w.server.mayStart(one))).toEqual([null, null, null, null]);
       if (end === "taken back") w.server.expose({ agent: "ada", on: false });
       else if (end === "gone") delete w.agents.ada;
       else w.agents.ada![end] = true;
-      expect([end, w.server.mayStart(task), w.server.mayStart("task-of-nobodys")]).toEqual([end, expect.stringContaining("no longer offered"), null]);
+      expect([end, w.server.mayStart(task), ...others.map((one) => w.server.mayStart(one))]).toEqual([end, expect.stringContaining("no longer offered"), null, null, null]);
     }
+  });
+
+  test("is judged by what the task itself says: an answered one this node has no row of, or given to another agent since, is no other's to start or to say (L1)", async () => {
+    const w = world();
+    const task = await w.send("good", "Fix it");
+    const own = w.tasks.get(w.last())!;
+    // (A row lost, or never finished: the ask threw after its proposal was made.)
+    const unknown: TeamTask = { ...own, id: "task-unknown00000" };
+    expect(w.server.mayStart(unknown)).toBeNull();
+    for (const assignee of ["max", "kit", "nobody"]) expect([assignee, w.server.mayStart({ ...unknown, assignee })]).toEqual([assignee, expect.stringContaining("no longer offered")]);
+    // What it says is withheld by its own agent, and it is said to be there only as its own app's.
+    w.move(w.last(), { ...done, assignee: "max" });
+    expect((await w.call("good", "GetTask", { id: task.id })).result.artifacts).toBeUndefined();
+    w.move(w.last(), { assignee: "ada" });
+    expect((await w.call("good", "GetTask", { id: task.id })).result.artifacts).toHaveLength(2);
+    for (const app of [undefined, { id: "g2", name: "Other", answered: true as const }, { id: "g1", name: "Example App" }]) {
+      w.move(w.last(), { app });
+      const got = (await w.call("good", "GetTask", { id: task.id })).result;
+      expect([app, got.status.message.parts, got.artifacts]).toEqual([app, [{ text: "Its task is no longer on this node." }], undefined]);
+    }
+  });
+
+  test("can't be started, or said not to be, while nothing says what is offered: it waits (L1)", async () => {
+    const w = world();
+    await w.send("good", "Fix it");
+    const own = w.tasks.get(w.last())!;
+    w.server.attach({ team: () => null });
+    expect(() => w.server.mayStart(own)).toThrow();
+    expect(w.server.mayStart({ ...own, app: undefined })).toBeNull();
   });
 
   test("each call that asks, changes or is refused is a line of connected apps' own, by its name and its status and no word of its; a read is none", async () => {

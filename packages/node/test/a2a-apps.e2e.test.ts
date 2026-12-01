@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -58,6 +59,7 @@ const model = Bun.serve({
   },
 });
 
+const noteTask = TeamStore.prototype.noteTask;
 async function as<T = any>(name: RouteName, input?: unknown, headers: Record<string, string> = {}, token = home.adminToken()): Promise<{ status: number; body: T }> {
   const route = routes[name];
   const response = await fetch(`${local}${route.path}`, { method: route.method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: route.method === "POST" ? JSON.stringify(input ?? {}) : undefined });
@@ -515,6 +517,26 @@ describe("an app you connect over A2A", () => {
     await until(async () => (await taskOf(mine.id)).status === "stopped");
     expect((await taskOf(mine.id)).error).toContain("no longer offered");
     expect((await as("exposeToA2a", { agent: "ada", on: true })).status).toBe(200);
+  });
+
+  test("an ask that fails once its proposal is made leaves none: withdrawn, nothing charged, and the app told it wasn't taken (L1)", async () => {
+    const brief = await connected("/a2a", { agents: ["ada"], dailyUsd: 5 });
+    const local = new Database(join(home.dir, "local.db"));
+    for (const [what, fails, mends] of [
+      ["its charge can't be written", () => local.exec("CREATE TRIGGER full BEFORE INSERT ON oauth_spend BEGIN SELECT RAISE(ABORT, 'the books are full'); END"), () => local.exec("DROP TRIGGER full")],
+      ["its trail can't be written", () => void (TeamStore.prototype.noteTask = () => { throw new Error("the trail is full"); }), () => void (TeamStore.prototype.noteTask = noteTask)],
+    ] as [string, () => void, () => void][]) {
+      const before = (await team()).map((task) => task.id);
+      fails();
+      const refused = await call(brief.token, "SendMessage", message(`Draft the notes, ${what}`));
+      mends();
+      expect([what, refused.result.task.status]).toEqual([what, expect.objectContaining({ state: "TASK_STATE_REJECTED", message: expect.objectContaining({ parts: [{ text: "It can't be taken now." }] }) })]);
+      const made = (await team()).filter((task) => !before.includes(task.id));
+      expect([what, made.map((task) => [task.status, task.error])]).toEqual([what, [["stopped", "Withdrawn: it couldn't be asked whole."]]]);
+      expect([what, (await as<AppsView>("apps")).body.grants.find((g) => g.id === brief.grant)!.committedUsd]).toEqual([what, 0]);
+    }
+    local.close();
+    expect((await as("revokeApp", { id: brief.grant })).status).toBe(200);
   });
 
   test("ends with its access: revoked, its proposals are withdrawn, its stream ends, its next call is a 401, and your yes comes too late", async () => {

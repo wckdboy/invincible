@@ -320,11 +320,13 @@ export class A2AServer {
     return this.offered().some((o) => o.agent.id === agent);
   }
 
-  /** Why a task an app asked for isn't started now, or null where it may be, or is none of theirs: its agent came to hold a
-   * key of yours, or to work on your private data, or was taken back, since it was asked. */
-  mayStart(task: string): string | null {
-    const row = this.db.query<{ agent: string }, [string]>("SELECT agent FROM served WHERE team_task = ?").get(task);
-    return !row || this.offers(row.agent) ? null : "A connected app asked for this of an agent that is no longer offered to connected apps, so it isn't started: give the work in your own words.";
+  /** Why a task whose answer goes back to an app isn't started now, or null where it may be, or is none of those: the agent
+   * it is for came to hold a key of yours, or to work on your private data, or was taken back, since it was asked. (By what
+   * the task itself says, whatever is kept of it here. Thrown where nothing can say what is offered.) */
+  mayStart(task: Pick<TeamTask, "app" | "assignee">): string | null {
+    if (!task.app?.answered) return null;
+    if (!this.ports.team?.()) throw new Error("this node's agents can't be read yet");
+    return this.offers(task.assignee) ? null : "A connected app asked for this of an agent that is no longer offered to connected apps, so it isn't started: give the work in your own words.";
   }
 
   /** Whether it would be served, where this node is found: the authorization server grants for it then, and only then. */
@@ -686,7 +688,9 @@ export class A2AServer {
   /** A served task as the protocol says it: its state, and words of the node's own alone, until it ended. */
   private view(row: ServedRow, artifacts = true): A2ATask {
     const team = this.ports.team?.() ?? null;
-    const task = row.team_task ? (team?.task(row.team_task) ?? null) : null;
+    const found = row.team_task ? (team?.task(row.team_task) ?? null) : null;
+    // (Said to nobody but the app whose own ask it is, as the task itself says.)
+    const task = found?.app?.answered && found.app.id === row.grant ? found : null;
     const at = new Date(task?.updatedAt ?? row.created_at).toISOString();
     const status = (state: A2ATaskState, words: string) => ({ state, message: { messageId: `${row.id}-${state}`, role: "ROLE_AGENT", parts: [{ text: words }], taskId: row.id, contextId: row.context } satisfies A2AMessage, timestamp: at });
     const base = { id: row.id, contextId: row.context };
@@ -699,7 +703,7 @@ export class A2AServer {
     // What its agent said goes only while it is one you may offer (what one that came to hold a key of yours, or to work on
     // your private data, says goes to nobody), and only of what was proven: of a run that ended otherwise what is kept can be
     // the node's own words of why, with a command and what it printed.
-    const given = artifacts && this.offers(row.agent);
+    const given = artifacts && this.offers(task.assignee);
     const words = given && state === "TASK_STATE_COMPLETED" ? this.spoken(row, task) : null;
     return {
       ...base,

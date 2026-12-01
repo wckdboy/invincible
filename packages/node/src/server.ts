@@ -570,6 +570,8 @@ const secretView = (s: SecretInfo): SecretView => ({
 /** Your prices as money goes: a coding plan's calls are paid for already (core's moneyPrices). */
 const moneyOf = (store: Parameters<typeof pricesOf>[0]) => moneyPrices(pricesOf(store), PLAN_PROVIDERS);
 
+/** What is said of a proposal of a connected app's whose ask failed once it was made. */
+const APP_UNASKED = "Withdrawn: it couldn't be asked whole.";
 /** What is said of what a connected app had open here, as its access ends. */
 const APP_WITHDRAWN = "Withdrawn: the app that asked for it no longer has access.";
 
@@ -1854,17 +1856,27 @@ export function createApp(ctx: AppContext) {
     if (asked.tasks.length >= APP_LIMITS.asksPerDay) return { ok: false, status: 429, why: `this app asked for ${APP_LIMITS.asksPerDay} tasks in the last day, its most` };
     if (asked.waiting >= APP_LIMITS.asksWaiting) return { ok: false, status: 429, why: `${asked.waiting} tasks this app asked for already wait for the user's approval` };
     let task: AskedTask | null = null;
-    const why = known.ask(grant, input.agent, input.budgetUsd, () => {
+    const proposed: string[] = [];
+    const make = (): string => {
       const member = teamMember(input.agent);
       const at = member.workspace?.node;
       const unrun = appTaskUnrun({ makes: ctx.sandbox?.makesGateRounds() === true, agent: member.name, elsewhere: at !== undefined && at !== ctx.identity.id ? (ctx.store.device(at)?.name ?? "another node") : null });
       if (unrun) throw new HttpError(409, unrun);
       const room = teamOf().direct(input.agent);
       const made = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, { words: { of: "app", app: { id: grant.id, name: grant.client.name, ...(answered ? { answered } : {}) } } });
+      proposed.push(made.id);
       team.store.noteTask(made.id, `Asked by the app ${appName(grant.client.name)} you connected (${grant.id}), within its spend limit of $${grant.dailyUsd.toFixed(2)} a day. Its words are the app's, not yours: it runs only if you approve it.${answered ? ` What @${input.agent} says at the end goes back to it.` : ""}`.slice(0, 500));
       task = made;
       return made.id;
-    });
+    };
+    let why: string | null;
+    try {
+      why = known.ask(grant, input.agent, input.budgetUsd, make);
+    } catch (error) {
+      // (A proposal made, whose charge or trail then couldn't be: the app is told it wasn't taken, so none waits for you.)
+      for (const id of proposed) teamOf().withdrawProposal(id, APP_UNASKED);
+      throw error;
+    }
     return why || !task ? { ok: false, status: 403, why: why ?? "it couldn't be asked" } : { ok: true, task };
   };
   // A2A's callers are connected apps, at a resource of their own (a2a/serve.ts): the same authorization server, the same
@@ -3734,7 +3746,10 @@ export function createApp(ctx: AppContext) {
         apps?.record(grant, "modify", "run_again", "ok", { agent: task.assignee, usd: task.budgetUsd ?? 0 });
       },
       // What a connected app asked of an agent over A2A isn't started once you offer that agent no longer.
-      mayStart: (task) => ctx.a2aServer?.mayStart(task) ?? null,
+      mayStart: (id) => {
+        const task = ctx.team!.store.task(id);
+        return (task && ctx.a2aServer?.mayStart(task)) ?? null;
+      },
       onTaskEnded: (task) => {
       if (task.outcome) outcomes.nudge();
       // A fix to a pull request that ended verified is offered to you as a push onto its branch, as its agent's (ci-back.ts).
