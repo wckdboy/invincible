@@ -322,6 +322,29 @@ describe("your chat history", () => {
     expect(daemon.chats.told(id).recent.some((m) => m.content.includes("(note I)"))).toBe(true);
   });
 
+  test("a fold is background work: it takes a model slot of its own, waits while every one is taken, and nothing to fold takes none", async () => {
+    const admin = home.adminToken();
+    const governor = daemon.compute["deps"].governor;
+    folds.length = 0;
+    fold = say("You sent notes P and Q.");
+    script = [say("Noted P.")];
+    const { id } = conversationOf(await ask(admin, `${"p".repeat(8_000)} (note P)`, { save: true }));
+    expect(governor.usage()).toMatchObject({ modelCalls: 0, modelQueued: 0 });
+    // Every slot taken by other background calls.
+    const slots = daemon.compute.selfCapacity().modelCalls;
+    const taken = await Promise.all(Array.from({ length: slots }, () => governor.enterModel({ wait: true })));
+    script = [say("Noted Q.")];
+    await ask(admin, `${"q".repeat(8_000)} (note Q)`, { conversation: id });
+    await until("the fold waiting its turn", () => governor.usage().modelQueued === 1);
+    expect(folds).toEqual([]);
+    // A chat of yours waits for none of it.
+    script = [say("Yes.")];
+    expect((await ask(admin, "Are you there?")).at(-1)).toMatchObject({ type: "done" });
+    for (const leave of taken) leave();
+    await until("the fold", () => daemon.chats.told(id).story !== null);
+    await until("its slot given back", () => governor.usage().modelCalls === 0);
+  });
+
   test("a chat deleted while it is folded keeps no story", async () => {
     const admin = home.adminToken();
     folds.length = 0;

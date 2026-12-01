@@ -2329,9 +2329,13 @@ export function createApp(ctx: AppContext) {
    * asked meanwhile is told the chat as it stands.
    */
   function foldLater(id: string, p: Principal): void {
-    if (folding.has(id)) return;
+    if (folding.has(id) || foldAt(ctx.chats.told(id).recent) === null) return;
     folding.add(id);
-    void foldChat(id, p, AbortSignal.timeout(FOLD_MS))
+    // Background work: it takes a slot, and waits its turn for one, as any call that isn't yours does.
+    const signal = AbortSignal.timeout(FOLD_MS);
+    void ctx.governor
+      .enterModel({ wait: true }, signal)
+      .then((leave) => foldChat(id, p, signal).finally(leave))
       .catch((error) => ctx.log(`fold ${id}: ${redact(String((error as Error).message ?? error)).slice(0, 200)}`))
       .finally(() => folding.delete(id));
   }
