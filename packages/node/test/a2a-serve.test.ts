@@ -111,7 +111,7 @@ function world(opts: Options = {}) {
     },
   };
   const move = (id: string, over: Partial<TeamTask>) => Object.assign(tasks.get(id)!, { ...over, updatedAt: Date.now() + 1 });
-  const team: A2ATeam = { agent: (id) => (meets("card"), agents[id] ?? null), task: (id) => (meets("task"), tasks.get(id) ?? null), cancel: (id) => void move(id, { status: "stopped" }), costUsd: (task) => (meets("costUsd"), task.status === "done" ? 0.37 : null) };
+  const team: A2ATeam = { agent: (id) => (meets("card"), agents[id] ?? null), task: (id) => (meets("task"), tasks.get(id) ?? null), cancel: (id) => void move(id, { status: "stopped" }) };
   const ledger: LedgerEntryInput[] = [];
   let signs = 0;
   let origins = 0;
@@ -455,7 +455,7 @@ describe("what a caller's message becomes", () => {
     expect(failed.metadata["https://invincible.sh/a2a/receipt/v1"]).toMatchObject({ verified: false, line: "Not proven" });
   });
 
-  test("once it ends: what the agent said and whether it was proven, never its gates' commands, with the receipt's proof and cost", async () => {
+  test("once it ends: what the agent said and whether it was proven, never its gates' commands, with the receipt's proof, and no cost (L2)", async () => {
     const w = world();
     const task = await w.send("good", "Fix it");
     w.move(w.last(), done);
@@ -463,7 +463,7 @@ describe("what a caller's message becomes", () => {
     expect(got.status.state).toBe("TASK_STATE_COMPLETED");
     expect(got.artifacts[0].parts[0].text).toBe("Fixed the import of ISO dates; four tests cover it.");
     expect(got.artifacts[1].parts).toEqual([{ text: "Proven · 1 of 1 gate passed · an independent reviewer passed it" }, { data: { verified: true, line: "Proven · 1 of 1 gate passed · an independent reviewer passed it", gates: 1, passed: 1, review: "pass", sameModel: false }, mediaType: "application/json" }]);
-    expect(got.metadata["https://invincible.sh/a2a/receipt/v1"]).toEqual({ verified: true, line: "Proven · 1 of 1 gate passed · an independent reviewer passed it", costUsd: 0.37 });
+    expect(got.metadata["https://invincible.sh/a2a/receipt/v1"]).toEqual({ verified: true, line: "Proven · 1 of 1 gate passed · an independent reviewer passed it", costUsd: null });
     expect(JSON.stringify(got)).not.toContain("secret-place");
     expect((await w.call("good", "SendMessage", { message: { messageId: "m", role: "ROLE_USER", taskId: task.id, parts: [{ text: "more" }] } })).error.code).toBe(-32004);
     expect((await w.call("good", "CancelTask", { id: task.id })).error.code).toBe(-32002);
@@ -1075,7 +1075,7 @@ describe("as a spec-shaped client sees it", () => {
     for (let i = 0; i < 100 && !w.tasks.size; i++) await Bun.sleep(20);
     w.move(w.last(), done);
     await following;
-    expect(client.task(given.id)).toMatchObject({ state: "completed", receipt: { costUsd: 0.37, proof: { verified: true, line: "Proven · 1 of 1 gate passed · an independent reviewer passed it" } } });
+    expect(client.task(given.id)).toMatchObject({ state: "completed", receipt: { costUsd: null, proof: { verified: true, line: "Proven · 1 of 1 gate passed · an independent reviewer passed it" } } });
     expect(client.task(given.id).artifacts[0]!.text).toBe("Fixed the import of ISO dates; four tests cover it.");
     // (A skill its grant doesn't name is refused there, and said so here.)
     const refused = client.give({ agent: id, goal: "Look at the docs", skill: "lin" }, "owner");

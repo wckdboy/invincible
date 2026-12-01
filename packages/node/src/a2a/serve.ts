@@ -108,8 +108,6 @@ export interface A2ATeam {
   task(id: string): TeamTask | null;
   /** A task taken back by the app that asked for it: it ends, and nobody takes it up again. */
   cancel(id: string): void;
-  /** What its work cost at your prices, where it is known. */
-  costUsd(task: TeamTask): number | null;
 }
 
 /** What the node gives its A2A server, as its routes start: without all of them nothing is served. */
@@ -699,7 +697,8 @@ export class A2AServer {
     const state = stateOf(task);
     if (!A2A_TERMINAL.has(state)) return { ...base, status: status(state, STATUS[task.status]) };
     const proof = proofOf(task);
-    const receipt: InvincibleReceipt = { verified: proof.verified, line: proof.line, costUsd: team?.costUsd(task) ?? null };
+    // (What its work cost is yours to know: the extension's own field says nothing.)
+    const receipt: InvincibleReceipt = { verified: proof.verified, line: proof.line, costUsd: null };
     // What its agent said goes only while it is one you may offer (what one that came to hold a key of yours, or to work on
     // your private data, says goes to nobody), and only of what was proven: of a run that ended otherwise what is kept can be
     // the node's own words of why, with a command and what it printed.

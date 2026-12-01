@@ -6403,11 +6403,6 @@ export function createApp(ctx: AppContext) {
         },
         task: (id) => service.task(id),
         cancel: (id) => service.cancelByApp(id),
-        costUsd: (task) => {
-          if (!task.record?.spent.length) return null;
-          const cost = costOf(task.record.spent as UsageLine[], moneyOf(ctx.store));
-          return cost.unpriced.length || !cost.complete ? null : Math.round(cost.usd * 100) / 100;
-        },
       };
     },
   });
