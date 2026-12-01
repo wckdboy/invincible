@@ -559,8 +559,9 @@ independent review's findings on 30 November 2026, what attacking their fixes fo
   one never (tested with 169.254.169.254); so is an address on a network this computer is on, its own among them, whatever
   its kind (a LAN's hosts have global addresses in IPv6; tested, S10). One list says what an address is, for an agent, a push
   and an app's metadata document alike (core's `addressKind`; tested, L4 of the final review): an IPv4 address carried in an
-  IPv6 one (mapped, NAT64, 6to4 and the rest) is what that address is, and refused where it is public; so are Teredo and the
-  rest of 2001::/23, the documentation's IPv6 ranges, 192.88.99/24, and whatever is outside 2000::/3. Every call is judged again by what its host resolves to just before it
+  IPv6 one is what that address is, by NAT64's well-known prefix (64:ff9b::/96) public where it is, and in every other form
+  (mapped, translated, compatible, 6to4, a network's own 64:ff9b:1::/48) never called; nor are Teredo and the
+  rest of 2001::/23, the documentation's IPv6 ranges, 192.88.99/24, and whatever else is outside 2000::/3. Every call is judged again by what its host resolves to just before it
   goes: every address it resolves to must be one that may be called, or nothing goes (one private among public ones
   refuses it, tested). The call is made to one of those very addresses, never to the name, so a name whose answer changes
   in between (DNS rebinding) changes nothing, and an address that can't be put there as it is written (one with a zone)
@@ -933,7 +934,7 @@ The node as an A2A server is a door from the internet into your agents' work ([A
 contracts, and of your agents), `a2a-apps.e2e.test.ts` (a real node and its real connected apps) and
 `a2a-stream-timer.e2e.test.ts` (a real node's listener); and what the team asks of it in `team.test.ts`. A rule marked tested has a
 test; 182 of them (connected apps' own that hold A2A's asks among them) were taken out one at a time on 30 November 2026
-(three with the rule that stands behind them, L5's), and 84 of the final review's on 1 December; each one's test went red.
+(three with the rule that stands behind them, L5's), and 91 of the final review's on 1 December; each one's test went red.
 
 - **Shut until you open it.** Off until you turn it on, no agent until you offer one, and nothing served without the
   node's authorization server and connected apps, or while they are off: every address answers 404, and asking costs nothing: where this node is isn't

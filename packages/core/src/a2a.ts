@@ -310,8 +310,8 @@ export const SHARED_RANGE = { a: 100, from: 64, to: 127 } as const;
  * What an IP address is, for whether the node may call there (an outside agent, a push, an app's metadata document: one
  * list for them all): `public` is a unicast address of the internet's (IPv4's documentation ranges among them: they lead
  * nowhere, so they reach nothing of yours); every other kind is this machine's, a network of yours, or nobody's to call.
- * An IPv4 address carried in IPv6 is what that IPv4 address is, and `reserved` where that is public: it goes where
- * something translates it, not where it says.
+ * An IPv4 address carried in IPv6 is what that IPv4 address is; where that is public, it is so by NAT64's well-known prefix
+ * alone (how a network with no IPv4 of its own reaches the internet's), and `reserved` in every other form.
  */
 export type AddressKind = "public" | "loopback" | "private" | "link-local" | "shared" | "unspecified" | "multicast" | "reserved" | "invalid";
 
@@ -375,9 +375,12 @@ function v6Bytes(text: string): number[] | null {
 function carriedV4(b: readonly number[]): number[] | null {
   const starts = (...bytes: number[]) => bytes.every((x, i) => b[i] === x);
   const zeros = (n: number): number[] => Array<number>(n).fill(0);
-  if (starts(...zeros(10), 0xff, 0xff) || starts(...zeros(12)) || starts(...zeros(8), 0xff, 0xff, 0, 0) || starts(0x00, 0x64, 0xff, 0x9b, ...zeros(8))) return b.slice(12);
+  if (starts(...zeros(10), 0xff, 0xff) || starts(...zeros(12)) || starts(...zeros(8), 0xff, 0xff, 0, 0) || nat64(b)) return b.slice(12);
   return starts(0x20, 0x02) ? b.slice(2, 6) : null;
 }
+
+/** Whether an IPv6 address is in NAT64's well-known prefix (64:ff9b::/96, RFC 6052): it carries an IPv4 one, and goes to it. */
+const nat64 = (b: readonly number[]): boolean => [0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0].every((x, i) => b[i] === x);
 
 export function addressKind(address: string): AddressKind {
   const text = address.replace(/^\[|\]$/g, "");
@@ -391,7 +394,7 @@ export function addressKind(address: string): AddressKind {
   const carried = carriedV4(b);
   if (carried) {
     const kind = v4Kind(carried);
-    return kind === "public" ? "reserved" : kind;
+    return kind === "public" && (!nat64(b) || text.includes("%")) ? "reserved" : kind;
   }
   if (b[0] === 0xff) return "multicast";
   if ((b[0]! & 0xfe) === 0xfc) return "private";

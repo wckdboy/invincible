@@ -81,14 +81,16 @@ describe("a call", () => {
     // (A LAN's hosts have global addresses in IPv6; a server's neighbours, in IPv4.)
     const links = () => ["2000:0:1:2:aaaa::1/64", "203.0.113.5/29", "127.0.0.1/8"];
     const call = (addresses: string[], yours = false) => open("https://agent.example.test/", {}, { fetch: fetched, resolve: async () => addresses, yours, links, connects: async () => true, timeoutMs: 1000 }).then(() => "went", (e: Error) => e.message);
-    for (const address of ["2000:0:1:2::99", "2000:0:1:2:aaaa::1", "203.0.113.5", "203.0.113.6"]) expect([address, await call([address])]).toEqual([address, expect.stringContaining("a network this computer is on")]);
-    // (Carried in an IPv6 one, it is never called, on a network of yours or not, whatever you said: L4.)
-    for (const address of ["::ffff:203.0.113.6", "64:ff9b::203.0.113.6", "::203.0.113.6", "::ffff:0:203.0.113.6", "2002:cb00:7106::1", "64:ff9b::203.0.113.9", "2001:db8::1", "3fff::1", "192.88.99.1", "100::1"]) {
+    for (const address of ["2000:0:1:2::99", "2000:0:1:2:aaaa::1", "203.0.113.5", "203.0.113.6", "64:ff9b::203.0.113.6"]) expect([address, await call([address])]).toEqual([address, expect.stringContaining("a network this computer is on")]);
+    // (Carried in an IPv6 one but by NAT64's own prefix, it is never called, on a network of yours or not, whatever you said: L4.)
+    for (const address of ["::ffff:203.0.113.6", "::203.0.113.6", "::ffff:0:203.0.113.6", "2002:cb00:7106::1", "64:ff9b:1::203.0.113.9", "2001:db8::1", "3fff::1", "192.88.99.1", "100::1"]) {
       for (const yours of [false, true]) expect([address, yours, await call([address], yours)]).toEqual([address, yours, expect.stringContaining("a reserved address")]);
     }
     expect(await call(["198.51.100.7", "203.0.113.6"])).toContain("a network this computer is on");
     expect(went).toBe(0);
-    expect([await call(["2000:0:1:2::99"], true), await call(["203.0.113.6"], true), await call(["203.0.113.9"]), await call(["2000:0:1:3::99"])]).toEqual(["went", "went", "went", "went"]);
+    expect([await call(["2000:0:1:2::99"], true), await call(["203.0.113.6"], true), await call(["203.0.113.9"]), await call(["2000:0:1:3::99"]), await call(["64:ff9b::203.0.113.9"]), await call(["64:ff9b::203.0.113.6"], true), await call(["64:ff9b::203.0.113.9", "203.0.113.9"])]).toEqual(Array(7).fill("went"));
+    // (One address that may not be called refuses them all, the one NAT64 carries among them.)
+    expect(await call(["203.0.113.9", "64:ff9b::10.0.0.5"])).toContain("a private address");
     // (And what this computer's own interfaces say is read, where a test says nothing.)
     const own = ownLinks();
     expect(own.length).toBeGreaterThan(0);

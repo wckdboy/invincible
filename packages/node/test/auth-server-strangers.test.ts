@@ -88,9 +88,9 @@ describe("a metadata document", () => {
 
   test("an address that isn't a public one is refused, however it is written; one such among several refuses them all", async () => {
     for (const no of ["0.0.0.0", "10.1.2.3", "127.0.0.1", "169.254.169.254", "172.31.255.255", "192.168.0.1", "192.0.0.8", "198.18.0.1", "198.19.255.255", "224.0.0.1", "255.255.255.255", "::", "::1", "::7f00:1", "::127.0.0.1", "::ffff:10.0.0.1", "::ffff:a00:1", "64:ff9b::a00:1", "100::1", "2001::1", "2001:db8::1", "2002:a00:1::", "fc00::1", "fd7a::1", "fe80::1", "fe80::1%en0", "fec0::1", "ff02::1", "not-an-address"]) expect([no, privateAddress(no)]).toEqual([no, true]);
-    for (const ok of ["203.0.113.7", "8.8.8.8", "172.32.0.1", "192.169.0.1", "2606:4700::1", "2a00:1450::1"]) expect([ok, privateAddress(ok)]).toEqual([ok, false]);
+    for (const ok of ["64:ff9b::cb00:7109", "203.0.113.7", "8.8.8.8", "172.32.0.1", "192.169.0.1", "2606:4700::1", "2a00:1450::1"]) expect([ok, privateAddress(ok)]).toEqual([ok, false]);
     // (One list with an outside agent's, core's addressKind, of everything that isn't a public unicast address.)
-    for (const no of ["192.88.99.1", "5f00::1", "3fff:fff::1", "2001:2::1", "2606:4700::1%en0", "64:ff9b::cb00:7109", "010.0.0.1"]) expect([no, privateAddress(no), addressKind(no) === "public"]).toEqual([no, true, false]);
+    for (const no of ["192.88.99.1", "5f00::1", "3fff:fff::1", "2001:2::1", "2606:4700::1%en0", "64:ff9b:1::cb00:7109", "::ffff:203.0.113.9", "2002:cb00:7109::1", "010.0.0.1"]) expect([no, privateAddress(no), addressKind(no) === "public"]).toEqual([no, true, false]);
     const w = world();
     w.addresses.of = ["203.0.113.7", "127.0.0.1"];
     expect((await w.authorize()).status).toBe(400);

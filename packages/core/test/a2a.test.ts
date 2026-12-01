@@ -100,7 +100,7 @@ describe("where an outside agent may be", () => {
       "2001:2::1", "2001:2:0:ffff::1", "2001:10::1", "2001:20::1", "2001:1ff::1", // the protocol's own: benchmarking, ORCHID
       "2001:db8::1", "2001:db8:ffff::1", "3fff::1", "3fff:fff::1", // documentation
       "5f00::1", "5f00:ffff::1", // segment routing's
-      "2002:cb00:7109::1", "64:ff9b::cb00:7109", "64:ff9b:2::1", "::ffff:203.0.113.9", "::ffff:0:203.0.113.9", "::203.0.113.9", // an IPv4 address carried, however public it is
+      "64:ff9b:2::1", // the prefix beside NAT64's
       "1::1", "4000::1", "8000::1", "e000::1", "fb00::1", // no unicast anybody has
       "2606:4700::1%en0", // an interface's
     ]) expect([ip, addressKind(ip)]).toEqual([ip, "reserved"]);
@@ -222,12 +222,29 @@ describe("words for an outside agent (H1)", () => {
 });
 
 describe("an address that carries another, or is on a network this computer is on (S10)", () => {
-  test("an IPv4 address translated into IPv6 is judged as that address; the local NAT64 prefix is never called", () => {
-    expect(["::ffff:0:10.0.0.5", "::ffff:0:a00:5", "::ffff:0:127.0.0.1", "::ffff:0:169.254.169.254", "::ffff:0:203.0.113.9"].map(addressKind)).toEqual(["private", "private", "loopback", "link-local", "reserved"]);
-    expect(["64:ff9b:1::a00:5", "64:ff9b:1:fffe::1", "64:ff9b:1:ffff:ffff:ffff:ffff:ffff"].map(addressKind)).toEqual(["reserved", "reserved", "reserved"]);
-    // (Beside them: the well-known NAT64 prefix carries one, and the next prefix is nobody's. One that is public goes where
-    // something translates it, not where it says: never called either, as a metadata document's host never was.)
-    expect(["64:ff9b::a00:5", "64:ff9b::cb00:7109", "64:ff9b:2::1"].map(addressKind)).toEqual(["private", "reserved", "reserved"]);
+  /** The four bytes of an IPv4 address as IPv6 writes them, and dotted. */
+  const hex = (v4: string) => v4.split(".").map((n) => Number(n).toString(16).padStart(2, "0")).join("").replace(/^(....)/, "$1:");
+  const INSIDE = [["10.0.0.5", "private"], ["127.0.0.1", "loopback"], ["169.254.169.254", "link-local"], [SHARED, "shared"], ["0.0.0.0", "unspecified"], ["224.0.0.1", "multicast"], ["192.88.99.1", "reserved"]] as const;
+  // Each form an IPv6 address carries an IPv4 one in, as it is written: one that isn't public is what it is, in all of them;
+  // one that is goes only by NAT64's well-known prefix, which a network with no IPv4 of its own reaches the internet's by.
+  for (const [form, of, kind] of [
+    ["NAT64's well-known prefix (64:ff9b::/96)", (v4: string) => [`64:ff9b::${hex(v4)}`, `64:ff9b::${v4}`, `0064:ff9b:0:0:0:0:${hex(v4)}`], "public"],
+    ["IPv4-mapped (::ffff:0:0/96)", (v4: string) => [`::ffff:${hex(v4)}`, `::ffff:${v4}`], "reserved"],
+    ["IPv4-translated (::ffff:0:0:0/96)", (v4: string) => [`::ffff:0:${hex(v4)}`, `::ffff:0:${v4}`], "reserved"],
+    ["IPv4-compatible (::/96)", (v4: string) => [`::${hex(v4)}`, `::${v4}`], "reserved"],
+    ["6to4 (2002::/16)", (v4: string) => [`2002:${hex(v4)}::1`, `2002:${hex(v4)}:1:2:3:4:5`], "reserved"],
+  ] as const) {
+    test(`an IPv4 address in ${form} is what it is where it isn't public, and ${kind} where it is`, () => {
+      for (const [v4, is] of INSIDE) {
+        for (const address of of(v4)) expect([address, addressKind(address)]).toEqual([address, is]);
+      }
+      for (const v4 of ["203.0.113.9", "198.51.100.7", "8.8.8.8"]) for (const address of of(v4)) expect([address, addressKind(address)]).toEqual([address, kind]);
+      for (const address of of("203.0.113.9")) expect([address, addressKind(`${address}%en0`)]).toEqual([address, "reserved"]);
+    });
+  }
+
+  test("a network's own translation (64:ff9b:1::/48, RFC 8215) is never called, whatever it carries; nor is any prefix beside NAT64's", () => {
+    for (const address of ["64:ff9b:1::a00:5", "64:ff9b:1::cb00:7109", "64:ff9b:1::203.0.113.9", "64:ff9b:1:fffe::1", "64:ff9b:1:ffff:ffff:ffff:ffff:ffff", "64:ff9b:2::1", "64:ff9b::1:cb00:7109", "64:ff9b:0:1::cb00:7109", "64:ff9c::cb00:7109", "65:ff9b::cb00:7109"]) expect([address, addressKind(address)]).toEqual([address, "reserved"]);
   });
 
   test("a prefix holds the addresses that share its bits, in either family, however each is written", () => {
