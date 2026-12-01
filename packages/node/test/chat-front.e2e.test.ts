@@ -234,20 +234,79 @@ describe("your message is answered first by a quick model", () => {
     expect(asked()).toEqual(["strong"]);
   });
 
-  test("with a planner on this machine, no quick model elsewhere is asked; one hired for the chat is, as it was hired", async () => {
-    expect((await call("setSecret", { name: "away", value: "test-away-key-FAKE-0000", provider: "away", baseUrl: "https://192.0.2.1/v1" })).status).toBe(200);
-    await call("setProvider", { id: "away", kind: "openai", baseUrl: "https://192.0.2.1/v1", secret: "away" });
-    const models = async (): Promise<string[]> => ((await (await call("chatFeel", { limit: 1 })).json()) as ChatFeelView).turns[0]!.calls.map((c) => c.model);
-    await call("setRoster", { role: "swift", models: ["away/quick"] });
-    await ask("Good morning.");
-    expect(await models()).toEqual(["deepseek/strong"]);
-    // (Hired, it is asked first; there is nobody at that address, so the planner's answers.)
-    await call("setRoster", { role: "chat", models: ["away/quick"] });
-    await ask("Good morning.");
-    expect(await models()).toEqual(["away/quick", "deepseek/strong"]);
-    await call("setRoster", { role: "chat", models: [] });
-    await call("setRoster", { role: "swift", models: ["deepseek/quick"] });
-  }, 20_000);
+  describe("with a planner on this machine", () => {
+    /** What went to the provider elsewhere: each call's model, and what it was told last. */
+    const away: { model: string; content: string }[] = [];
+    const real = globalThis.fetch;
+    beforeAll(async () => {
+      // (A provider elsewhere, as the node would reach one: its calls answered here.)
+      globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        if (!String(input instanceof Request ? input.url : input).startsWith("https://away.example.test/")) return real(input, init);
+        const body: any = JSON.parse(String(init?.body));
+        away.push({ model: body.model, content: String(body.messages.at(-1).content) });
+        return say(body.messages[0].content === SORT_GUIDE ? "ASK" : `${body.model} says so.`)();
+      }) as typeof fetch;
+      await call("setSecret", { name: "away", value: "test-away-key-FAKE-0000", provider: "away", baseUrl: "https://away.example.test/v1" });
+      await call("setProvider", { id: "away", kind: "openai", baseUrl: "https://away.example.test/v1", secret: "away" });
+      await call("setRoster", { role: "swift", models: ["away/quick"] });
+    });
+    beforeEach(() => void (away.length = 0));
+    afterAll(async () => {
+      globalThis.fetch = real;
+      await call("setRoster", { role: "swift", models: ["deepseek/quick"] });
+    });
+    /** A chat long enough to be folded, its last answer given. */
+    const long = async (): Promise<string> => {
+      const first = await ask(`${"p".repeat(8_000)} PRIVATE-P`, { save: true });
+      const id = (first.find((e) => e.type === "conversation") as { id: string }).id;
+      await ask(`${"q".repeat(8_000)} PRIVATE-Q`, { conversation: id });
+      return id;
+    };
+    const settled = async (ready: () => boolean, ms = 10_000): Promise<void> => {
+      for (const until = performance.now() + ms; performance.now() < until && !ready(); ) await Bun.sleep(10);
+    };
+
+    test("no quick model elsewhere is asked, nor does one fold its chats: its words stay here", async () => {
+      expect(textOf(await ask("Good morning."))).toBe("strong says so.");
+      const id = await long();
+      await settled(() => away.length > 0, 600);
+      expect(away).toEqual([]);
+      expect(daemon.chats.told(id).story).toBeNull();
+    }, 20_000);
+
+    test("one on this machine folds them, where the swift role has one", async () => {
+      await call("setRoster", { role: "swift", models: ["away/quick", "deepseek/small"] });
+      const id = await long();
+      await settled(() => daemon.chats.told(id).story !== null);
+      expect(daemon.chats.told(id).story!.text).toBe("small says so.");
+      expect(away).toEqual([]);
+      await call("setRoster", { role: "swift", models: ["away/quick"] });
+    }, 20_000);
+
+    test("one elsewhere that was hired for it is asked, as it was hired: to answer first, to fold", async () => {
+      await call("setRoster", { role: "chat", models: ["away/quick"] });
+      expect(textOf(await ask("Good morning."))).toBe("quick says so.");
+      expect(away.map((a) => a.model)).toEqual(["quick", "quick"]);
+      await call("setRoster", { role: "chat", models: [] });
+      away.length = 0;
+      await call("setRoster", { role: "fold", models: ["away/folder"] });
+      const id = await long();
+      await settled(() => daemon.chats.told(id).story !== null);
+      expect(away.map((a) => a.model)).toEqual(["folder"]);
+      expect(away[0]!.content).toContain("PRIVATE-P");
+      await call("setRoster", { role: "fold", models: [] });
+    }, 20_000);
+
+    test("a chat of another role's is folded as that role's model is here or not", async () => {
+      await call("setRoster", { role: "scribe", models: ["away/scribe"] });
+      const first = await ask(`${"p".repeat(8_000)} P`, { save: true, role: "scribe" });
+      const id = (first.find((e) => e.type === "conversation") as { id: string }).id;
+      await ask(`${"q".repeat(8_000)} Q`, { conversation: id, role: "scribe" });
+      await settled(() => daemon.chats.told(id).story !== null);
+      expect(away.map((a) => a.model)).toEqual(["scribe", "scribe", "quick"]);
+      await call("setRoster", { role: "scribe", models: [] });
+    }, 20_000);
+  });
 
   test("a swift role whose model can't answer leaves the answer the planner's, and says nothing of it", async () => {
     await call("setRoster", { role: "swift", models: ["ollama/*", "nowhere/quick"] });

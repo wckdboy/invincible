@@ -383,6 +383,25 @@ function goingOn(messages: readonly ModelMessage[], begun: Begun): ModelMessage[
   ];
 }
 
+/** Whether a model is one on this machine; null: its provider isn't set up to answer. */
+function isHere(ctx: Pick<ModelsContext, "store" | "vault">, ref: string): boolean | null {
+  const slash = ref.indexOf("/");
+  const provider = slash > 0 ? resolveProvider(ctx.store, ctx.vault, ref.slice(0, slash)) : null;
+  return provider && (provider.local || provider.apiKey) ? provider.local === true : null;
+}
+/** Whether the first of them that may answer is on this machine: what its words are kept to. */
+const firstIsHere = (ctx: Pick<ModelsContext, "store" | "vault">, refs: readonly string[]): boolean => refs.map((ref) => isHere(ctx, ref)).find((x) => x !== null) === true;
+
+/**
+ * The models a chore done on a chat's words may use, where they aren't simply its role's: a chat of a role whose first model
+ * that may answer is on this machine keeps its words here, unless models were hired for the chore itself (`hired`). Null: as
+ * the chore's role has them. None: it isn't done.
+ */
+export async function choreModels(ctx: ModelsContext, chat: { role: string }, chore: { role: string; hired: boolean }): Promise<string[] | null> {
+  if (chore.hired || !firstIsHere(ctx, await expand(ctx, roleModels(ctx.store, chat.role).filter((ref) => !onPlan(ref))))) return null;
+  return roleModels(ctx.store, chore.role).filter((ref) => isHere(ctx, ref) === true);
+}
+
 /** Expand `<provider>/*` wildcards into the first model that provider serves on this node. */
 async function expand(ctx: ModelsContext, refs: string[]): Promise<string[]> {
   const out: string[] = [];
@@ -493,14 +512,9 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
   // The quick models that may answer first, then this request's own. (One you named: never whatever a runtime happens to
   // serve first, which is for chores; nor a coding plan's.)
   const front = req.model || req.models?.length || req.coding ? undefined : req.front;
-  const here = (ref: string): boolean | null => {
-    const slash = ref.indexOf("/");
-    const provider = slash > 0 ? resolveProvider(ctx.store, ctx.vault, ref.slice(0, slash)) : null;
-    return provider && (provider.local || provider.apiKey) ? provider.local === true : null;
-  };
   // Words for a model on this machine stay on it: unless one elsewhere was hired to answer first, only one here does.
-  const stays = front && !front.chosen ? candidates.map(here).find((x) => x !== null) === true : false;
-  const named = front ? roleModels(ctx.store, front.role).filter((ref) => !ref.endsWith("/*") && !onPlan(ref) && (!stays || here(ref) === true)) : [];
+  const stays = front && !front.chosen ? firstIsHere(ctx, candidates) : false;
+  const named = front ? roleModels(ctx.store, front.role).filter((ref) => !ref.endsWith("/*") && !onPlan(ref) && (!stays || isHere(ctx, ref) === true)) : [];
   // (The request's own first model hired to answer first: it answers everything itself.)
   const quick = named[0] && candidates[0] && sameModel(named[0], candidates[0]) ? [] : named;
   /** What a quick model began, for the one that goes on with it; and that one was asked (no other quick model is). */

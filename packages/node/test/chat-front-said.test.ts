@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { newNodeIdentity, type Usage } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
-import { chat, type ChatRequest, type ModelsContext, SORT_GUIDE, Steering } from "@invincible/models";
+import { chat, type ChatRequest, choreModels, type ModelsContext, SORT_GUIDE, Steering } from "@invincible/models";
 import { chatTools, LIGHT, TOOLS, type ToolApi } from "../src/tools.ts";
 
 /*
@@ -281,6 +281,30 @@ describe("M5: whose words go to a quick model", () => {
     // With a planner elsewhere, or a quick model the owner hired for the chat, the words go where they said.
     expect(new Set(await went({ planner: ["cloud/strong", "ollama/private-model"], swift: ["deepseek/quick"] }))).toEqual(new Set(["away quick (sorting)", "away quick"]));
     expect(new Set(await went({ planner: ["ollama/private-model"], chat: ["deepseek/quick"] }))).toEqual(new Set(["away quick (sorting)", "away quick"]));
+  });
+
+  test("what a chat's model is for a chore on its words is what would answer it: never a coding plan's, nor one not set up", async () => {
+    const identity = newNodeIdentity();
+    const store = new LedgerStore(":memory:");
+    foundFleet(store, identity, { fleetName: "h", nodeName: "n" });
+    const vault = new Vault(store, identity);
+    const ctx = { store, vault };
+    store.emit(identity, "provider.set", { id: "ollama", kind: "openai", baseUrl: "http://127.0.0.1:11434/v1" });
+    for (const id of ["deepseek", "zai-coding"]) {
+      vault.set(id, "test-key-FAKE-0000", { provider: id, origin: "https://models.example.test" });
+      store.emit(identity, "provider.set", { id, kind: "openai", baseUrl: "https://models.example.test/v1", secret: id });
+    }
+    const swift = (models: string[]) => store.emit(identity, "roster.set", { role: "swift", models });
+    const kept = (planner: string[], hired = false) => (store.emit(identity, "roster.set", { role: "planner", models: planner }), choreModels(ctx, { role: "planner" }, { role: "swift", hired }));
+    swift(["deepseek/quick"]);
+    expect(await kept(["zai-coding/glm", "nowhere/x", "ollama/private-model"])).toEqual([]);
+    expect(await kept(["ollama/private-model"], true)).toBeNull();
+    expect(await kept(["deepseek/strong", "ollama/private-model"])).toBeNull();
+    // (Reached through a program on this machine, a plan's model still answers no chat.)
+    store.emit(identity, "provider.set", { id: "zai-coding", kind: "openai", baseUrl: "http://127.0.0.1:9/v1", secret: "zai-coding" });
+    expect(await kept(["zai-coding/glm", "deepseek/strong"])).toBeNull();
+    swift(["deepseek/quick", "nowhere/x", "ollama/small"]);
+    expect(await kept(["ollama/private-model", "deepseek/strong"])).toEqual(["ollama/small"]);
   });
 
   test("a list of models held to (sensitive mode, an agent's own models), or one model named, is all that is asked, whatever is hired for the chat", async () => {
