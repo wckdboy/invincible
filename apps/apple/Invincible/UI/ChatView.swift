@@ -89,6 +89,8 @@ struct ChatView: View {
                         askAgain: turn.id == chat.thread.turns.last?.id && chat.canAskAgain ? { chat.askAgain(with: session.client) } : nil,
                         retry: turn.id == chat.lostAnswer && chat.canRetry ? { chat.retry(with: session.client) } : nil
                     )
+                        // (Drawn again only as it changes: each event of a streamed answer drew every message before it.)
+                        .equatable()
                         .environment(\.answerLive, turn.status == .streaming)
                         // Choices it offered are yours to tap on its latest finished answer only.
                         .environment(\.choose, turn.id == latestAnswer && turn.status == .done && !chat.answering ? { text in chat.reply(text, with: session.client) } : nil)
@@ -435,8 +437,15 @@ struct AwayCard: View {
     }
 }
 
-/// One message: yours on the right in the ink, its on the left beside its drawing, with what it did above it.
-struct MessageRow: View {
+/// One message: yours on the right in the ink, its on the left beside its drawing, with what it did above it. The same turn
+/// with the same things to do is the same row: what is done is done to the chat as it is then.
+struct MessageRow: View, @MainActor Equatable {
+    static func == (a: MessageRow, b: MessageRow) -> Bool {
+        a.turn == b.turn && (a.client == nil) == (b.client == nil) && (a.reply == nil) == (b.reply == nil) && (a.edit == nil) == (b.edit == nil)
+            && (a.askAgain == nil) == (b.askAgain == nil) && (a.retry == nil) == (b.retry == nil)
+    }
+
+
     let turn: ChatThread.Turn
     /// Where a picture you attached is read from, to show it (nil: shown only once it is known here).
     var client: NodeClient? = nil
@@ -494,7 +503,7 @@ struct MessageRow: View {
                         }
                     }
                     if !turn.content.isEmpty {
-                        MarkdownView(turn.content)
+                        MarkdownView(turn.content, kept: turn.status != .streaming)
                             .padding(Metrics.bubblePadding)
                             .background(.fill.tertiary, in: .rect(cornerRadius: Metrics.cardRadius, style: .continuous))
                             .messageMenu(turn.content, reply: reply, askAgain: turn.status == .streaming ? nil : askAgain)

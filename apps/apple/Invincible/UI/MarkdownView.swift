@@ -5,19 +5,63 @@ import SwiftUI
 struct MarkdownView: View {
     let blocks: [Markdown.Block]
 
-    init(_ source: String) { blocks = Markdown.parse(source) }
+    /// `kept`: read once, and kept for the next time it is drawn (MarkdownKept); not where its words still come.
+    init(_ source: String, kept: Bool = true) { blocks = kept ? MarkdownKept.shared.blocks(source) : Markdown.parse(source) }
     init(blocks: [Markdown.Block]) { self.blocks = blocks }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                BlockView(block: block)
+                BlockView(block: block).equatable()
             }
         }
     }
 }
 
-private struct BlockView: View {
+/// Markdown read once: the same words again (a chat drawn again, opened again) are the blocks they were. Found by the words
+/// themselves, so one that changed is another; the ones longest unread go once it holds enough of them.
+@MainActor final class MarkdownKept {
+    static let shared = MarkdownKept()
+    private var kept: [String: (blocks: [Markdown.Block], at: UInt64)] = [:]
+    private var clock: UInt64 = 0
+    private var units = 0
+    /// How many texts were asked for, and how many of them read, not found (the tests').
+    private(set) var asked = 0
+    private(set) var parsed = 0
+    private let most: Int
+
+    /// `most`: how much of them is kept, in UTF-16 units of their words.
+    init(most: Int = 1_000_000) { self.most = most }
+
+    func blocks(_ source: String) -> [Markdown.Block] {
+        clock += 1
+        asked += 1
+        if let found = kept[source] {
+            kept[source]?.at = clock
+            return found.blocks
+        }
+        parsed += 1
+        let blocks = Markdown.parse(source)
+        let size = source.utf16.count
+        guard size <= most / 4 else { return blocks }
+        kept[source] = (blocks, clock)
+        units += size
+        if units > most { letGo() }
+        return blocks
+    }
+
+    /// The ones longest unread, until half of what may be kept is.
+    private func letGo() {
+        for (source, _) in kept.sorted(by: { $0.value.at < $1.value.at }) {
+            guard units > most / 2 else { return }
+            kept[source] = nil
+            units -= source.utf16.count
+        }
+    }
+}
+
+/// One block: drawn again only as it changes (a streamed answer changes its last).
+private struct BlockView: View, Equatable {
     let block: Markdown.Block
 
     var body: some View {
