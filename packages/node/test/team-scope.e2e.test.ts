@@ -4,14 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { clientIdentity, decodeInvite, fromB64u, newClientSecret, pairProof, type RouteName, type RouteScope, routes, signRequest, type TeamGivenView, type TeamReplyEvent, type TeamTask, utf8 } from "@invincible/core";
+import { bodyFingerprint, ceilingThreads, clientIdentity, decodeInvite, fromB64u, newClientSecret, pairProof, REFERENCE_SINGLE, type RouteName, type RouteScope, routes, signRequest, type TeamGivenView, type TeamReplyEvent, type TeamTask, utf8 } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
+import type { Measure } from "../src/compute/service.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import { sseData } from "../src/inv/client.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import { toolsFor } from "../src/tools.ts";
+import { fakeDocker } from "./fake-docker.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -20,7 +22,12 @@ import { freePort } from "./ports.ts";
  * its own, and that it is your word, given on this node and taken back here. A real node, a stand-in model.
  */
 
-const caps: Capabilities = { os: "linux", arch: "x64", hostname: "team-scope", cores: 4, cpu: "test", memoryGb: 8, hasBattery: false, gpu: [], docker: false, vm: { kvm: false, tools: [] }, tools: [], localModels: [], tailscale: null };
+const caps: Capabilities = { os: "linux", arch: "x64", hostname: "team-scope", cores: 4, cpu: "test", memoryGb: 8, hasBattery: false, gpu: [], docker: true, vm: { kvm: false, tools: [] }, tools: ["docker"], localModels: [], tailscale: null, sandbox: { image: true, networks: true } };
+const docker = fakeDocker();
+const measure: Measure = async (reason, body, limit) => {
+  const threads = ceilingThreads(body, limit);
+  return { at: Date.now(), tookMs: 1, reason, body: bodyFingerprint(body, limit), cpu: { single: REFERENCE_SINGLE, multi: REFERENCE_SINGLE * threads, threads }, memoryGbps: 9.5 };
+};
 const root = mkdtempSync(join(tmpdir(), "inv-team-scope-"));
 const home = new Home(join(root, "node"));
 const port = freePort();
@@ -61,11 +68,11 @@ beforeAll(async () => {
   const fleet = foundFleet(store, identity, { fleetName: "homelab", nodeName: "keep" });
   store.close();
   home.writeConfig({ v: 1, name: "keep", fleet, port, keystore, advertise: "127.0.0.1" });
-  daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {} });
+  daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, shutdownGraceMs: 100, docker: docker.runner, measure });
   await api("setProvider", { id: "stand-in", kind: "openai", baseUrl: `http://127.0.0.1:${model.port}/v1` });
   await api("setRoster", { role: "planner", models: ["stand-in/m"] });
   await api("saveAgent", { id: "ada", name: "Ada", role: "planner" });
-  server = await pair("server", ["chat", "mind:read"]);
+  server = await pair("server", []);
   arm = { token: (await api<{ token: string }>("mintArm", { label: "threads", scopes: ["mind:read", "team"] })).token };
 }, 30_000);
 afterAll(async () => {
@@ -85,11 +92,11 @@ async function status(as: As, name: RouteName, input: object): Promise<number> {
 
 test("without it, none of these is this device's; with it they are, and it says so of itself", async () => {
   for (const [name, input] of OPENED) expect([name, await status(server, name, input)]).toEqual([name, 403]);
-  expect((await api<{ scopes: string[] }>("whoami", undefined, server)).scopes).toEqual(["chat", "mind:read"]);
+  expect((await api<{ scopes: string[] }>("whoami", undefined, server)).scopes).toEqual([]);
   await api("allowTeam", { device: server.device.id, allow: true });
   for (const [name, input] of OPENED) expect([name, await status(server, name, input)]).not.toEqual([name, 403]);
-  expect((await api<{ scopes: string[] }>("whoami", undefined, server)).scopes).toEqual(["chat", "mind:read", "team"]);
-  expect((await api<{ devices: { id: string; team?: true; scopes: string[] }[] }>("fleet")).devices.find((d) => d.id === server.device.id)).toMatchObject({ team: true, scopes: ["chat", "mind:read"] });
+  expect((await api<{ scopes: string[] }>("whoami", undefined, server)).scopes).toEqual(["team"]);
+  expect((await api<{ devices: { id: string; team?: true; scopes: string[] }[] }>("fleet")).devices.find((d) => d.id === server.device.id)).toMatchObject({ team: true, scopes: [] });
 });
 
 test("an agent is talked to, its answer told as it writes it, and kept in the room as ever", async () => {
@@ -101,7 +108,7 @@ test("an agent is talked to, its answer told as it writes it, and kept in the ro
   expect(events.filter((e) => e.type === "text").length).toBeGreaterThan(0);
   expect(events.slice(-2)).toMatchObject([{ type: "said", text: "The door is blue, as it was last week." }, { type: "done" }]);
   const view = await api<{ messages: { speaker: string; text: string }[] }>("teamRoom", { id: room.id }, server);
-  expect(view.messages.map((m) => [m.speaker, m.text])).toEqual([["owner", "What colour is the door?"], ["ada", "The door is blue, as it was last week."]]);
+  expect(view.messages.map((m) => [m.speaker, m.text])).toEqual([["outside", "What colour is the door?"], ["ada", "The door is blue, as it was last week."]]);
 });
 
 describe("what it doesn't open", () => {
@@ -145,8 +152,8 @@ describe("what it doesn't open", () => {
     // It reads back what it gave, and nobody else's.
     const own = await api<{ tasks: TeamGivenView[] }>("teamGiven", {}, arm);
     expect(own.tasks.map((one) => [one.id, one.agent, one.verified, one.budgetUsd])).toEqual([[task.id, "Ada", false, 1], [named.task.id, "Lin", false, 1]]);
-    // (Neither could be begun here, where agents have no computers: it ended, and says why.)
-    for (const one of own.tasks) expect([["failed", "stopped"].includes(one.status), one.error !== null]).toEqual([true, true]);
+    // (Neither was let go on: it ended, and what this node says of how is the owner's to read.)
+    for (const one of own.tasks) expect([["failed", "stopped"].includes(one.status), one.error, one.output]).toEqual([true, null, ""]);
     expect((await api<{ tasks: TeamGivenView[] }>("teamGiven", { task: named.task.id }, arm)).tasks.map((one) => one.id)).toEqual([named.task.id]);
     const its = new Set(own.tasks.map((one) => one.id));
     expect((await api<{ tasks: TeamGivenView[] }>("teamGiven", {}, server)).tasks.some((one) => its.has(one.id))).toBe(false);
@@ -220,9 +227,20 @@ test("a device that stands where others are too is invited with what it may do a
   const held = (await api<{ devices: { id: string; scopes: string[]; team?: boolean }[] }>("fleet")).devices.find((one) => one.id === device.id)!;
   expect([[...held.scopes].sort(), held.team ?? false]).toEqual([["chat", "mind:read"], false]);
 
+  // One others speak through is invited as that, and holds nothing else.
+  const speaks = await run("--client", "--scopes", "team");
+  expect([speaks.code, speaks.err]).toEqual([0, ""]);
+  const its = decodeInvite(speaks.out.match(/https:\S+/)![0]);
+  const other = clientIdentity(newClientSecret());
+  const asked = { invite: its.i, device: other.id, name: "app's server", kind: "client" as const };
+  expect((await fetch(`http://127.0.0.1:${port}/link/pair/request`, { method: "POST", body: JSON.stringify({ ...asked, proof: pairProof(fromB64u(its.s), asked) }) })).status).toBe(200);
+  expect((await api<{ pairings: { device: string; team?: true }[] }>("pairings")).pairings.find((one) => one.device === other.id)?.team).toBe(true);
+  await api("approvePairing", { invite: its.i, device: other.id });
+  expect((await api<{ devices: { id: string; scopes: string[]; team?: boolean }[] }>("fleet")).devices.find((one) => one.id === other.id)).toMatchObject({ scopes: [], team: true });
+
   // What an invite can't carry, or what it says of a machine, is said and nothing is made.
   for (const [args, why] of [
-    [["--client", "--scopes", "chat,team"], "invincible grant <device> team"],
+    [["--client", "--scopes", "chat,team"], "--scopes team alone"],
     [["--client", "--scopes", ","], "--scopes"],
     [["--client", "--scopes", "chat,everything"], "everything"],
     [["--scopes", "chat"], "--client"],
@@ -235,7 +253,7 @@ test("a device that stands where others are too is invited with what it may do a
 
 test("taken back, or the device revoked, it is gone, and it outlives a restart till then", async () => {
   await daemon.stop();
-  daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {} });
+  daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, shutdownGraceMs: 100, docker: docker.runner, measure });
   expect((await call(server, "directAgent", { id: "ada" })).status).toBe(200);
   await api("allowTeam", { device: server.device.id, allow: false });
   expect((await call(server, "directAgent", { id: "ada" })).status).toBe(403);

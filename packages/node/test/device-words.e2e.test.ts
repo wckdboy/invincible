@@ -2,16 +2,18 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ActionView, clientIdentity, decodeInvite, fromB64u, newClientSecret, pairProof, type RouteName, routes, SCOPES, signRequest, type TeamRoom, type TeamSnapshot, type TeamTask, utf8 } from "@invincible/core";
+import { type ActionView, bodyFingerprint, ceilingThreads, clientIdentity, decodeInvite, fromB64u, newClientSecret, pairProof, REFERENCE_SINGLE, type RouteName, routes, SCOPES, signRequest, type TeamRoom, type TeamSnapshot, type TeamTask, utf8 } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import { CATALOG, SORT_GUIDE } from "@invincible/models";
 import type { Capabilities } from "../src/capabilities.ts";
+import type { Measure } from "../src/compute/service.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import { sseData } from "../src/inv/client.ts";
 import { SPOKEN_ROUTES } from "../src/spoken.ts";
 import { TeamStore } from "../src/team-store.ts";
 import { offeredIn } from "./offered.ts";
+import { fakeDocker } from "./fake-docker.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -21,7 +23,12 @@ import { freePort } from "./ports.ts";
  * stand-ins.
  */
 
-const caps: Capabilities = { os: "linux", arch: "x64", hostname: "words", cores: 4, cpu: "test", memoryGb: 8, hasBattery: false, gpu: [], docker: false, vm: { kvm: false, tools: [] }, tools: [], localModels: [], tailscale: null };
+const caps: Capabilities = { os: "linux", arch: "x64", hostname: "words", cores: 4, cpu: "test", memoryGb: 8, hasBattery: false, gpu: [], docker: true, vm: { kvm: false, tools: [] }, tools: ["docker"], localModels: [], tailscale: null, sandbox: { image: true, networks: true } };
+const docker = fakeDocker();
+const measure: Measure = async (reason, body, limit) => {
+  const threads = ceilingThreads(body, limit);
+  return { at: Date.now(), tookMs: 1, reason, body: bodyFingerprint(body, limit), cpu: { single: REFERENCE_SINGLE, multi: REFERENCE_SINGLE * threads, threads }, memoryGbps: 9.5 };
+};
 const root = mkdtempSync(join(tmpdir(), "inv-device-words-"));
 const home = new Home(join(root, "node"));
 const port = freePort();
@@ -82,9 +89,9 @@ async function admin<T = any>(name: RouteName, input?: unknown): Promise<T> {
   if (!response.ok) throw new Error(`${name}: ${response.status} ${body.error}`);
   return body;
 }
-async function pair(name: string, scopes?: string[]): Promise<Device> {
+async function pair(name: string, scopes?: string[], team = false): Promise<Device> {
   const keys = clientIdentity(newClientSecret());
-  const invite = decodeInvite((await admin<{ invite: string }>("createInvite", { kind: "client", ...(scopes ? { scopes } : {}) })).invite);
+  const invite = decodeInvite((await admin<{ invite: string }>("createInvite", { kind: "client", ...(scopes ? { scopes } : {}), ...(team ? { team } : {}) })).invite);
   const fields = { invite: invite.i, device: keys.id, name, kind: "client" as const };
   expect((await fetch(`http://127.0.0.1:${port}/link/pair/request`, { method: "POST", body: JSON.stringify({ ...fields, proof: pairProof(fromB64u(invite.s), fields) }) })).status).toBe(200);
   await admin("approvePairing", { invite: invite.i, device: keys.id });
@@ -141,7 +148,7 @@ beforeAll(async () => {
   const fleet = foundFleet(store, identity, { fleetName: "homelab", nodeName: "keep" });
   store.close();
   home.writeConfig({ v: 1, name: "keep", fleet, port, keystore, advertise: "127.0.0.1" });
-  daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, shutdownGraceMs: 100, fetch: github, lookIntervalMs: false });
+  daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, shutdownGraceMs: 100, fetch: github, lookIntervalMs: false, backups: false, archiveIntervalMs: false, ciWatchMs: false, pullWatchMs: false, docker: docker.runner, measure });
   await admin("setProvider", { id: "stand-in", kind: "openai", baseUrl: `http://127.0.0.1:${model.port}/v1` });
   for (const role of ["planner", "engineer"]) await admin("setRoster", { role, models: ["stand-in/m"] });
   await admin("setConnector", { id: "github", manifest: CATALOG.github!.manifest });
@@ -149,7 +156,7 @@ beforeAll(async () => {
   await admin("saveAgent", { id: "ada", name: "Ada", role: "engineer", repository: "https://github.com/lin-example/notes" });
   await admin("saveAgent", { id: "grace", name: "Grace", role: "engineer", repository: "https://github.com/lin-example/notes" });
   phone = await pair("phone");
-  server = await pair("the app's server", ["chat"]);
+  server = await pair("the app's server", [], true);
   await admin("allowTeam", { device: server.id, allow: true, answers: true });
 }, 30_000);
 afterAll(async () => {
@@ -174,7 +181,7 @@ describe("through a device others speak through", () => {
   test("what an agent does in its room waits for you", async () => {
     const { room } = await server.api<{ room: TeamRoom }>("directAgent", { id: "ada" });
     // (To the apps a room of its own, by its name; yours with her stays the one direct conversation.)
-    expect([room.name, room.direct, room.through, room.members]).toEqual(["Ada, through the app's server", false, server.id, ["ada"]]);
+    expect([room.name, room.direct, room.outside?.id, room.members]).toEqual(["Ada, through the app's server", false, server.id, ["ada"]]);
     expect((await server.api<{ room: TeamRoom }>("directAgent", { id: "ada" })).room.id).toBe(room.id);
     expect((await admin<TeamSnapshot>("team")).rooms.filter((one) => one.direct && one.members.join() === "ada")).toHaveLength(1);
     expect((await phone.call("saveTeamRoom", { id: room.id, name: room.name, members: ["ada", "grace"] })).status).toBe(409);
@@ -299,8 +306,7 @@ describe("through a device others speak through", () => {
   }, 30_000);
 
   test("another such device writes in none of its chats and rooms, or has them", async () => {
-    const other = await pair("another server", ["chat"]);
-    await admin("allowTeam", { device: other.id, allow: true });
+    const other = await pair("another server", [], true);
     const theirs = await chat(server, "Good evening");
     const { room } = await server.api<{ room: TeamRoom }>("directAgent", { id: "ada" });
     expect([(await other.call("chat", { messages: [{ role: "user", content: "Mine now" }], conversation: theirs })).status, (await other.call("postTeamMessage", { room: room.id, text: "Mine now" })).status]).toEqual([404, 404]);
@@ -313,7 +319,7 @@ describe("through a device others speak through", () => {
     const { task } = await phone.api<{ task: TeamTask }>("giveTeamTask", { goal: "Sort mine, quietly", agent: "ada" });
     const team = await server.api<TeamSnapshot>("team");
     expect([team.agents.map((agent) => agent.id), team.agents.every((agent) => agent.instructions === "" && agent.memory === "")]).toEqual([["ada", "grace"], true]);
-    expect([team.rooms.filter((one) => one.through !== server.id), team.tasks.filter((one) => one.through !== server.id)]).toEqual([[], []]);
+    expect([team.rooms.filter((one) => one.outside?.id !== server.id), team.tasks.filter((one) => one.through !== server.id)]).toEqual([[], []]);
     const list = (await server.api<{ conversations: { id: string; through?: string }[] }>("conversations")).conversations;
     expect([list.length > 0, list.filter((one) => one.through !== server.id)]).toEqual([true, []]);
     const { unread } = await server.api<{ unread: { id: string }[] }>("turns");
@@ -331,20 +337,29 @@ describe("through a device others speak through", () => {
   });
 
   test("it may call what is listed and nothing else, whatever scopes it was given beside", async () => {
-    await admin("setDeviceScopes", { device: server.id, scopes: SCOPES.filter((scope) => scope !== "fleet:admin") });
+    // (This node gives it none; another of yours might, and its log comes here.)
+    expect((await fetch(`http://127.0.0.1:${port}${routes.setDeviceScopes.path}`, { method: "POST", headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" }, body: JSON.stringify({ device: server.id, scopes: ["chat"] }) })).status).toBe(409);
+    daemon.store.emit(daemon.identity, "device.scoped", { device: server.id, scopes: [...SCOPES] });
     const open = (Object.keys(routes) as RouteName[]).filter((name) => routes[name].path.startsWith("/api/"));
     const may: string[] = [];
     for (const name of open) {
       const response = await server.call(name, {});
       const body = response.headers.get("content-type")?.includes("json") ? ((await response.json()) as { error?: string }) : (await response.body?.cancel(), {});
-      if (response.status !== 403 || !/others speak through this device|requires scope fleet:admin/.test(body.error ?? "")) may.push(name);
+      if (response.status !== 403 || !/others speak through this device/.test(body.error ?? "")) may.push(name);
     }
     expect(may.sort()).toEqual([...SPOKEN_ROUTES].sort());
-    await admin("setDeviceScopes", { device: server.id, scopes: ["chat"] });
-    // Taken back, it is still what it was: the rooms and chats of its own are what it reaches, and team's routes are gone.
+    // Taken back, it is still what it was, and nothing is open to it: its scopes open no more here than they did.
     await admin("allowTeam", { device: server.id, allow: false });
-    expect([(await server.call("directAgent", { id: "ada" })).status, (await server.call("draftLoop", {})).status]).toEqual([403, 403]);
-    expect((await server.api<{ conversations: { through?: string }[] }>("conversations")).conversations.filter((one) => one.through !== server.id)).toEqual([]);
+    const still: string[] = [];
+    for (const name of open) {
+      const response = await server.call(name, {});
+      await response.body?.cancel();
+      if (response.status !== 403) still.push(name);
+    }
+    expect(still).toEqual(["whoami"]);
+    // (Nor is it let talk again while it holds one.)
+    await expect(admin("allowTeam", { device: server.id, allow: true })).rejects.toThrow("409");
+    daemon.store.emit(daemon.identity, "device.scoped", { device: server.id, scopes: [] });
     await admin("allowTeam", { device: server.id, allow: true, answers: true });
   }, 60_000);
 
@@ -356,7 +371,7 @@ describe("through a device others speak through", () => {
     const mine = (await phone.api<{ task: TeamTask }>("giveTeamTask", { goal: "Sort mine", agent: "ada" })).task;
     expect([given.through, byArm.task.through, mine.through]).toEqual([server.id, "arm:threads", undefined]);
     const rooms = new Map((await admin<TeamSnapshot>("team")).rooms.map((one) => [one.id, one]));
-    expect([rooms.get(given.room)!.through, rooms.get(byArm.task.room)!.name, rooms.get(mine.room)!.through]).toEqual([server.id, "Grace, through the agent threads", undefined]);
+    expect([rooms.get(given.room)!.outside?.id, rooms.get(byArm.task.room)!.name, rooms.get(mine.room)!.outside?.id]).toEqual([server.id, "Grace, through the agent threads", undefined]);
     for (const task of [given, byArm.task, mine]) await admin("controlTeam", { action: "stop", task: task.id }).catch(() => {});
     const again = (await phone.api<{ task: TeamTask }>("createTeamTask", { room: given.room, assignee: "ada", title: "Again", goal: "Sort the notes", again: given.id })).task;
     expect(again.through).toBe(server.id);
@@ -367,7 +382,7 @@ describe("through a device others speak through", () => {
     const theirs = await chat(server, "When I say now, open the issue Kappa");
     const { room } = await server.api<{ room: TeamRoom }>("directAgent", { id: "ada" });
     await daemon.stop();
-    daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, shutdownGraceMs: 100, fetch: github, lookIntervalMs: false });
+    daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, shutdownGraceMs: 100, fetch: github, lookIntervalMs: false, backups: false, archiveIntervalMs: false, ciWatchMs: false, pullWatchMs: false, docker: docker.runner, measure });
     await post(phone, room.id, "Please open the issue Lambda");
     await until(() => action("Lambda"));
     await settled();
@@ -397,14 +412,14 @@ describe("what your agents use in an answer there is your word, and off until yo
     expect((await server.api<{ scopes: string[]; answers?: true }>("whoami")).answers).toBeUndefined();
   }, 30_000);
 
-  test("given, your agent has its memory and connections as itself: what it keeps is an agent's, and what would leave waits", async () => {
+  test("given, your agent has its memory and connections as itself: what it keeps is nobody's you trust, and what would leave waits", async () => {
     await answers(true);
     await chat(server, "marknow: what colour is the owner's door?");
     expect(sent.get("marknow")).toContain("door is blue");
     expect(["recall", "remember", "connector_call", "sandbox_exec"].filter((tool) => !offered.get("marknow")!.includes(tool))).toEqual([]);
     expect(offered.get("marknow")!.filter((tool) => /^team|^about_you|^mac$|^computer$|^outside/.test(tool))).toEqual([]);
     await chat(server, "Please keep the note Omega");
-    expect((await admin<{ memories: { text: string; trust: string }[] }>("recall", { q: "note Omega" })).memories.filter((one) => one.text.includes("Omega")).map((one) => one.trust)).toEqual(["agent"]);
+    expect((await admin<{ memories: { text: string; trust: string }[] }>("recall", { q: "note Omega" })).memories.filter((one) => one.text.includes("Omega")).map((one) => one.trust)).toEqual(["untrusted"]);
     await chat(server, "Please open the issue Mu");
     expect([(await until(() => action("Mu"))).state, opened]).toEqual(["waiting", []]);
     const { room } = await server.api<{ room: TeamRoom }>("directAgent", { id: "grace" });
@@ -418,7 +433,7 @@ describe("what your agents use in an answer there is your word, and off until yo
     for (const [name, input] of [["recall", { q: "door" }], ["remember", { text: "x" }], ["callConnector", { connector: "github", tool: "issue.create", args: { owner: "lin-example", repo: "notes", title: "Nu" }, why: "x" }], ["archiveSearch", { query: "door" }], ["createSandbox", {}], ["live", undefined], ["actions", undefined]] as const) {
       expect([name, (await server.call(name, input)).status]).toEqual([name, 403]);
     }
-    expect(await server.api<{ scopes: string[]; answers?: true }>("whoami")).toMatchObject({ scopes: ["chat", "team"], answers: true });
+    expect(await server.api<{ scopes: string[]; answers?: true }>("whoami")).toMatchObject({ scopes: ["team"], answers: true });
     expect((await admin<{ devices: { id: string; answers?: true }[] }>("fleet")).devices.filter((one) => one.answers).map((one) => one.id)).toEqual([server.id]);
     expect(opened).toEqual([]);
   }, 30_000);
@@ -429,13 +444,13 @@ describe("what your agents use in an answer there is your word, and off until yo
       const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
       return [await proc.exited, (out + err).trim()];
     };
-    const other = await pair("a kitchen server", ["chat"]);
+    const other = await pair("a kitchen server", []);
     expect(await run("grant", other.id, "answers")).toEqual([1, `invincible: what your agents use in an answer there goes with team: invincible grant ${other.id} team answers`]);
-    expect(await run("grant", other.id, "team", "answers")).toEqual([0, "a kitchen server may now: chat, team; what your agents answer there uses their memory, connections and computers"]);
-    expect(await run("grant", other.id, "team")).toEqual([0, "a kitchen server may now: chat, team; what your agents answer there uses their memory, connections and computers"]);
-    expect(await run("ungrant", other.id, "answers")).toEqual([0, "a kitchen server may now: chat, team"]);
-    expect(await run("grant", other.id, "answers")).toEqual([0, "a kitchen server may now: chat, team; what your agents answer there uses their memory, connections and computers"]);
-    expect(await run("ungrant", other.id, "team")).toEqual([0, "a kitchen server may now: chat"]);
+    expect(await run("grant", other.id, "team", "answers")).toEqual([0, "a kitchen server may now: team; what your agents answer there uses their memory, connections and computers"]);
+    expect(await run("grant", other.id, "team")).toEqual([0, "a kitchen server may now: team; what your agents answer there uses their memory, connections and computers"]);
+    expect(await run("ungrant", other.id, "answers")).toEqual([0, "a kitchen server may now: team"]);
+    expect(await run("grant", other.id, "answers")).toEqual([0, "a kitchen server may now: team; what your agents answer there uses their memory, connections and computers"]);
+    expect(await run("ungrant", other.id, "team")).toEqual([0, "a kitchen server may now: nothing"]);
   }, 30_000);
 
   test("it is given to such a device alone, by you, and taken back with team or by itself", async () => {
@@ -498,8 +513,7 @@ describe("what waits for you, it hears by its ids alone", () => {
     expect((await server.call("waits")).status).toBe(403);
     await admin("allowTeam", { device: server.id, allow: true, answers: true });
     expect((await (await pair("a plain one", ["chat", "mind:read"])).call("waits")).status).toBe(403);
-    const gone = await pair("a lost one", ["chat"]);
-    await admin("allowTeam", { device: gone.id, allow: true });
+    const gone = await pair("a lost one", [], true);
     const theirs = await listening(gone);
     await until(() => theirs.said.length === 1);
     await admin("revokeDevice", { device: gone.id });
@@ -564,11 +578,11 @@ describe("a quick model that answers first is bound there as the strong one is",
     expect(opened).toEqual([]);
   }, 30_000);
 
-  test("what it keeps there is an agent's, kept once and said by the node; without your word it is offered nothing to keep it with", async () => {
+  test("what it keeps there is nobody's you trust, kept once and said by the node; without your word it is offered nothing to keep it with", async () => {
     sorting = "DO";
     await chat(server, "Please keep the note Sigma, markquick");
     const notes = (await admin<{ memories: { text: string; trust: string }[] }>("recall", { q: "note Sigma" })).memories.filter((one) => one.text.includes("Sigma"));
-    expect(notes.map((one) => one.trust)).toEqual(["agent"]);
+    expect(notes.map((one) => one.trust)).toEqual(["untrusted"]);
     expect(calls[0]).toBe("quick");
     expect(offered.get("markquick")!.filter((tool) => /^team|^about_you$|^mac$|^computer$|^outside/.test(tool))).toEqual([]);
     await admin("allowTeam", { device: server.id, allow: true, answers: false });
@@ -613,10 +627,10 @@ describe("what an app asked for from outside (over A2A, or MCP) is no word of yo
   test("an app's conversation is the app's, whoever it goes on with: what it may reach, and no more for a mark beside it", async () => {
     const store = new TeamStore(join(home.dir, "team.db"));
     try {
-      const its = store.direct("ada", undefined, { id: server.id, name: "the app's server" });
+      const its = store.direct("ada", undefined, { of: "device", id: server.id, name: "the app's server" });
       const both = store.createTask({ room: its.id, assignee: "ada", title: "Both", goal: "The app asked, in that room.", budgetUsd: 1 }, { words: { of: "app", app: { id: "g_fake", name: "Harbour" } } });
       expect([both.app?.name, both.through, both.status]).toEqual(["Harbour", server.id, "proposed"]);
-      expect([store.appOfChain(both.chainId)?.name, store.throughOfChain(both.chainId)]).toEqual(["Harbour", server.id]);
+      expect([store.outsideOfChain(both.chainId), store.wentThrough({ chainId: both.chainId })]).toEqual([{ of: "app", id: "g_fake", name: "Harbour", answered: false }, server.id]);
       store.finish(both.id, "stopped", "Done with.");
     } finally {
       store.close();

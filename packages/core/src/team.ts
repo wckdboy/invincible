@@ -20,7 +20,9 @@ export { INTERVENTIONS, type InterventionKind, interventionWords, type NorthStar
  * conversation with it. Neither is ever a worker's handle (nor is "system"). */
 export const TEAM_OWNER = "owner";
 export const TEAM_PRIMARY = "primary";
-export const AgentId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/, "a lowercase name of at most 32 letters, digits or hyphens").refine((id) => id !== TEAM_OWNER && id !== "system" && id !== TEAM_PRIMARY, "that name is reserved");
+/** Who speaks in a room with words that are not yours, nor any agent's: what came through a device others speak through (outsideWords). */
+export const TEAM_OUTSIDE = "outside";
+export const AgentId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/, "a lowercase name of at most 32 letters, digits or hyphens").refine((id) => id !== TEAM_OWNER && id !== "system" && id !== TEAM_PRIMARY && id !== TEAM_OUTSIDE, "that name is reserved");
 export const TeamRoomId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
 export const TeamTaskId = z.string().regex(/^task-[a-z0-9_-]{12}$/);
 /** An outcome the primary owns (PLAN #43): its id is its room's too. */
@@ -468,8 +470,8 @@ export interface TeamRoom {
   paused: boolean;
   createdAt: number;
   updatedAt: number;
-  /** Whose words come in here: a device of yours others speak through (TEAM_SCOPE), or an agent you connected, by its id. Absent: yours. */
-  through?: string;
+  /** Whose words come in here, where they are not yours (outsideWords): a conversation of those words' own. Absent: yours. */
+  outside?: OutsideRoom;
 }
 
 export interface TeamMessage {
@@ -654,7 +656,7 @@ export interface TeamTask {
   proposedBy?: string;
   /** The connected app whose words it began with, its own ask or any that followed from one (TeamTaskApp); absent: none's. */
   app?: TeamTaskApp;
-  /** The device others speak through, or the agent you connected, whose words it is made of (TEAM_SCOPE), by its id. Absent: none's. */
+  /** The device others speak through, or the agent you connected, whose words it is made of (TEAM_SCOPE), by its id (outsideWords). Absent: none's. */
   through?: string;
   /** When the work it gives again or fixes was first made; absent: it is neither. */
   since?: number;
@@ -759,6 +761,37 @@ export interface TeamTaskApp {
   /** When you first took it up having ended before it ever began, as you declined it (absent: you didn't): its charge counts on the day it runs. */
   resumed?: number;
 }
+
+/**
+ * Whose words something is made of, where they are not the owner's own: a connected app's (by its grant), or what came
+ * through a device others speak through, or an agent the owner connected, with `team` (TEAM_SCOPE; by its id, `arm:<label>`
+ * for an agent). One notion, carried by a chat, a room, a conversation's chain, a task, a call and a note: whatever is held
+ * back from such words (an agent's own approval, an order, the owner's notes, a note an agent keeps, a command in its VM) is
+ * held back by this and by neither kind alone. The test (node's outside-notion.test.ts) lists each place that reads one kind.
+ */
+export type OutsideWords = { of: "app"; id: string; name: string; answered: boolean } | { of: "device"; id: string };
+/** What a record says of it: its app's, or whose it came through. */
+export interface MadeOfWords {
+  app?: Pick<TeamTaskApp, "id" | "name" | "answered"> | null;
+  through?: string | null;
+}
+export function outsideWords(made: MadeOfWords | null | undefined): OutsideWords | null {
+  if (!made) return null;
+  if (made.app) return { of: "app", id: made.app.id, name: made.app.name, answered: made.app.answered === true };
+  return made.through ? { of: "device", id: made.through } : null;
+}
+/** Whether what is said in answer to them goes back to whoever spoke them: to a device, always; to an app, where its task says so (TeamTaskApp.answered). */
+export const goesBack = (words: OutsideWords): boolean => words.of === "device" || words.answered;
+/** A room of such words' own: whose, and their name as it is said. */
+export interface OutsideRoom {
+  of: "app" | "device";
+  id: string;
+  name: string;
+}
+/** Whose words come into a room, as a record of work there says it. */
+export const madeOfRoom = ({ outside }: Pick<TeamRoom, "outside">): MadeOfWords => (!outside ? {} : outside.of === "app" ? { app: outside } : { through: outside.id });
+/** The same words, of one conversation and another (null: the owner's own). */
+export const outsideMark = (words: Pick<OutsideRoom, "of" | "id"> | null | undefined): string | null => (words ? `${words.of}:${words.id}` : null);
 
 /**
  * A pull request a task fixes (PLAN #29, the node's ci-back.ts): its checks failed on `head`, so the agent whose work it
@@ -925,7 +958,10 @@ export interface TeamOverview {
   room?: Pick<TeamRoom, "id" | "name" | "members" | "direct" | "paused"> & {
     messages: Pick<TeamMessage, "speaker" | "speakerName" | "text" | "createdAt">[];
     /** `app`: a connected app's words, its title among them, and whether you approved it. */
-    tasks: (Pick<TeamTask, "id" | "title" | "assignee" | "status" | "verified"> & { app?: { name: string; approved: boolean } })[];
+    /** Whose words come in there, where they aren't the owner's (TeamRoom.outside): their name. */
+    outside?: string;
+    /** `through`: in words that came through a device others speak through, or from a connected agent. */
+    tasks: (Pick<TeamTask, "id" | "title" | "assignee" | "status" | "verified"> & { app?: { name: string; approved: boolean }; through?: true })[];
   };
   /** How many more workers it may make: on this node in all, and today. */
   spare: { workers: number; today: number };

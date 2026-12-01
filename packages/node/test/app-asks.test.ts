@@ -226,7 +226,7 @@ describe("the app follows its work", () => {
     const heard: unknown[] = [];
     const { service } = setup({
       executeTask: async (_agent, _task, context) => { context.send({ agent: "lin" }, "@lin: a word."); return { verified: true, output: "ok" }; },
-      respond: async (agent, _room, _history, context) => { heard.push([agent.id, context.app ?? null]); return ""; },
+      respond: async (agent, _room, _history, context) => { heard.push([agent.id, context.outside ?? null]); return ""; },
     });
     const asked = service.proposeTask({ room: "workshop", assignee: "ada", title: "Tidy", goal: "An app's words.", budgetUsd: 0.5 }, { words: { of: "app", app: NAMED } });
     service.control({ task: asked.id, action: "approve", app: NAMED.id });

@@ -120,10 +120,16 @@ import { currentToolCall, type ToolCallScope } from "./tool-calls.ts";
 
 /**
  * Who calls: you, or an agent; `yours` is an agent's call made on your word (you tapped Ship it), which you approve, never it.
- * `through`: the words it acts on came through a device others speak through (or an agent you connected), by its name:
- * neither its own approval nor an order of yours answers it.
+ * `through`: the words it acts on aren't yours (core's outsideWords): whose they are, as it is said. A connected app's own
+ * call says so by its caller.
  */
 export type Caller = { kind: "owner"; device: string } | { kind: "agent"; by: string; run?: string; yours?: true; through?: string };
+/**
+ * Whether a call is made in words that aren't yours: a connected app's, or those it says they came through. Neither its
+ * caller's own approval nor an order of yours answers it (an app's, only one that names it); all it does but read waits for
+ * you; and it reaches no server you run from a package, and is asked nothing in the middle of it.
+ */
+const inOutsideWords = (caller: Caller): boolean => caller.kind === "agent" && (caller.through !== undefined || appOfCaller(caller.by) !== null);
 
 export type CallOutcome =
   | { status: "done"; class: string; target: string; result: ConnectorResult; order?: { id: string; label: string }; own?: string; commits?: string[]; action?: string; private?: true }
@@ -513,7 +519,7 @@ export class ConnectorService {
    */
   private async ownAnswer(manifest: ConnectorManifest, name: string, cls: ConnectorRequest["class"], args: Record<string, ArgValue>, caller: Extract<Caller, { kind: "agent" }>): Promise<{ why: string; call: OwnCall; facts: GitHubFacts } | null> {
     const tool = Object.hasOwn(manifest.tools, name) ? manifest.tools[name] : undefined;
-    if (!tool || isMcpTool(tool) || !isHis(caller.by) || caller.yours || caller.through !== undefined) return null;
+    if (!tool || isMcpTool(tool) || !isHis(caller.by) || caller.yours || inOutsideWords(caller)) return null;
     const pushes = tool.native === "github.ship" || tool.native === "github.ship.update";
     const shipment = pushes && typeof args.artifact === "string" ? (this.o.shipment?.(args.artifact) ?? null) : null;
     // A merge lands every push this node sent onto the pull request's branch: their files, from their kept shipments.
@@ -599,9 +605,9 @@ export class ConnectorService {
     return manifest;
   }
 
-  /** An MCP server shipped as a package is no connected app's, whatever its tools' classes: neither called nor read. */
-  private notAnApps(manifest: ConnectorManifest, by: string | undefined): void {
-    if (manifest.package && by !== undefined && appOfCaller(by) !== null) throw new ConnectorCallError(403, APP_NOT_PACKAGES);
+  /** An MCP server shipped as a package is no connected app's, nor any words' that aren't yours, whatever its tools' classes: neither called nor read. */
+  private notTheirs(manifest: ConnectorManifest, caller: Caller): void {
+    if (manifest.package && inOutsideWords(caller)) throw new ConnectorCallError(403, caller.kind !== "agent" || caller.through === undefined ? APP_NOT_PACKAGES : `The words came through ${caller.through}: the MCP servers you run from packages are never theirs to use.`);
   }
 
   /** Whether a connector's answers are your private data (PRIVATE_CONNECTORS, or its manifest says so), installed or not. */
@@ -636,6 +642,24 @@ export class ConnectorService {
     };
   }
 
+  /**
+   * Whose words a piece of work that a call ships, pushes or merges was asked in, where they aren't yours: the call is made in
+   * them whoever makes it (its agent by its own connector_call, the primary, another agent), but on your word. Unset: none's.
+   */
+  wordsOfWork(of: (native: string, args: Record<string, unknown>) => string | undefined): () => void {
+    this.workWords = of;
+    return () => {
+      if (this.workWords === of) this.workWords = null;
+    };
+  }
+  private workWords: ((native: string, args: Record<string, unknown>) => string | undefined) | null = null;
+  private inItsWords(manifest: ConnectorManifest, input: { tool: string; args?: Record<string, ArgValue> }, caller: Caller): Caller {
+    if (caller.kind !== "agent" || caller.yours || caller.through !== undefined) return caller;
+    const tool = Object.hasOwn(manifest.tools, input.tool) ? manifest.tools[input.tool] : undefined;
+    const through = tool && !isMcpTool(tool) && tool.native ? this.workWords?.(tool.native, input.args ?? {}) : undefined;
+    return through === undefined ? caller : { ...caller, through };
+  }
+
   /** A call of a connector's tool (callNow); a ship of a task's work through the node's gate first (gateShips). */
   async call(input: { connector: string; tool: string; args?: Record<string, ArgValue>; why?: string }, caller: Caller): Promise<CallOutcome> {
     // (Read and held before anything awaits: a second ship of the task, in that time, finds this one.)
@@ -651,13 +675,14 @@ export class ConnectorService {
     }
   }
 
-  private async callNow(input: { connector: string; tool: string; args?: Record<string, ArgValue>; why?: string }, caller: Caller): Promise<CallOutcome> {
+  private async callNow(input: { connector: string; tool: string; args?: Record<string, ArgValue>; why?: string }, asked: Caller): Promise<CallOutcome> {
     const manifest = this.manifest(input.connector);
+    const caller = this.inItsWords(manifest, input, asked);
     // One that's the primary's alone (mail): it, you, your loops and runs, and the agents you allowed; any other asks first.
     if (caller.kind === "agent" && !mayCall(manifest.access, caller.by)) {
       throw new ConnectorCallError(403, `${manifest.label} is your agent's alone: ask the owner to let you use it (connector_request), and use it once they do`);
     }
-    this.notAnApps(manifest, caller.kind === "agent" ? caller.by : undefined);
+    this.notTheirs(manifest, caller);
     const args = ConnectorArgs.parse(input.args ?? {});
     // Arguments leave this machine (and approvals replicate in plaintext): no keys in them, however deep. The service's
     // own ids aren't keys (a Drive file's, an Outlook message's), where the catalog says what they look like.
@@ -677,8 +702,9 @@ export class ConnectorService {
     const decision = decide({ class: request.class, resource, target: request.target, ...(run ? { run } : {}) });
     if (decision.verdict === "deny") throw new ConnectorCallError(403, decision.reason);
 
-    // A connected app's call waits for you unless it only reads: what your policy lets an agent create or change, it asks.
-    const asks = decision.verdict === "ask" || (by !== undefined && appOfCaller(by) !== null && request.class !== "read");
+    // A call in words that aren't yours waits for you unless it only reads: what your policy lets an agent create or change, it asks.
+    const theirs = inOutsideWords(caller);
+    const asks = decision.verdict === "ask" || (theirs && request.class !== "read");
     if (asks && caller.kind === "agent") {
       const id = `a_${randomId(16)}`;
       const expires = this.now() + ACTION_TTL_MS;
@@ -732,15 +758,15 @@ export class ConnectorService {
         }
       }
       this.o.ledger({ class: request.class, resource, target: this.said(manifest.id, input.tool, request.target, by), verdict: "ask", reason: decision.reason, run, detail: `action ${id}, asked by ${caller.by}` });
-      // (A connected app isn't told of the call before it, which may be anyone's: its call waits for you whatever came before.)
-      return { status: "asked", action: id, class: request.class, target: request.target, expires, ...(before && !app ? { before } : {}) };
+      // (In words that aren't yours nothing is told of the call before it, which may be anyone's: it waits for you whatever came before.)
+      return { status: "asked", action: id, class: request.class, target: request.target, expires, ...(before && !theirs ? { before } : {}) };
     }
 
     const approved = decision.verdict === "ask"; // the owner asked: that is the approval
     // What a private connector answered stays in the answer that read it: its line says only how it went, and its size.
     const secret = this.secretCall(manifest.id, by);
     // (The one send a turn's stop may reach: an approved one, or one under an order, is sent once and left to finish.)
-    const result = await this.send(manifest, request, by, undefined, currentToolCall()).catch((error: unknown) => {
+    const result = await this.send(manifest, request, by, undefined, currentToolCall(), theirs).catch((error: unknown) => {
       if (error instanceof ConnectorCallError && error.lost) {
         this.o.ledger({
           class: request.class,
@@ -777,7 +803,7 @@ export class ConnectorService {
     if (caller.kind === "agent" && !mayCall(manifest.access, caller.by)) {
       throw new ConnectorCallError(403, `${manifest.label} is your agent's alone: ask the owner to let you use it (connector_request), and use it once they do`);
     }
-    this.notAnApps(manifest, caller.kind === "agent" ? caller.by : undefined);
+    this.notTheirs(manifest, caller);
     const tool = Object.hasOwn(manifest.tools, input.tool) ? manifest.tools[input.tool]! : null;
     if (!tool) throw new ConnectorCallError(404, `${manifest.id} has no tool "${input.tool}" (it has: ${Object.keys(manifest.tools).join(", ") || "none yet"})`);
     const held = isMcpTool(tool) ? tool.class : heldClass(manifest, tool);
@@ -931,7 +957,7 @@ export class ConnectorService {
    * it; or a native that stopped after one of its steps had. `by`: who called, where an agent did: a connected app's call
    * asks you nothing in the middle of it.
    */
-  private async send(manifest: ConnectorManifest, request: ConnectorRequest, by: string | undefined, context?: NativeContext, here?: ToolCallScope): Promise<ConnectorResult> {
+  private async send(manifest: ConnectorManifest, request: ConnectorRequest, by: string | undefined, context?: NativeContext, here?: ToolCallScope, theirs = by !== undefined && appOfCaller(by) !== null): Promise<ConnectorResult> {
     const steps: { done: boolean; lost: LostOutcome | null } = { done: false, lost: null };
     const answered = (result: ConnectorResult, at: string): ConnectorResult => {
       if (result.unknown) throw this.lostCall(manifest, { why: result.unknown, at, ...(result.mcp ? {} : { status: result.status }), ...(result.body.trim() ? { said: `It said: ${excerpt(result, 400)}` } : {}) });
@@ -978,11 +1004,11 @@ export class ConnectorService {
         const up = manifest.package ? this.packages(manifest, (packages) => packages.transport(manifest, request.remote)) : undefined;
         const over = up && (await unlessStopped(up, stop));
         if (stop?.aborted && up) return { ok: false, status: 200, contentType: "text/plain", body: `Stopped by you before ${manifest.label} answered.`, truncated: false, durationMs: 0, mcp: true };
-        // In a connected app's call a question never reaches you: nothing there shows whose call asks, so it is declined at
-        // once, and the app is told that it was.
+        // In a call in words that aren't yours a question never reaches you: nothing there shows whose call asks, so it is
+        // declined at once, and the caller is told that it was.
         let declined = false;
-        const elicit: Parameters<typeof callMcpTool>[0]["elicit"] = by !== undefined && appOfCaller(by) !== null ? async () => ((declined = true), { action: "decline" }) : ask ? (params, signal) => ask({ id: manifest.id, label: manifest.label, origin: manifest.origin }, params, signal) : undefined;
-        const said = await callMcpTool({ ...ctx, ...(over ?? {}), ...(elicit ? { elicit } : {}), ...(here && stop ? { signal: stop, progress: here.progress } : {}), ...(request.class === "read" && by !== undefined && appOfCaller(by) !== null ? { maxWaitMs: this.o.appReadMs ?? APP_READ_MS } : {}) }, manifest, request);
+        const elicit: Parameters<typeof callMcpTool>[0]["elicit"] = theirs ? async () => ((declined = true), { action: "decline" }) : ask ? (params, signal) => ask({ id: manifest.id, label: manifest.label, origin: manifest.origin }, params, signal) : undefined;
+        const said = await callMcpTool({ ...ctx, ...(over ?? {}), ...(elicit ? { elicit } : {}), ...(here && stop ? { signal: stop, progress: here.progress } : {}), ...(request.class === "read" && theirs ? { maxWaitMs: this.o.appReadMs ?? APP_READ_MS } : {}) }, manifest, request);
         // (A package's text answer that is JSON nested past the bound, whole or over its parts, is withheld: whatever shows it would
         // indent it. What came of the call is what its server said, its words withheld or not.)
         const result = answered(manifest.package && deepJson(said.body) ? { ...said, body: `(its answer is JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels: withheld)` } : said, request.target);

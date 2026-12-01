@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { APP_ASKS, bodyFingerprint, ceilingThreads, KERNEL, REFERENCE_SINGLE, type RouteName, routes, type TeamSnapshot, type TeamTask } from "@invincible/core";
+import { APP_ASKS, bodyFingerprint, ceilingThreads, clientIdentity, decodeInvite, fromB64u, KERNEL, newClientSecret, pairProof, REFERENCE_SINGLE, type RouteName, routes, signRequest, type TeamGivenView, type TeamSnapshot, type TeamTask, utf8 } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import { standInProgram } from "../../../bench/stand-in.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
@@ -246,4 +246,51 @@ test("each run of an app's answered task after its first is charged to the app's
   await api("controlTeam", { task: declined.id, action: "resume", app: GRANT.id });
   await until(async () => (await task(declined.id)).status === "done", 45_000, `${declined.id} done`);
   expect(await committed()).toBe(Math.round((before + 6) * 100) / 100);
+});
+
+// The independent check of 1 December 2026: such a task ran in its agent's own VM, whose lease carries your keys.
+test("a task that came through a device others speak through runs apart as an app's does, told nothing of yours, until your word gives it what is your agents'", async () => {
+  const keys = clientIdentity(newClientSecret());
+  const invite = decodeInvite((await api<{ invite: string }>("createInvite", { kind: "client", team: true })).invite);
+  const fields = { invite: invite.i, device: keys.id, name: "the app's server", kind: "client" as const };
+  expect((await fetch(`http://127.0.0.1:${port}/link/pair/request`, { method: "POST", body: JSON.stringify({ ...fields, proof: pairProof(fromB64u(invite.s), fields) }) })).status).toBe(200);
+  await api("approvePairing", { invite: invite.i, device: keys.id });
+  const its = async <T>(name: RouteName, input: object): Promise<T> => {
+    const route = routes[name];
+    const body = JSON.stringify(input);
+    const headers = await signRequest(keys.id, keys.sign, route.method, route.path, utf8(body), Date.now(), daemon.identity.id);
+    const response = await fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { ...headers, "content-type": "application/json" }, body });
+    const said = (await response.json()) as T & { error?: string };
+    if (!response.ok) throw new Error(`${name}: ${response.status} ${said.error}`);
+    return said;
+  };
+  await api("exposeToA2a", { agent: "ada", on: false });
+  const her = (await api<TeamSnapshot>("team")).agents.find((one) => one.id === "ada")!.workspace!.id;
+  const ada = `invincible-sbx-${her}`;
+  const wrote = (tag: string) => docker.execs.filter((e) => e.cmd.join(" ").includes(`write-${tag}`)).map((e) => e.container === ada);
+  const run = async (tag: string) => {
+    asked.length = 0;
+    const { task: given } = await its<{ task: TeamTask }>("giveTeamTask", { goal: `TASK_${tag}: run the ferry timetable's importer gannet.`, agent: "ada", budgetUsd: 2 });
+    await ended(given.id);
+    expect([tag, (await task(given.id)).status]).toEqual([tag, "done"]);
+    return given.id;
+  };
+  const apart = await run("APART");
+  expect([wrote("apart").length > 0, wrote("apart").includes(true)]).toEqual([true, false]);
+  const line = (await api<{ entries: { resource: string; detail?: string }[] }>("ledger")).entries.find((one) => one.resource === "sandbox.task-lease" && one.detail?.includes(apart))!.detail!;
+  expect([line.includes(`a task that came through a device others speak through ${apart}: a VM of its own beside`), line.includes("with no network but its models'")]).toEqual([true, true]);
+  expect([...new Set(asked.flatMap((body) => body.match(/PLANTED[a-z]+/g) ?? []))]).toEqual([]);
+  expect(asked.some((body) => body.includes("This came through a device of the owner's that others speak through"))).toBe(true);
+  // What it reads back is what its agent said.
+  const told = (await its<{ tasks: TeamGivenView[] }>("teamGiven", { task: apart })).tasks[0]!;
+  expect([told.error, told.output.startsWith("The file is written.")]).toEqual([null, true]);
+
+  await api("allowTeam", { device: keys.id, allow: true, answers: true });
+  await run("WORD");
+  expect([wrote("word").length > 0, wrote("word").includes(false)]).toEqual([true, false]);
+  expect(asked.some((body) => body.includes("PLANTEDmemory"))).toBe(true);
+  // Taken back, the next is apart again.
+  await api("allowTeam", { device: keys.id, allow: true, answers: false });
+  await run("AFTER");
+  expect([wrote("after").length > 0, wrote("after").includes(true)]).toEqual([true, false]);
 });

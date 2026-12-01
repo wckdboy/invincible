@@ -47,8 +47,8 @@ async function until<T>(what: () => T | Promise<T>): Promise<NonNullable<T>> {
 const env = (name: string) => ({ INVINCIBLE_CLI_HOME: join(root, name), INVINCIBLE_HOME: join(root, "no-node-here"), INVINCIBLE_KEYSTORE: "file", HOME: root, NO_COLOR: "1", PATH: process.env.PATH ?? "" });
 
 /** A machine paired with the node as a device of its own, with these scopes. */
-async function paired(name: string, scopes: string[]): Promise<string> {
-  const { invite } = await api<{ invite: string }>("createInvite", { kind: "client", scopes });
+async function paired(name: string, scopes: string[], team = false): Promise<string> {
+  const { invite } = await api<{ invite: string }>("createInvite", { kind: "client", scopes, ...(team ? { team } : {}) });
   const proc = Bun.spawn([process.execPath, MAIN, "pair", invite, "--name", name, "--json"], { env: env(name), stdout: "pipe", stderr: "pipe" });
   const pending = await until(async () => (await api<{ pairings: { invite: string; device: string; name: string }[] }>("pairings")).pairings.find((one) => one.name === name));
   await api("approvePairing", { invite: pending.invite, device: pending.device });
@@ -174,8 +174,7 @@ test("a server whose device may only chat passes on as much, and says that what 
 }, 30_000);
 
 test("one given team is told by its ids, with no scope to read what waits, and passes on the same", async () => {
-  const device = await paired("speaks", ["chat"]);
-  await api("allowTeam", { device, allow: true });
+  await paired("speaks", [], true);
   const speaks = relay("speaks");
   const ask = await read(await file("Heard"));
   await until(() => speaks.out.some((one) => one.waiting?.includes(ask.id)));

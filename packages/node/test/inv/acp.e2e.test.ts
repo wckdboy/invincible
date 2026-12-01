@@ -56,8 +56,8 @@ async function until(condition: () => unknown): Promise<void> {
 const env = (name: string) => ({ INVINCIBLE_CLI_HOME: join(root, name), INVINCIBLE_HOME: join(root, "no-node-here"), INVINCIBLE_KEYSTORE: "file", HOME: root, NO_COLOR: "1", PATH: process.env.PATH ?? "" });
 
 /** A device paired as its owner pairs one, with these scopes. */
-async function pair(name: string, scopes: string[]) {
-  const { invite } = await api<{ invite: string }>("createInvite", { kind: "client", scopes });
+async function pair(name: string, scopes: string[], team = false) {
+  const { invite } = await api<{ invite: string }>("createInvite", { kind: "client", scopes, ...(team ? { team } : {}) });
   const proc = Bun.spawn([process.execPath, MAIN, "pair", invite, "--name", name, "--json"], { env: env(name), stdout: "pipe", stderr: "pipe" });
   let pending: { invite: string; device: string } | undefined;
   await until(async () => (pending = (await api<{ pairings: { invite: string; device: string; name: string }[] }>("pairings")).pairings.find((one) => one.name === name)) !== undefined);
@@ -185,17 +185,17 @@ test("what it asks is shown whole and waits in Needs you: nothing is asked of th
 
 test("an agent of yours answers a thread of its own: its conversation through this device, apart from yours, taken up again after the app has", async () => {
   await api("saveAgent", { id: "ada", name: "Ada", instructions: "Keeps the importer.", role: "planner" });
-  const cli = CliHome.resolve(env("desk"));
-  const device = cli.pairing()!.device;
   const before = acp("desk");
   await before.start();
   expect((await before.ask("session/new", { cwd: root, mcpServers: [] })).result.configOptions[0].options).toHaveLength(1);
   expect(await before.end()).toBe(0);
 
-  await api("allowTeam", { device, allow: true });
-  const listed = Bun.spawn([process.execPath, MAIN, "who", "--json"], { env: env("desk"), stdout: "pipe" });
+  // A device others speak through: it holds nothing else.
+  await pair("server", [], true);
+  const device = CliHome.resolve(env("server")).pairing()!.device;
+  const listed = Bun.spawn([process.execPath, MAIN, "who", "--json"], { env: env("server"), stdout: "pipe" });
   expect(JSON.parse(await new Response(listed.stdout).text()).who.map((one: { id: string }) => one.id)).toEqual(["primary", "ada"]);
-  const app = acp("desk");
+  const app = acp("server");
   await app.start();
   const { sessionId } = (await app.ask("session/new", { cwd: root, mcpServers: [] })).result;
   expect((await app.ask("session/set_config_option", { sessionId, configId: "who", value: "ada" })).result.configOptions[0].currentValue).toBe("ada");
@@ -203,15 +203,15 @@ test("an agent of yours answers a thread of its own: its conversation through th
   expect(app.said().length).toBeGreaterThan(0);
   expect(await app.end()).toBe(0);
 
-  const again = acp("desk");
+  const again = acp("server");
   await again.start();
   expect((await again.ask("session/resume", { sessionId, cwd: root, mcpServers: [] })).error).toBeUndefined();
   expect((await again.ask("session/set_config_option", { sessionId, configId: "who", value: "ada" })).error).toBeUndefined();
   expect((await again.prompt(sessionId, "And the notes?")).result).toEqual({ stopReason: "end_turn" });
   expect(await again.end()).toBe(0);
-  const rooms = (await api<{ rooms: { id: string; name: string; through?: string }[] }>("team")).rooms;
-  expect(rooms.map((room) => [room.name, room.through])).toEqual([["Ada, through desk", device]]);
+  const rooms = (await api<{ rooms: { id: string; name: string; outside?: { id: string } }[] }>("team")).rooms;
+  expect(rooms.map((room) => [room.name, room.outside?.id])).toEqual([["Ada, through server", device]]);
   const view = await api<{ messages: { speaker: string; text: string }[] }>("teamRoom", { id: rooms[0]!.id });
-  expect(view.messages.map((m) => m.speaker)).toEqual(["owner", "ada", "owner", "ada"]);
+  expect(view.messages.map((m) => m.speaker)).toEqual(["outside", "ada", "outside", "ada"]);
   expect(view.messages[1]!.text).toBe(app.said());
 }, 30_000);

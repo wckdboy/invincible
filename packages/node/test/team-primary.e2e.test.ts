@@ -694,7 +694,7 @@ test("work whose words came through a device others speak through is not its own
   const artifact = (await daemon.artifacts.save(collector, { sandbox: "0123456780", label: "through" })).artifact!.id;
   let work: string;
   try {
-    const room = team.direct("noa", undefined, { id: "c_fake", name: "an app's server" });
+    const room = team.direct("noa", undefined, { of: "device", id: "c_fake", name: "an app's server" });
     const task = team.createTask({ room: room.id, assignee: "noa", title: "Round SI units", goal: "Round them." }, { words: { of: "primary", after: null } });
     team.finish(task.id, "done", null, { verified: true, output: "Rounded.\n\nReview: PASS", changes: { artifact, files: 1, base: BASE } });
     work = task.id;
@@ -704,13 +704,30 @@ test("work whose words came through a device others speak through is not its own
   await api("teamMerge", { repository: "amiriteorg/shipyard", on: true });
   const actionOf = async (tool: string) => (await api<{ actions: ActionView[] }>("actions")).actions.find((a) => a.tool === tool && (a.args.artifact === artifact || a.state === "waiting"))!;
   const before = toGitHub.length;
+  // Sent by a connector's own call, whoever makes it, it is the same work. (The probe I of the check of 1 December 2026.)
+  const branch = `invincible/round-si-units-${work.slice(-8)}`;
+  const sent = async (tool: string, args: object) => {
+    script = [callTool("connector_call", { connector: "github", tool, args, why: "You asked." }), say("It waits for you.")];
+    await ask("Send Noa's rounding work.");
+    const one = await actionOf(tool);
+    expect([tool, one.state, one.self, one.why, toGitHub.slice(before).filter((r) => !r.startsWith("GET "))]).toEqual([tool, "waiting", false, expect.stringContaining("The words came through a device of yours."), []]);
+    await api("decideAction", { id: one.id, approve: false });
+  };
+  await sent("ship", { owner: "amiriteorg", repo: "shipyard", artifact, branch, title: "Round SI units", body: "Rounded." });
   script = [callTool("team_ship", { task: work }), say("It waits for you.")];
   await ask("Ship Noa's rounding work.");
-  const ship = await actionOf("ship");
+  const ship = (await api<{ actions: ActionView[] }>("actions")).actions.find((a) => a.tool === "ship" && a.args.artifact === artifact && a.state === "waiting")!;
   expect([ship.state, ship.self, ship.why]).toEqual(["waiting", false, expect.stringContaining("The words came through a device of yours.")]);
   expect(toGitHub.slice(before).filter((r) => !r.startsWith("GET "))).toEqual([]);
   await api("decideAction", { id: ship.id, approve: true });
   for (let n = 0; n < 400 && !(await api<TeamSnapshot>("team")).tasks.find((t) => t.id === work)!.shipped; n++) await Bun.sleep(5);
+  const shipped = (await api<TeamSnapshot>("team")).tasks.find((t) => t.id === work)!.shipped!;
+  const head = /\bcommit ([0-9a-f]{40})/.exec((await api<{ actions: ActionView[] }>("actions")).actions.find((a) => a.id === ship.id)!.receipt ?? "")![1]!;
+  script = [callTool("connector_call", { connector: "github", tool: "merge", args: { owner: "amiriteorg", repo: "shipyard", number: shipped.pr, sha: head }, why: "You asked." }), say("It waits for you.")];
+  await ask("Merge Noa's rounding work.");
+  const called = await actionOf("merge");
+  expect([called.state, called.self, called.why]).toEqual(["waiting", false, expect.stringContaining("The words came through a device of yours.")]);
+  await api("decideAction", { id: called.id, approve: false });
   script = [callTool("team_merge", { task: work }), say("The merge waits for you.")];
   await ask("Merge Noa's rounding work.");
   const merge = await actionOf("merge");

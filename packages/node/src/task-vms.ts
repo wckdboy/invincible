@@ -16,8 +16,9 @@ import type { SandboxHost } from "@invincible/sandbox";
  * the task's tree through this host as the round begins, and goes when the next round begins, or with the task, as the
  * task's VM does.
  *
- * A connected app's task (docs/CONNECTED-APPS.md) is run the same way, for the same reason: its agent's own VM keeps what
- * it wrote there into the agent's next task, which holds your keys.
+ * A connected app's task (docs/CONNECTED-APPS.md) is run the same way, as is one that came through a device others speak
+ * through, for the same reason: its agent's own VM keeps what it wrote there into the agent's next task, which holds your
+ * keys.
  */
 
 /** How long after a removal that failed it is tried again, at first; each one that fails waits twice as long, up to RETRY_MAX_MS. */
@@ -61,6 +62,8 @@ export interface TaskVmAsk {
   task: string;
   /** A connected app's task; left out, another node's. */
   app?: true;
+  /** A task that came through a device others speak through, or from an agent you connected. */
+  device?: true;
   /** On no network but its models' gateway's, whatever its agent's is (an app's answered task). */
   offline?: true;
   providers: readonly string[];
@@ -126,7 +129,7 @@ export class TaskVms {
     for (const [id, run] of [...this.lingering]) await this.remove(host, id, run);
     const run = `handed.${ask.task}`;
     // (Its work's own signal: a task that ends while its VM waits for room has none made.)
-    const vm = (await host.createTaskVm({ task: ask.task, ...(ask.app ? { app: true as const } : {}), ...(ask.offline ? { offline: true as const } : {}), beside: ask.vm, run, providers: ask.providers, models: ask.models, ttlMinutes: TASK_VM_MINUTES }, signal)).id;
+    const vm = (await host.createTaskVm({ task: ask.task, ...(ask.app ? { app: true as const } : {}), ...(ask.device ? { device: true as const } : {}), ...(ask.offline ? { offline: true as const } : {}), beside: ask.vm, run, providers: ask.providers, models: ask.models, ttlMinutes: TASK_VM_MINUTES }, signal)).id;
     let released = false;
     // (Its gates' rounds, each in a VM of its own beside it: the next round's, and the task's end, remove the one before.)
     const { round, endRound } = this.roundsOf(host, { vm, task: ask.task, beside: ask.vm, run }, () => released);

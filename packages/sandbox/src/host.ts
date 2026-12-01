@@ -460,6 +460,8 @@ export interface TaskVmInput {
   task: string;
   /** A connected app's task; left out, another node's. */
   app?: true;
+  /** A task that came through a device others speak through, or from an agent you connected. */
+  device?: true;
   /** On no network but its models' gateway's, whatever its agent's VM is on (an app's answered task). */
   offline?: true;
   /** The agent's own VM on this host, whose image, size and network it is made with: nothing of its store is shared. */
@@ -2778,11 +2780,12 @@ export class SandboxHost {
    * first option: pipe). Leased the task's models alone (never your keys, nor its repository), renewed with the agent's
    * (renewTeam); labelled with its task. It goes as the task ends (destroy), and with it whatever the task started there;
    * one an earlier process left is swept as its node starts. On a Linux host with Docker: a Mac refuses (its agents' VMs
-   * take no other node's task, handoff.ts). A connected app's task (`app`) has one the same way.
+   * take no other node's task, handoff.ts). A connected app's task (`app`) has one the same way, as
+   * has one that came through a device others speak through (`device`).
    */
   async createTaskVm(input: TaskVmInput, signal?: AbortSignal): Promise<SandboxView> {
-    const whose = input.app ? "a connected app's task" : "another node's task";
-    if (this.apple) throw new SandboxError(`${whose} is ${input.app ? "run" : "taken"} only on a Linux host with Docker`, 424);
+    const whose = input.app ? "a connected app's task" : input.device ? "a task that came through a device others speak through" : "another node's task";
+    if (this.apple) throw new SandboxError(`${whose} is ${input.app || input.device ? "run" : "taken"} only on a Linux host with Docker`, 424);
     const own = await this.get(input.beside);
     if (!own || own.ephemeral) throw new SandboxError(`${whose}'s VM is made beside an agent's own VM on this host, and that one is not here`, 404);
     // (A task that ends while its VM waits for room leaves the queue: none is made for it then. The fourth review's I-2. Its

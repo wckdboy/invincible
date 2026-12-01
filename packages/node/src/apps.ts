@@ -421,9 +421,10 @@ export class Apps {
  * Why a connected app's task couldn't run on this node, or null: it has a VM of its own (team-runtime's handedVm), made
  * beside its agent's on the node the app is connected to, on a Linux host with Docker. Said as it asks, before you are.
  */
-export function appTaskUnrun(here: { makes: boolean; agent: string; elsewhere: string | null }): string | null {
-  if (!here.makes) return "an app's task needs a Linux node with Docker, to run in a VM of its own, and this node isn't one: the user's own agent can take it";
-  return here.elsewhere === null ? null : `${here.agent}'s VM is on ${here.elsewhere}, and an app's task runs only where its agent's VM is on the node the app is connected to: ask an agent whose VM is here, or the user`;
+export function appTaskUnrun(here: { makes: boolean; agent: string; elsewhere: string | null; whose?: "app" | "device" }): string | null {
+  const whose = here.whose === "device" ? "a task that came through a device others speak through" : "an app's task";
+  if (!here.makes) return `${whose} needs a Linux node with Docker, to run in a VM of its own, and this node isn't one: the user's own agent can take it`;
+  return here.elsewhere === null ? null : `${here.agent}'s VM is on ${here.elsewhere}, and ${whose} runs only where its agent's VM is on the node ${here.whose === "device" ? "it came to" : "the app is connected to"}: ask an agent whose VM is here, or the user`;
 }
 
 /** What the MCP endpoint keeps of a grant's own, read strictly: the ledger alone where it says so, else memory and the ledger. */

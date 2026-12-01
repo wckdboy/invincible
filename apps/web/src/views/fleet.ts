@@ -248,7 +248,9 @@ export function pairingCard(ctx: Ctx, p: PairingView, onDone?: (outcome: "approv
               ? signIn.approving
               : node
                 ? "A machine. It would become a full node."
-                : "A phone or browser.",
+                : p.team
+                  ? "A device others speak through: it talks to your agents and gives them work, and nothing else."
+                  : "A phone or browser.",
             ` Asked ${relativeTime(p.requestedAt)}.`,
           ),
         ),

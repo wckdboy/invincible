@@ -427,7 +427,7 @@ describe("N11: a resume gives each piece of work a conversation of its own", () 
     const [job, work] = [w.store.job(w.heard.id)!, w.store.job(w.task.id)!];
     expect([job.status, work.status]).toEqual(["queued", "queued"]);
     expect(job.chainId).not.toBe(work.chainId);
-    expect([w.store.appOfChain(job.chainId), w.store.appOfChain(work.chainId)]).toEqual([null, expect.objectContaining(APP)]);
+    expect([w.store.outsideOfChain(job.chainId), w.store.outsideOfChain(work.chainId)]).toEqual([null, expect.objectContaining(APP)]);
     expect(w.store.createTask({ room: w.task.room, assignee: "ada", title: "From my words", goal: "Go.", budgetUsd: 1 }, { words: { of: "agent", agent: "ada", chainId: job.chainId } }).app).toBeUndefined();
   });
 
@@ -436,21 +436,21 @@ describe("N11: a resume gives each piece of work a conversation of its own", () 
     const task = w.ask();
     w.team.control({ task: task.id, action: "approve", app: APP.id });
     const first = w.store.task(task.id)!.chainId;
-    const said = w.store.post({ room: "workshop", text: "@lin take this" }, { agent: "ada", chainId: first });
+    const said = w.store.post({ room: "workshop", text: "@lin take this" }, { agent: "ada", chainId: first, output: true });
     const heard = w.store.deliveries("workshop").find((d) => d.trigger === said.id)!;
     cutOff(w.store, task.id);
     cutOff(w.store, heard.id);
     w.team.control({ task: task.id, action: "resume" });
     expect(w.store.task(task.id)!.chainId).not.toBe(first);
-    expect(w.store.appOfChain(first)).toMatchObject(APP);
+    expect(w.store.outsideOfChain(first)).toMatchObject(APP);
     w.team.control({ room: "workshop", action: "resume" });
-    expect(w.store.appOfChain(w.store.job(heard.id)!.chainId)).toMatchObject(APP);
+    expect(w.store.outsideOfChain(w.store.job(heard.id)!.chainId)).toMatchObject(APP);
     // Cut off by a restart, and taken up again by itself.
     w.store.claim(heard.id);
     w.store.interruptForRestart(heard.id, w.clock.now, 1);
     w.clock.now += 60_000;
     expect(w.store.resumeRestarted()).toBe(1);
-    expect(w.store.appOfChain(w.store.job(heard.id)!.chainId)).toMatchObject(APP);
+    expect(w.store.outsideOfChain(w.store.job(heard.id)!.chainId)).toMatchObject(APP);
   });
 
   test("proposed in a conversation of yours, after an app's work you approved: the app's, not yet approved, and its own conversation once it is", () => {
@@ -460,11 +460,11 @@ describe("N11: a resume gives each piece of work a conversation of its own", () 
     const chain = w.chat();
     const then = w.store.createTask({ room: "workshop", assignee: "lin", title: "Then", goal: "Then this.", budgetUsd: 1, dependsOn: [first.id] }, { words: { of: "agent", agent: "lin", chainId: chain } });
     expect(then.app).toEqual(APP);
-    expect(w.store.appOfChain(chain)).toBeNull();
+    expect(w.store.outsideOfChain(chain)).toBeNull();
     w.team.control({ task: then.id, action: "stop" });
     expect(w.said(() => w.team.control({ task: then.id, action: "resume" }))).toContain("asked for this");
     w.team.control({ task: then.id, action: "resume", app: APP.id });
-    expect(w.store.appOfChain(w.store.task(then.id)!.chainId)).toEqual(APP);
+    expect(w.store.outsideOfChain(w.store.task(then.id)!.chainId)).toMatchObject(APP);
   });
 
   test("passed on, declined and named nowhere: your resume of it is its first yes, though you approved what it came from", () => {

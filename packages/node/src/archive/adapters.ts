@@ -327,7 +327,8 @@ export function chatsAdapter(chats: ChatSource, archive: ArchiveLookup, opts: { 
           title: previous ? `${chat.title} (continued)` : chat.title,
           description: transcript(fresh.map((m) => ({ role: m.role, content: m.content }))),
           // The primary's record of a conversation; strangers' words in it when its tools read the outside.
-          trust: outside ? "untrusted" : "agent",
+          // (Or where its words came through a device others speak through: whoever asked there may not be the owner.)
+          trust: outside || chat.through !== undefined ? "untrusted" : "agent",
           createdAt: fresh[0]!.createdAt,
           tags: ["chat", ...(chat.project ? [`project:${chat.project}`] : [])],
           meta: { conversation: chat.id, project: chat.project, role: chat.role, messages: fresh.length, models: [...new Set(fresh.flatMap((m) => (m.model ? [m.model] : [])))] },

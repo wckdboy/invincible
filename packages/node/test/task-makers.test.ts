@@ -132,10 +132,10 @@ describe("whose words a task is made of", () => {
     const within = (at: number) => methods.findLast((m) => m.at < at)!.name;
     const rewrites = [...text.matchAll(/UPDATE team_jobs SET [^"]*\bdata=/g)].map((m) => within(m.index));
     expect([...new Set(rewrites)]).toEqual(REWRITES);
-    // (Where `app` is a key: written by createTask, as appOf decides, and by markApp, which marks it approved or begun; read
-    // of a conversation, and for what the primary reads of a room.)
+    // (Where `app` is a key: written by createTask, as madeOf decides, and by markApp, which marks it approved or begun; of a
+    // conversation, kept with it and gone on with (chain, madeOfChain, anew); and for what the primary reads of a room.)
     const apps = [...text.matchAll(/[{,(] *app\b *[:}]|\.app = /g)].map((m) => within(m.index));
-    expect([...new Set(apps)]).toEqual(["appOfChain", "markApp", "createTask", "overview"]);
+    expect([...new Set(apps)]).toEqual(["madeOfChain", "markApp", "anew", "madeOf", "createTask", "overview"]);
     const elsewhere = sources().filter((file) => !file.endsWith("/team-store.ts") && /team_jobs/.test(code(readFileSync(file, "utf8")))).map((file) => relative(root, file));
     expect(elsewhere).toEqual([]);
   });

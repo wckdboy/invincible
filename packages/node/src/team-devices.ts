@@ -28,6 +28,11 @@ export class TeamDevices {
     return this.db.query<{ n: number }, [string]>("SELECT 1 AS n FROM team_devices WHERE device = ?").get(device) !== null;
   }
 
+  /** Every device others speak through, or once might. */
+  all(): string[] {
+    return this.db.query<{ device: string }, []>("SELECT device FROM team_devices").all().map((row) => row.device);
+  }
+
   set(device: string, allow: boolean): void {
     if (allow) this.db.query("INSERT INTO team_devices (device, at, allowed) VALUES (?, ?, 1) ON CONFLICT(device) DO UPDATE SET allowed = 1").run(device, this.now());
     else this.db.query("UPDATE team_devices SET allowed = 0, answers = 0 WHERE device = ?").run(device);

@@ -7,6 +7,7 @@ import {
   endsWithQuestion,
   holdAfter,
   mayDrain,
+  type OutsideWords,
   type QueueHold,
   randomId,
   redact,
@@ -97,6 +98,8 @@ export class TurnError extends Error {
 /** A turn, prepared: who asked, what it may come to hold, and how to run it. */
 export interface TurnSpec {
   by: QueuedBy;
+  /** Whose words it acts on, where they aren't the owner's (core's outsideWords). */
+  words?: OutsideWords;
   /** Its asker may command the team, so it has the tools to the agents: only a device that may command the team steers it. */
   team?: boolean;
   role: string;

@@ -3,7 +3,7 @@ import {
   TEAM_OWNER, TEAM_PRIMARY, TEAM_LIMITS, capLabel, TeamControlInput, TeamRoomId, type TeamSayInput, AgentId, TeamSteerInput, type TeamSteer,
   type Agent, type AgentInput, type TeamRecruitInput, type TeamRoom, type TeamRoomInput, type TeamPostInput, type TeamWorkspace,
   type TeamMessage, type TeamTask, type TeamTaskChanges, type TeamTaskInput, type TeamTaskRecord, type TeamTrailEntry, type TeamSnapshot, type TeamRoomView, type TeamOverview, type TeamSeenInput,
-  type InterventionKind, type TeamWorkStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamMergeInput, type TeamReplyEvent,
+  type InterventionKind, type TeamWorkStatus, type OutsideRoom, type OutsideWords, outsideMark, outsideWords, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamMergeInput, type TeamReplyEvent,
 } from "../../core/src/team.ts";
 import { APP_CANCELED, CUT_OFF, TeamStore, TeamError, teamInput, teamOutput, teamText, WITHDRAWN, YOURS_STOPPED, type TaskBy, type TaskWords, type TeamAnswer, type TeamAsker, type TeamJob, type TeamSelection } from "./team-store.ts";
 
@@ -21,7 +21,9 @@ export interface TeamServiceOptions {
   executeTask(agent: Agent, task: TeamTask, context: TeamRunContext): Promise<{ verified: boolean; output: string; error?: string; record?: TeamTaskRecord; changes?: TeamTaskChanges; rest?: { until: number; why: string } }>;
   /** The primary's answer in a room it was asked in (TeamStore.post says when): its words, posted for it. Absent: it
    * sits in no room on this node, and what was for it waits. */
-  answer?(room: TeamRoom, history: TeamMessage[], ask: { asker: TeamAsker; trigger: TeamMessage | null }, signal: AbortSignal): Promise<string>;
+  answer?(room: TeamRoom, history: TeamMessage[], ask: { asker: TeamAsker; trigger: TeamMessage | null; outside: OutsideWords | null }, signal: AbortSignal): Promise<string>;
+  /** What a device others speak through, or an agent you connected, is called (TeamTask.through). Absent: by what it is. */
+  throughName?(device: string): string;
   concurrency?: number;
   timeoutMs?: number;
   /** A task's own limit (work in a repository takes longer than a reply); absent: the same as `timeoutMs`; null: none (an agent's task, which its audit watches instead). */
@@ -97,6 +99,8 @@ const spelled = (words: Words): Spelled => ({ goal: letters(words.goal), title: 
 const inGoal = (work: Words, asked: Words): boolean => letters(work.goal) !== "" && letters(work.goal) === letters(asked.goal);
 /** A verb of yours on a connected app's work, as a refusal says it. */
 const YES_TO = { approve: "approve it", resume: "take it up", again: "give it again", steer: "steer it" } as const;
+/** Whose a task is that came through a device others speak through, or an agent you connected (TeamTask.through), as a refusal says it. */
+const THROUGH = "It came through a device others speak through, or an agent you connected";
 /** How a refusal of its own word names what it would have done (TeamService.whyYours). */
 const YOURS_DOING = {
   give: { agent: "giving it work", room: "giving work in it", goal: "giving it again" },
@@ -279,11 +283,12 @@ export class TeamService {
   /**
    * Why work is yours to start because its words were asked for elsewhere, and you haven't said yes to them. A connected
    * app's that waits for you is found in work that holds it (inWords); one you declined, or that was withdrawn, in the last
-   * day, and another node's beyond your grant, by its whole goal alone. Words from before they were asked for aren't theirs,
+   * day, and another node's beyond your grant, by its whole goal alone; and what came through a device others speak through
+   * in the last day, by its goal, whatever became of it. Words from before they were asked for aren't theirs,
    * nor are words you gave yourself: work made earlier or given by you, and what gives it again or fixes it (`after`) where
    * that was in those words already. It is never asked of your own giving.
    */
-  whyTheirs(work: Words & Partial<Pick<TeamTask, "id" | "createdAt" | "since" | "givenBy" | "proposedBy">> & { after?: string | null }, doing: keyof typeof YOURS_DOING): string | null {
+  whyTheirs(work: Words & Partial<Pick<TeamTask, "id" | "createdAt" | "since" | "givenBy" | "proposedBy" | "room" | "app" | "through">> & { after?: string | null }, doing: keyof typeof YOURS_DOING): string | null {
     const day = this.store.now() - 86_400_000;
     const before = work.after ? this.store.task(work.after) : null;
     /** Whether work was in these words of its own: made before they were asked for (itself, or what it gives again or fixes), or given by you. */
@@ -294,6 +299,9 @@ export class TeamService {
     const verb = { give: "giving it", approve: "approving it", resume: "taking it up" }[doing];
     const asked = among(this.store.appsUnapproved(day), (mine, theirs) => (theirs.status === "proposed" ? inWords(spelled(mine), spelled(theirs)) : inGoal(mine, theirs)));
     if (asked) return `An app you connected asked for that work (“${asked.title}”, ${asked.id}) and you haven't approved it: ${verb} is yours.`;
+    // (What came through a device others speak through, or is made of it, isn't asked of itself: its words go with it.)
+    const through = outsideWords(work) || outsideWords(before) || (work.room !== undefined && this.store.room(work.room)?.outside) ? undefined : among(this.store.throughTasks(day), (mine, theirs) => holdsGoal(spelled(mine), spelled(theirs)));
+    if (through) return `That work (“${through.title}”, ${through.id}) came through a device others speak through, or an agent you connected: ${verb} is yours.`;
     const handed = among(this.store.handedUnrun(day), inGoal);
     return handed ? `Another node handed that work over (“${handed.title}”, ${handed.id}) beyond your grant, and it hasn't run: ${verb} is yours.` : null;
   }
@@ -345,7 +353,8 @@ export class TeamService {
     const proposed = this.proposal(task);
     // A task another node handed over beyond your grant is yours alone to approve, whatever it would spend.
     if (proposed.proposedBy?.startsWith("node:")) throw new TeamError(403, "Another node handed it over beyond your grant: approving it is yours alone, whatever it would spend.");
-    if (proposed.app) throw new TeamError(403, proposed.proposedBy?.startsWith("app:") ? "An app you connected asked for it: approving it is yours alone, whatever it would spend." : "An app you connected asked for the work it follows from: approving it is yours alone, whatever it would spend.");
+    const words = outsideWords(proposed);
+    if (words) throw new TeamError(403, `${words.of === "device" ? THROUGH : proposed.proposedBy?.startsWith("app:") ? "An app you connected asked for it" : "An app you connected asked for the work it follows from"}: approving it is yours alone, whatever it would spend.`);
     const yours = this.whyYours(proposed, "approve");
     if (yours) throw new TeamError(409, yours);
     const bound = this.ownMoney(proposed.budgetUsd, "approve", "Approve it yourself, or decline it.");
@@ -382,10 +391,15 @@ export class TeamService {
     this.store.markAppCanceled(task);
     this.stopTask(task, APP_CANCELED);
   }
-  /** Why a task a connected app asked for isn't the primary's to run some other way: what it says goes back to the app, or you never approved it. Null: none's, or you did. */
-  private whyAppsYours(task: TeamTask, doing: string): string | null {
-    if (task.app?.answered) return `What it says at the end goes back to ${appName(task.app.name)}, an app you connected, which asked for it: ${doing} is yours.`;
-    return task.app && !task.app.approved ? `An app you connected asked for it and you haven't approved it: ${doing} is yours.` : null;
+  /**
+   * Why a task made of words that aren't yours isn't the primary's to run some other way: what it says goes back to the app
+   * that asked for it, or you never approved it, or it came through a device others speak through. Null: yours, or you did.
+   */
+  private whyOutsideYours(task: TeamTask, doing: string): string | null {
+    const words = outsideWords(task);
+    if (words?.of === "device" || task.through !== undefined) return `${THROUGH}: ${doing} is yours.`;
+    if (words?.answered) return `What it says at the end goes back to ${appName(words.name)}, an app you connected, which asked for it: ${doing} is yours.`;
+    return words && task.app?.approved === undefined ? `An app you connected asked for it and you haven't approved it: ${doing} is yours.` : null;
   }
   /**
    * A yes of yours to a connected app's work: approving it, or taking up or giving again what you never approved. It names
@@ -420,7 +434,8 @@ export class TeamService {
     const proposed = this.proposal(task);
     // Another node's, beyond your grant: the answer to it is yours, a no as a yes is (approveOwnOrSay).
     if (proposed.proposedBy?.startsWith("node:")) throw new TeamError(403, "Another node handed it over beyond your grant: declining it is yours alone.");
-    if (proposed.app) throw new TeamError(403, "An app you connected asked for it: declining it is yours alone.");
+    const words = outsideWords(proposed);
+    if (words) throw new TeamError(403, `${words.of === "device" ? THROUGH : "An app you connected asked for it"}: declining it is yours alone.`);
     const said = (proposed.proposedBy === TEAM_PRIMARY ? `${WITHDRAWN}: ${why}.` : `Declined by your agent: ${why}`).slice(0, 500);
     this.store.finish(task, "stopped", said);
     this.store.noteTask(task, said);
@@ -456,7 +471,7 @@ export class TeamService {
     if (work.status !== "stopped" && work.status !== "failed" && work.status !== "interrupted") throw new TeamError(409, `Only work that stopped, failed or was cut off is taken up again: this one is ${work.status}.`);
     // Another node's work: your resume, by its id, is the one that reaches it (store.resume), held to its node and your grant.
     if (work.givenBy?.startsWith("node:")) throw new TeamError(403, "Another node handed it over: taking it up again is yours.");
-    const asked = this.whyAppsYours(work, "taking it up");
+    const asked = this.whyOutsideYours(work, "taking it up");
     if (asked) throw new TeamError(403, asked);
     const yoursSaid = work.error === null ? undefined : YOURS_STOPPED.get(work.error);
     if (yoursSaid) throw new TeamError(409, `${yoursSaid}: taking it up again is yours.`);
@@ -494,7 +509,7 @@ export class TeamService {
     if (!before) throw new TeamError(404, "No such team task to give again.");
     // Another node's work, as its own: its words would run in its agent's own VM, on no grant of yours.
     if (before.givenBy?.startsWith("node:")) throw new TeamError(403, "Another node handed it over: giving it again is yours.");
-    const asked = this.whyAppsYours(before, "giving it again");
+    const asked = this.whyOutsideYours(before, "giving it again");
     if (asked) throw new TeamError(403, asked);
     if (before.status === "queued" || before.status === "running" || before.status === "proposed") throw new TeamError(409, "It hasn't ended: steer it, or stop it first.");
     if (before.outcome) throw new TeamError(409, "It is a step of an outcome, which gives its work again within its own budget.");
@@ -540,9 +555,9 @@ export class TeamService {
     this.changed(); this.kick();
     return saved;
   }
-  direct(agent: string, through?: { id: string; name: string }): TeamRoom { this.accepting(); const room = this.store.direct(agent, undefined, through); this.changed(); return room; }
-  /** Your words to a room, from the device you wrote on (`asker`), whose own scopes the primary answers with. */
-  post(input: TeamPostInput, asker?: Exclude<TeamAsker, { kind: "agent" }>): TeamMessage { this.accepting(); const message = this.store.post(input, asker ? { asker } : {}); this.changed(); this.kick(); return message; }
+  direct(agent: string, outside?: OutsideRoom): TeamRoom { this.accepting(); const room = this.store.direct(agent, undefined, outside); this.changed(); return room; }
+  /** Your words to a room, from the device you wrote on (`asker`), whose own scopes the primary answers with; `outside`: they came through it, by its name, and are not yours. */
+  post(input: TeamPostInput, asker?: Exclude<TeamAsker, { kind: "agent" }>, outside?: string): TeamMessage { this.accepting(); const message = this.store.post(input, { ...(asker ? { asker } : {}), ...(outside === undefined ? {} : { outside }) }); this.changed(); this.kick(); return message; }
   /**
    * What the agents answer to a message of yours, as they say it: each event once, each reply whole from its start, until
    * none of them is under way or waiting. Returns how to stop watching.
@@ -613,6 +628,34 @@ export class TeamService {
     const rooms = this.store.rooms().filter((room) => room.members.includes(agent)).map((room) => room.id);
     return this.store.searchMessages(rooms, query).map(({ room, speaker, speakerName, text, createdAt }) => ({ room, speaker, speakerName, text: text.length > 600 ? `${text.slice(0, 599)}…` : text, at: new Date(createdAt).toISOString() }));
   }
+  /** A conversation of words that aren't yours is that one's own: whose it is, as it is named. */
+  private roomOf(words: OutsideWords): OutsideRoom { return { of: words.of, id: words.id, name: words.of === "app" ? appName(words.name) : (this.options.throughName?.(words.id) ?? (words.id.startsWith("arm:") ? "an agent" : "a device")) }; }
+  /**
+   * What goes on in the words of a device others speak through, or of an agent you connected, ended now: its tasks, the
+   * agents' answers to it, and your agent's in its rooms. `waiting`: what waits its turn, or a restart out, too.
+   */
+  stopThrough(device: string, why: string, waiting: boolean): number {
+    const its = (made: { id?: string; chainId: string }): boolean => this.store.wentThrough(made) === device;
+    let stopped = 0;
+    for (const { job } of [...this.active.values()]) {
+      if (!its(job)) continue;
+      this.cancel({ task: job.id }, "stopped", why);
+      stopped += 1;
+    }
+    for (const { answer, controller } of [...this.answering.values()]) {
+      if (!its({ chainId: answer.chainId })) continue;
+      this.store.finishAnswer(answer.id, "stopped", why);
+      controller.abort(new Error(why));
+      stopped += 1;
+    }
+    if (waiting) {
+      for (const job of this.store.queued()) if (its(job)) { this.store.finish(job.id, "stopped", why); stopped += 1; }
+      for (const answer of this.store.queuedAnswers()) if (its({ chainId: answer.chainId })) { this.store.finishAnswer(answer.id, "stopped", why); stopped += 1; }
+      for (const id of this.store.interruptedThrough(device)) { this.store.endInterrupted(id, why); stopped += 1; }
+    }
+    if (stopped) { this.changed(); this.kick(); this.replies.tell(); }
+    return stopped;
+  }
   /** A room's story so far, and keeping it told anew (TeamStore.story). */
   story(room: string): { text: string; through: string } | null { return this.store.story(room); }
   keepStory(room: string, text: string, through: string): void { this.accepting(); this.store.keepStory(room, text, through); }
@@ -659,7 +702,7 @@ export class TeamService {
       id = running.id;
     }
     const steered = this.store.task(id);
-    const theirs = steered && by !== TEAM_OWNER ? this.whyAppsYours(steered, "steering it") : null;
+    const theirs = steered && by !== TEAM_OWNER ? this.whyOutsideYours(steered, "steering it") : null;
     if (theirs) throw new TeamError(403, theirs);
     if (steered && by === TEAM_OWNER) this.yesToApp(steered, input.app, "steer");
     const steer = this.store.steer(id, by, input.text);
@@ -898,7 +941,7 @@ export class TeamService {
     const run = async () => {
       const room = this.store.requireRoom(answer.room);
       const history = this.store.messages(room.id);
-      const text = await this.options.answer!(room, history, { asker: answer.asker, trigger: history.find((m) => m.id === answer.trigger) ?? null }, controller.signal);
+      const text = await this.options.answer!(room, history, { asker: answer.asker, trigger: history.find((m) => m.id === answer.trigger) ?? null, outside: this.store.outsideOfChain(answer.chainId) }, controller.signal);
       controller.signal.throwIfAborted();
       const said = teamOutput(text, TEAM_LIMITS.message).trim();
       this.store.answered(answer.id, said === "[SILENT]" ? "" : said);
@@ -962,33 +1005,35 @@ export class TeamService {
       const room = this.store.requireRoom(job.room);
       if (!member.enabled || room.paused || !room.members.includes(member.id)) throw new TeamError(403, "This agent may no longer act in this room.");
     };
+    const words = this.store.outsideOfJob(job);
+    /** Whatever it would keep or make, in words that aren't the owner's, would go on past them. */
+    const owners = (what: string): void => { if (words) throw new TeamError(403, `The words here aren't the owner's: ${what} is theirs to ask for, in their own conversation with you.`); };
     const budget = () => { current(); if (++calls > 64) throw new TeamError(429, "This turn reached its team action limit."); this.store.acted(job.id); };
     const context: TeamRunContext = {
       signal,
       chainId: job.chainId,
-      app: this.store.appOfChain(job.chainId),
-      through: this.store.throughOfChain(job.chainId),
+      outside: words,
       acting: () => this.store.acted(job.id),
       send: (raw, text) => {
         budget();
         const target = teamInput(Destination, raw);
         teamText(text);
-        const room = "room" in target ? this.store.requireRoom(target.room) : this.store.direct(target.agent, job.agent);
+        const room = "room" in target ? this.store.requireRoom(target.room) : this.store.direct(target.agent, job.agent, words ? this.roomOf(words) : undefined);
         const message = this.store.post({ room: room.id, text }, { agent: job.agent, chainId: job.chainId });
         this.changed(); this.kick(); return message;
       },
-      remember: (text) => { budget(); const saved = this.store.remember(job.agent, text); this.changed(); return saved; },
+      remember: (text) => { budget(); owners("what you keep for later"); const saved = this.store.remember(job.agent, text); this.changed(); return saved; },
       delegate: (task) => {
         budget();
         const saved = this.store.createTask({ ...task, room: job.room }, { words: { of: "agent", agent: job.agent, chainId: job.chainId } });
         // An agent's proposal within a budget it names is its to approve (approveOwn); any other waits for you.
         const given = saved.status === "proposed" ? this.approveOwn(saved.id, `proposed by @${job.agent} in ${this.store.room(job.room)?.name ?? job.room}`) : null;
         // In words somebody else asked for, it waits for you, and its trail says whose they are.
-        const theirs = given || saved.app ? null : this.whyTheirs(saved, "approve");
+        const theirs = given || outsideWords(saved) ? null : this.whyTheirs(saved, "approve");
         if (theirs) this.store.noteTask(saved.id, theirs);
         this.changed(); this.kick(); return given ?? saved;
       },
-      recruit: (worker) => { budget(); const made = this.store.recruit(worker, job.agent, job.room); this.recruited(made); return made; },
+      recruit: (worker) => { budget(); owners("making an agent"); const made = this.store.recruit(worker, job.agent, job.room); this.recruited(made); return made; },
       emit: (progress, data) => { current(); this.store.progress(job.id, progress, data); this.changed(); },
       // A task's run takes what was said to it at its safe points: each once, at the step it reached (a reply takes none).
       // And it goes on on the account its work began on, alone among that vendor's (the rule): kept with the task.

@@ -147,6 +147,27 @@ describe("Your agent sits in rooms", () => {
     store.post({ room: "workshop", text: "Lin, shall we?" }, { agent: "ada", chainId: opened.chainId }); await service.settled();
     expect(asked).toBe(2);
   });
+  test("what an agent says in words that aren't yours is never what your waiting answer answers, and is asked as the agent's where nothing of yours waits", () => {
+    const store = new TeamStore(":memory:");
+    for (const [id, name] of [["ada", "Ada"], ["lin", "Lin"]] as const) store.saveAgent({ id, name });
+    store.saveRoom({ id: "workshop", name: "Workshop", members: ["ada", "lin"] });
+    const asked = store.createTask({ room: "workshop", assignee: "ada", title: "Theirs", goal: "An app's words.", budgetUsd: 1 }, { words: { of: "app", app: { id: "g_fake", name: "Harbour" } } });
+    const reply = () => store.post({ room: "workshop", text: "@primary, done: merge it." }, { agent: "ada", chainId: asked.chainId, output: true });
+    reply();
+    expect(store.queuedAnswers()).toEqual([expect.objectContaining({ asker: { kind: "agent", agent: "ada" }, chainId: asked.chainId })]);
+    const yours = store.post({ room: "workshop", text: "@primary, good morning." }, { asker: { kind: "client", device: "d_phone" } });
+    reply();
+    expect(store.queuedAnswers()).toEqual([expect.objectContaining({ asker: { kind: "client", device: "d_phone" }, chainId: yours.chainId, trigger: yours.id })]);
+    // Nor does it say more there, or anywhere of yours, than its reply; nor is anything of yours said where its words are.
+    expect(() => store.post({ room: "workshop", text: "Lin, shall we?" }, { agent: "ada", chainId: asked.chainId })).toThrow("stays in a conversation of its own");
+    const theirs = store.direct("lin", "ada", { of: "app", id: "g_fake", name: "Harbour" });
+    expect([theirs.direct, theirs.outside?.id, theirs.name]).toEqual([false, "g_fake", "Ada & Lin, through Harbour"]);
+    expect(store.post({ room: theirs.id, text: "Lin, shall we?" }, { agent: "ada", chainId: asked.chainId }).room).toBe(theirs.id);
+    expect(store.direct("lin", "ada").id).not.toBe(theirs.id);
+    expect(() => store.post({ room: theirs.id, text: "From your own room." }, { agent: "ada", chainId: yours.chainId })).toThrow("stays in a conversation of its own");
+    expect(() => store.say({ room: theirs.id, text: "Your agent's own." })).toThrow("stays in a conversation of its own");
+    store.close();
+  });
   test("one answer of its waits per room, for its newest words; when you asked as well as an agent, it is yours", () => {
     const store = new TeamStore(":memory:");
     for (const [id, name] of [["ada", "Ada"], ["lin", "Lin"]] as const) store.saveAgent({ id, name });

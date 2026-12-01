@@ -19,7 +19,7 @@ import { handedNode, proposalAsk, type TaskAction, taskStanding, taskWord } from
 import { handedFrom } from "@invincible/core/handoff-words";
 import { activeTeamWork, engramLine, HARNESS, harnessNote, agentWorksOn, taskDependencies, teamSpeaker, agentMaker, type HarnessStatus } from "../lib/team.ts";
 import { giveAgain, timeline, timelineTasks } from "../lib/timeline.ts";
-import { throughNote } from "../lib/turns.ts";
+import { outsideNote } from "../lib/turns.ts";
 import { relativeTime } from "../lib/time.ts";
 import { agentPanelShown, setAgentPanelShown } from "../prefs.ts";
 import { badge, button, callout, dot, empty, errorState, list, listRow, note, section, skeletonRows } from "../ui/controls.ts";
@@ -272,7 +272,7 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
         !person && canChat && active.length ? button("Stop the room's work", { variant: "ghost", size: "sm", iconOnly: true, icon: "stop", onClick: () => void control({ room: current.id, action: "stop" }) }) : null,
       ),
     );
-    composerHint.textContent = current.paused ? "Paused · messages are kept" : current.through !== undefined ? throughNote(current.through, ctx.live.fleet.value?.devices ?? [], current.members.map(nameOf).join(", ")) : active.length ? (person ? "Replies when its work ends" : "A busy agent replies when free") : person || current.direct ? `Up to ${current.turnBudget} replies a chain` : "Your agent answers; name an agent with @ to ask it";
+    composerHint.textContent = current.paused ? "Paused · messages are kept" : current.outside ? outsideNote(current.outside.name, current.members.map(nameOf).join(", ")) : active.length ? (person ? "Replies when its work ends" : "A busy agent replies when free") : person || current.direct ? `Up to ${current.turnBudget} replies a chain` : "Your agent answers; name an agent with @ to ask it";
     input.placeholder = `Message ${person?.name ?? current.name}…`;
     input.setAttribute("aria-label", `Message ${person?.name ?? current.name}`);
     const writing = current.deliveries.filter((delivery) => activeTeamWork(delivery));

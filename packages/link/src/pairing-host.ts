@@ -37,6 +37,8 @@ interface InviteRecord {
   invite: Invite;
   secret: Uint8Array;
   scopes?: Scope[];
+  /** The device is one others speak through (core's TEAM_SCOPE), enrolled with no scope. */
+  team?: true;
   expiresAt: number;
   requests: Map<string, PendingRequest>;
   /** A second device used the same invite: possible interception. Nothing on it can be approved. */
@@ -82,13 +84,15 @@ export class PairingHost {
     private readonly onEnrolled: (device: string) => void = () => {},
   ) {}
 
-  createInvite(kind: "node" | "client", opts: { scopes?: Scope[]; origin?: string } = {}) {
+  /** `team`: the device is one others speak through (core's TEAM_SCOPE), and is enrolled with no scope: approving it says so (approve). */
+  createInvite(kind: "node" | "client", opts: { scopes?: Scope[]; origin?: string; team?: boolean } = {}) {
     const fleet = this.store.fleet;
     if (!fleet) throw new PairingError("no fleet yet");
     this.sweep();
     const { invite, secret } = newInvite(this.endpoint, fleet, kind);
     const expiresAt = this.now() + INVITE_TTL_MS;
-    this.invites.set(invite.i, { invite, secret, scopes: opts.scopes, expiresAt, requests: new Map(), conflict: false, done: false });
+    if (opts.team && (kind !== "client" || opts.scopes?.length)) throw new PairingError("a device others speak through is paired with no scope of its own");
+    this.invites.set(invite.i, { invite, secret, scopes: opts.team ? [] : opts.scopes, ...(opts.team ? { team: true as const } : {}), expiresAt, requests: new Map(), conflict: false, done: false });
     const text = encodeInvite(invite);
     const url = opts.origin ? `${opts.origin.replace(/\/$/, "")}/#pair=${text}` : null;
     return { invite: text, url, expiresAt, id: invite.i };
@@ -193,6 +197,7 @@ export class PairingHost {
           sas: r.sas,
           requestedAt: r.requestedAt,
           conflict: record.conflict,
+          ...(record.team ? { team: true as const } : {}),
         });
       }
     }
@@ -202,8 +207,9 @@ export class PairingHost {
   /**
    * `approver`: the scopes of whoever approves. An Easy Connect ask grants only what its approver holds itself, as an
    * invite carries only what its maker holds (the re-check of 29 November 2026, N3); one it can't grant in full waits on.
+   * Answers whether the device is one others speak through, as its invite said.
    */
-  approve(inviteId: string, device: string, approver: { scopes: readonly string[] }): void {
+  approve(inviteId: string, device: string, approver: { scopes: readonly string[] }): { team: boolean } {
     const ask = this.asks.get(inviteId);
     if (ask) {
       if (ask.device !== device || ask.status !== "pending" || ask.expiresAt <= this.now()) throw new PairingError("nothing to approve", 404);
@@ -218,7 +224,7 @@ export class PairingHost {
       this.store.emit(this.identity, "device.scoped", { device, scopes: [...new Set([...active.scopes, ...ask.scopes])] });
       ask.status = "approved";
       this.onEnrolled(device);
-      return;
+      return { team: false };
     }
     const record = this.record(inviteId);
     const pending = record.requests.get(device);
@@ -234,6 +240,7 @@ export class PairingHost {
     pending.status = "approved";
     record.done = true;
     this.onEnrolled(device);
+    return { team: record.team === true };
   }
 
   reject(inviteId: string, device: string): void {

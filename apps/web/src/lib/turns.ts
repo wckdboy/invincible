@@ -40,8 +40,10 @@ export function composerHint(input: { busy: boolean; enter: EnterPref; canQueue:
 /** Why a chat or a room asks for what it would otherwise do alone: its words come through a device others speak through (TEAM_SCOPE). */
 export function throughNote(through: string, devices: readonly { id: string; name: string }[], who = "your agent"): string {
   const name = through.startsWith("arm:") ? `the agent ${through.slice("arm:".length)}` : (devices.find((device) => device.id === through)?.name ?? "a device of yours");
-  return `Words come in here through ${name}, where others speak too: what ${who} would approve alone waits for you.`;
+  return outsideNote(name, who);
 }
+/** The same, whose words they are known by name (a room's). */
+export const outsideNote = (name: string, who = "your agent"): string => `Words come in here through ${name}, where others speak too: what ${who} would approve alone waits for you.`;
 
 /** A side question typed into the composer: "/btw how long will this take?" (null: it isn't one). */
 export function asideOf(text: string): string | null {

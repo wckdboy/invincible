@@ -990,7 +990,9 @@ export const routes = {
       kind: z.enum(["node", "client"]),
       scopes: z.array(ScopeSchema).max(16).optional(),
       origin: z.string().url().optional(),
-    }),
+      /** A device others speak through (TEAM_SCOPE): enrolled with no scope, so that nothing but this node's word opens anything to it. */
+      team: z.boolean().optional(),
+    }).refine((input) => !input.team || (input.kind === "client" && !input.scopes?.length), "a device others speak through is paired with no scope of its own"),
   },
   pairings: { method: "GET", path: "/api/pairings", scope: "fleet:admin", input: null },
   approvePairing: {
@@ -2004,6 +2006,8 @@ export interface PairingView {
    */
   via?: "google" | "cloudflare" | "github";
   scopes?: Scope[];
+  /** It joins as a device others speak through (TEAM_SCOPE), with no scope of its own. Absent: as a device of yours. */
+  team?: true;
 }
 
 export interface SandboxView {

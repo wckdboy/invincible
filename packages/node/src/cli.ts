@@ -1063,8 +1063,8 @@ Next:
       const scopes = str("scopes")?.split(",").map((one) => one.trim()).filter(Boolean);
       if (scopes) {
         if (kind !== "client") fail("--scopes is what a phone, a browser or an app may do: add --client");
-        if (scopes.includes(TEAM_SCOPE)) fail(`an invite can't carry ${TEAM_SCOPE}: once the device is paired, invincible grant <device> ${TEAM_SCOPE} gives it`);
-        const unknown = scopes.filter((scope) => !(OWNER_SCOPES as string[]).includes(scope));
+        if (scopes.includes(TEAM_SCOPE) && scopes.length > 1) fail(`a device others speak through holds no scope of its own: --scopes ${TEAM_SCOPE} alone`);
+        const unknown = scopes.filter((scope) => scope !== TEAM_SCOPE && !(OWNER_SCOPES as string[]).includes(scope));
         if (unknown.length || !scopes.length) fail(`--scopes takes any of ${OWNER_SCOPES.join(", ")}${unknown.length ? ` (not ${unknown.join(", ")})` : ""}`);
       }
       let origin = str("origin");
@@ -1084,7 +1084,7 @@ Next:
       const created = await admin.call<{ invite: string; url: string | null; expiresAt: number; id: string }>("createInvite", {
         kind,
         ...(origin ? { origin } : {}),
-        ...(scopes ? { scopes } : {}),
+        ...(scopes?.includes(TEAM_SCOPE) ? { scopes: [], team: true } : scopes ? { scopes } : {}),
       });
       if (kind === "client" && created.url) {
         console.log("Scan this with the camera of the device you're adding, or open the link on it (valid 10 minutes, single use):\n");
@@ -1097,12 +1097,12 @@ Next:
       console.log(dim("Waiting for the device…"));
       const deadline = created.expiresAt;
       while (Date.now() < deadline) {
-        const { pairings } = await admin.call<{ pairings: { invite: string; device: string; name: string; kind: string; sas: string; conflict: boolean }[] }>(
+        const { pairings } = await admin.call<{ pairings: { invite: string; device: string; name: string; kind: string; sas: string; conflict: boolean; team?: true }[] }>(
           "pairings",
         );
         const pending = pairings.find((p) => p.invite === created.id);
         if (pending) {
-          console.log(`\n  ${bold(pending.name)} (${pending.kind}) wants to join.\n  Code: ${bold(pending.sas)}\n`);
+          console.log(`\n  ${bold(pending.name)} (${pending.kind}) wants to join${pending.team ? `, as a device others speak through: it talks to your agents and gives them work, through this node alone, and nothing else` : ""}.\n  Code: ${bold(pending.sas)}\n`);
           if (confirm("Does the new device show exactly this code?")) {
             await admin.call("approvePairing", { invite: pending.invite, device: pending.device });
             console.log("Approved. Welcome to the fleet.");

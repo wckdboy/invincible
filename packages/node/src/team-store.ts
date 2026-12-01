@@ -6,7 +6,7 @@ import { isMarkProfile, joinOrder, readMarkProfile, snapColor } from "@invincibl
 import { assignGlass, backfillGlass, type Glass, glassOf, glassProfile, type GlassProfile, isGlassProfile, readGlassProfile } from "@invincible/core/glass";
 import { z } from "zod";
 import {
-  TEAM_PRIMARY, TEAM_LIMITS, TEAM_OWNER, AgentId, AgentInput, TeamRecruitInput, TeamRoomInput, TeamPostInput, TeamSayInput, TeamTaskChanges, TeamTaskInput, TeamTaskRecord, type TeamTrailEntry, TeamWorkspace,
+  TEAM_PRIMARY, TEAM_LIMITS, TEAM_OUTSIDE, TEAM_OWNER, type MadeOfWords, type OutsideRoom, type OutsideWords, madeOfRoom, outsideMark, outsideWords, AgentId, AgentInput, TeamRecruitInput, TeamRoomInput, TeamPostInput, TeamSayInput, TeamTaskChanges, TeamTaskInput, TeamTaskRecord, type TeamTrailEntry, TeamWorkspace,
   type Agent, type TeamRoom, type TeamMessage, type TeamTask, type TeamDelivery, type TeamSnapshot, type TeamRoomView, type TeamWorkStatus, type TeamOverview,
   mergingOf, TeamMergeInput, TeamOutcomeInput, TeamOwnDailyInput, type TeamOutcomeStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamCheckpoint, type TeamSteer, heldModels, SENSITIVE_WORK,
 } from "../../core/src/team.ts";
@@ -105,8 +105,10 @@ export type TeamAsker = { kind: "admin" } | { kind: "client"; device: string } |
 /** The primary's answer to a room: one waits per room, for its newest words. */
 export interface TeamAnswer { id: string; room: string; chainId: string; trigger: string; asker: TeamAsker; status: TeamWorkStatus; error: string | null; createdAt: number; updatedAt: number }
 
+/** Why words are not said in another's conversation (TeamStore.post). */
+const OUTSIDE_STAYS = "What was said here stays in a conversation of its own: it goes into none of the owner's, nor theirs into it. Write to the agent itself (kind agent), or say it here.";
 /** A conversation with an agent itself, yours or the one through a device (TeamStore.direct), and no room of several. */
-const ofOne = (room: TeamRoom): boolean => room.direct || room.through !== undefined;
+const ofOne = (room: TeamRoom): boolean => room.direct || room.outside !== undefined;
 
 const messageOf = (r: MessageRow): TeamMessage => {
   const attachments = attachmentsOf(r.attachments);
@@ -377,19 +379,31 @@ export class TeamStore {
     this.db.query("INSERT INTO team_settings(key,value) VALUES('first',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(on ? "on" : "off");
     return on;
   }
-  /** The connected app whose words a conversation began with (TeamTask.app): kept with it, whatever becomes of its task. */
-  appOfChain(chain: string): Pick<TeamTaskApp, "id" | "name"> | null {
-    const row = this.db.query<{ app: string | null }, [string]>("SELECT app FROM team_chains WHERE id = ?").get(chain);
-    return row?.app ? (JSON.parse(row.app) as Pick<TeamTaskApp, "id" | "name">) : null;
+  /** Whose words a conversation began with, where they are not yours: kept with it. */
+  outsideOfChain(chain: string): OutsideWords | null { return outsideWords(this.madeOfChain(chain)); }
+  /** Whose words a piece of work is made of, where they are not yours: a task's own, else its conversation's. */
+  outsideOfJob(job: Pick<TeamJob, "id" | "kind" | "chainId">): OutsideWords | null { return (job.kind === "task" ? outsideWords(this.task(job.id)) : null) ?? this.outsideOfChain(job.chainId); }
+  /** The device, or the connected agent, whose words a piece of work came through, whatever else it is made of: what is stopped as that one is. */
+  wentThrough(job: { id?: string; chainId: string }): string | null { return (job.id === undefined ? undefined : this.task(job.id)?.through) ?? this.madeOfChain(job.chainId).through ?? null; }
+  /** Its tasks a restart or a crash cut off. */
+  interruptedThrough(device: string): string[] {
+    return this.db.query<{ id: string }, [string]>("SELECT id FROM team_jobs WHERE kind='task' AND status='interrupted' AND json_extract(data, '$.through') = ?").all(device).map((row) => row.id);
   }
-  /** The device others speak through, or the agent you connected, whose words a conversation began with (TeamRoom.through). */
-  throughOfChain(chain: string): string | null {
-    return this.db.query<{ through: string | null }, [string]>("SELECT through FROM team_chains WHERE id = ?").get(chain)?.through ?? null;
+  private madeOfChain(chain: string): MadeOfWords {
+    const row = this.db.query<{ app: string | null; through: string | null }, [string]>("SELECT app, through FROM team_chains WHERE id = ?").get(chain);
+    return { app: row?.app ? (JSON.parse(row.app) as Pick<TeamTaskApp, "id" | "name">) : null, through: row?.through ?? null };
   }
   /** The tasks a connected app asked for that you haven't approved: those that wait, and those that ended since `since`. */
   appsUnapproved(since: number): TeamTask[] {
     return this.db
       .query<JobRow, [number]>("SELECT * FROM team_jobs WHERE kind='task' AND json_extract(data, '$.app') IS NOT NULL AND json_extract(data, '$.app.approved') IS NULL AND (status='proposed' OR updated_at > ?) ORDER BY seq DESC LIMIT 200")
+      .all(since)
+      .map((row) => this.taskOf(row));
+  }
+  /** The tasks that came through a device others speak through, or an agent you connected (TeamTask.through), since `since`, whatever became of them. */
+  throughTasks(since: number): TeamTask[] {
+    return this.db
+      .query<JobRow, [number]>("SELECT * FROM team_jobs WHERE kind='task' AND json_extract(data, '$.through') IS NOT NULL AND updated_at > ? ORDER BY seq DESC LIMIT 200")
       .all(since)
       .map((row) => this.taskOf(row));
   }
@@ -653,43 +667,46 @@ export class TeamStore {
     this.db.query("INSERT INTO team_rooms(id,value) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(room.id, JSON.stringify(room));
     return room;
   }
-  saveRoom(raw: TeamRoomInput, through?: string): TeamRoom {
+  saveRoom(raw: TeamRoomInput, outside?: OutsideRoom): TeamRoom {
     const input = teamInput(TeamRoomInput, raw);
     teamText(input.name);
     for (const member of input.members) this.requireAgent(member);
     const previous = input.id ? this.room(input.id) : null;
     const direct = input.direct ?? previous?.direct ?? false;
-    if (previous?.through !== undefined && (direct || [...previous.members].sort().join() !== [...input.members].sort().join())) throw new TeamError(409, "Words come into this conversation through a device others speak through: its agent cannot be changed.");
+    if (previous?.outside !== undefined && (direct || [...previous.members].sort().join() !== [...input.members].sort().join())) throw new TeamError(409, "Words that are not yours come into this conversation: its agents cannot be changed.");
     if (direct && input.members.length > 2) throw new TeamError(400, "A direct conversation has one or two agents.");
     if (previous?.direct && (direct !== true || [...previous.members].sort().join() !== [...input.members].sort().join())) throw new TeamError(409, "The people in a direct conversation cannot be changed.");
     if (!previous && this.rooms().length >= TEAM_LIMITS.rooms) throw new TeamError(409, `At most ${TEAM_LIMITS.rooms} team rooms can live on this node.`);
     const at = this.now();
-    const saved = this.putRoom({ id: input.id ?? id("room"), name: input.name, members: input.members, direct, turnBudget: input.turnBudget ?? previous?.turnBudget ?? 8, paused: previous?.paused ?? false, createdAt: previous?.createdAt ?? at, updatedAt: at, ...(previous ? (previous.through === undefined ? {} : { through: previous.through }) : through === undefined ? {} : { through }) });
+    const saved = this.putRoom({ id: input.id ?? id("room"), name: input.name, members: input.members, direct, turnBudget: input.turnBudget ?? previous?.turnBudget ?? 8, paused: previous?.paused ?? false, createdAt: previous?.createdAt ?? at, updatedAt: at, ...((previous ? previous.outside : outside) ? { outside: (previous ? previous.outside : outside)! } : {}) });
     // Membership is checked again when work starts; removed participants never see new history.
     return saved;
   }
   /**
-   * An agent's conversation with you, or with another agent (`from`); `through`: the one whose words come through that device,
-   * apart from yours. To the apps that is a room (its name says what it is), so none takes it for your own conversation.
+   * An agent's conversation with you, or with another agent (`from`); `outside`: the one of words that are not yours, apart
+   * from it. To the apps that is a room (its name says what it is), so none takes it for your own conversation.
    */
-  direct(agent: string, from?: string, through?: { id: string; name: string }): TeamRoom {
+  direct(agent: string, from?: string, outside?: OutsideRoom): TeamRoom {
     const target = this.requireAgent(agent);
     if (from) this.requireAgent(from);
     if (from === agent) throw new TeamError(400, "An agent cannot send a direct message to itself.");
     const members = from ? [from, agent].sort() : [agent];
-    const existing = this.rooms().find((r) => (through ? r.through === through.id : r.direct) && [...r.members].sort().join() === members.join());
-    return existing ?? this.saveRoom({ name: from ? `${this.requireAgent(from).name} & ${target.name}`.slice(0, 100) : through ? `${target.name}, through ${through.name}`.slice(0, 100) : target.name, members, direct: through === undefined }, through?.id);
+    const mark = outsideMark(outside);
+    const existing = this.rooms().find((r) => outsideMark(r.outside) === mark && (mark !== null || r.direct) && [...r.members].sort().join() === members.join());
+    const name = from ? `${this.requireAgent(from).name} & ${target.name}` : target.name;
+    return existing ?? this.saveRoom({ name: `${name}${outside ? `, through ${outside.name}` : ""}`.slice(0, 100), members, direct: outside === undefined }, outside);
   }
-  /** A conversation's bounds, begun now. `app`: the connected app whose words begin it, if one's do. `through`: whose words the one before it began with. */
-  private chain(room: TeamRoom, app?: Pick<TeamTaskApp, "id" | "name"> | null, through: string | null = null): string {
+  /** A conversation's bounds, begun now, with whose words it is made of: the work's or the conversation's it goes on from, else the room's. */
+  private chain(room: TeamRoom, made: MadeOfWords = {}): string {
     const chain = id("chain");
-    this.db.query("INSERT INTO team_chains(id,budget,app,through) VALUES(?,?,?,?)").run(chain, room.turnBudget, app ? JSON.stringify({ id: app.id, name: app.name }) : null, through ?? room.through ?? null);
+    const its = outsideWords(made) ? made : madeOfRoom(room);
+    this.db.query("INSERT INTO team_chains(id,budget,app,through) VALUES(?,?,?,?)").run(chain, room.turnBudget, its.app ? JSON.stringify({ id: its.app.id, name: its.app.name }) : null, its.through ?? null);
     return chain;
   }
-  /** Work going on in a conversation of its own, begun now: its app's, or the one's whose words began the conversation it was in. */
+  /** Work going on in a conversation of its own, begun now: made of what it was, or of the conversation's it was in. */
   private anew(row: JobRow): string {
-    const data = JSON.parse(row.data) as { app?: TeamTaskApp; through?: string };
-    return this.chain(this.requireRoom(row.room), data.app ?? this.appOfChain(row.chain_id), data.through ?? this.throughOfChain(row.chain_id));
+    const [its, before] = [JSON.parse(row.data) as MadeOfWords, this.madeOfChain(row.chain_id)];
+    return this.chain(this.requireRoom(row.room), { app: its.app ?? before.app ?? null, through: its.through ?? before.through ?? null });
   }
   /** Work in sight: running, waiting its turn, or proposed and waiting for you. All of it is bounded together. */
   private pending(): number { return this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM team_jobs WHERE status IN ('proposed','queued','running')").get()!.n; }
@@ -700,7 +717,7 @@ export class TeamStore {
   /** Owner posts start a bounded chain, and so do the primary's own from your conversation (`primary`), within its
    * allowance for the day. Brokered posts keep their originating chain across rooms, and so does its answer in a room
    * (`reply`): that was asked for, so it is no part of its allowance. `asker`: the device you wrote on. */
-  post(raw: TeamPostInput, by: { agent?: string; chainId?: string; output?: boolean; primary?: boolean; reply?: boolean; quiet?: boolean; asker?: Exclude<TeamAsker, { kind: "agent" }> } = {}): TeamMessage {
+  post(raw: TeamPostInput, by: { agent?: string; chainId?: string; output?: boolean; primary?: boolean; reply?: boolean; quiet?: boolean; asker?: Exclude<TeamAsker, { kind: "agent" }>; outside?: string } = {}): TeamMessage {
     const input = teamInput(TeamPostInput, raw);
     if (!by.output) teamText(input.text);
     // Files are yours alone to bring: an agent's or the primary's words carry none.
@@ -708,6 +725,7 @@ export class TeamStore {
     return this.db.transaction(() => {
       const room = this.requireRoom(input.room);
       if (by.reply ? !by.primary || by.agent || !by.chainId : by.primary && (by.agent || by.chainId)) throw new TeamError(400, "Your agent speaks for itself, in a conversation of its own.");
+      if (by.primary && !by.reply && room.outside) throw new TeamError(403, OUTSIDE_STAYS);
       if (by.primary && !by.reply && this.saidToday() >= TEAM_LIMITS.saysPerDay) {
         throw new TeamError(429, `Your agent has sent ${TEAM_LIMITS.saysPerDay} messages to the agents in the last day, which is its allowance. The owner can message the agents among the agents.`);
       }
@@ -716,6 +734,8 @@ export class TeamStore {
       for (const member of room.members) this.requireAgent(member);
       if (by.agent && !by.chainId) throw new TeamError(403, "An agent message must belong to its current conversation.");
       if (by.chainId && !this.db.query("SELECT id FROM team_chains WHERE id = ?").get(by.chainId)) throw new TeamError(404, "No such conversation chain.");
+      // Words that are not yours, and yours, each stay in conversations of their own: neither is said in the other's.
+      if (by.agent && by.chainId && !by.output && outsideMark(this.outsideOfChain(by.chainId)) !== outsideMark(room.outside)) throw new TeamError(403, OUTSIDE_STAYS);
       const named = mentioned(input.text, room.members.map((member) => this.requireAgent(member)));
       // What you say to a room of agents without naming one is the primary's.
       const unnamed = !by.primary && !by.agent && !by.reply && !ofOne(room) && !named.length;
@@ -730,7 +750,7 @@ export class TeamStore {
       if (by.primary && this.pending() + recipients.length > TEAM_LIMITS.pending / 2) throw new TeamError(429, "Half the team queue is waiting work already. Let some of it finish before writing to them again.");
       const chainId = by.chainId ?? this.chain(room);
       const at = this.now();
-      const message: TeamMessage = { id: id("message"), room: room.id, speaker: by.agent ?? (by.primary ? TEAM_PRIMARY : TEAM_OWNER), speakerName: by.agent ? this.requireAgent(by.agent).name : by.primary ? "Your agent" : "You", text: by.output ? teamOutput(input.text, TEAM_LIMITS.message) : input.text, createdAt: at, chainId };
+      const message: TeamMessage = { id: id("message"), room: room.id, speaker: by.agent ?? (by.primary ? TEAM_PRIMARY : by.outside !== undefined ? TEAM_OUTSIDE : TEAM_OWNER), speakerName: by.agent ? this.requireAgent(by.agent).name : by.primary ? "Your agent" : (by.outside ?? "You"), text: by.output ? teamOutput(input.text, TEAM_LIMITS.message) : input.text, createdAt: at, chainId };
       if (input.attachments) message.attachments = input.attachments;
       this.db.query("INSERT INTO team_messages(id,room,speaker,speaker_name,text,created_at,chain_id,attachments) VALUES(?,?,?,?,?,?,?,?)").run(message.id, message.room, message.speaker, message.speakerName, message.text, at, chainId, input.attachments ? JSON.stringify(input.attachments) : null);
       for (const member of recipients) this.insertJob("delivery", room.id, member, chainId, { trigger: message.id });
@@ -760,6 +780,8 @@ export class TeamStore {
       return;
     }
     const before = JSON.parse(waiting.asker) as TeamAsker;
+    // Yours waits as you asked it, where an agent says words that aren't yours after it: they are there to be read, and never what it answers.
+    if (before.kind !== "agent" && asker.kind === "agent" && this.outsideOfChain(message.chainId)) return;
     this.db.query("UPDATE team_answers SET chain_id=?,trigger=?,asker=?,updated_at=? WHERE id=?").run(message.chainId, message.id, JSON.stringify(before.kind === "agent" ? asker : before), at, waiting.id);
   }
   private answerRow(key: string): AnswerRow | null { return this.db.query<AnswerRow, [string]>("SELECT * FROM team_answers WHERE id=?").get(key); }
@@ -828,22 +850,22 @@ export class TeamStore {
     return key;
   }
   /**
-   * The connected app whose words a task is made of (TeamTask.app), or none: its own ask; what gives its work again, fixes
-   * it or goes on from it (`after`, a step of it, what comes after it); and what follows in a conversation its words began.
-   * Whoever makes the task, the app follows it. Approved, as its work was, or by your giving it; a proposal never yet.
+   * Whose words a task is made of, where they are not yours (outsideWords): a connected app's own ask; what gives such work
+   * again, fixes it or goes on from it (`after`, a step of it, what comes after it); and what follows in a conversation such
+   * words began, or one of theirs. Whoever makes the task, that follows it. An app's is approved as its work was, or by your
+   * giving it; a proposal never yet.
    */
-  private appOf(words: TaskWords, input: TeamTaskInput, proposed: boolean): TeamTaskApp | undefined {
-    if (words.of === "app") return { id: words.app.id, name: words.app.name, ...(words.app.answered ? { answered: true } : {}) };
-    const after = words.of === "agent" || words.after === null ? null : this.task(words.after);
-    if (words.of !== "agent" && words.after !== null && !after) throw new TeamError(404, "No such team task to give again.");
-    const app: TeamTaskApp | null | undefined =
-      after?.app ??
-      (words.of === "agent" ? this.appOfChain(words.chainId) : null) ??
-      (input.from ? this.task(input.from.task)?.app : undefined) ??
-      (input.dependsOn ?? []).map((before) => this.task(before)?.app).find(Boolean);
-    if (!app) return undefined;
-    const approved = proposed ? undefined : words.of === "you" ? this.now() : app.approved;
-    return { id: app.id, name: app.name, ...(approved !== undefined ? { approved } : {}) };
+  private madeOf(words: TaskWords, input: TeamTaskInput, room: TeamRoom, proposed: boolean): { app?: TeamTaskApp; through?: string } {
+    const after = words.of === "agent" || words.of === "app" || words.after === null ? null : this.task(words.after);
+    if (words.of !== "agent" && words.of !== "app" && words.after !== null && !after) throw new TeamError(404, "No such team task to give again.");
+    const from = [after, input.from ? this.task(input.from.task) : null, ...(input.dependsOn ?? []).map((before) => this.task(before))];
+    const made = [outsideWords(after), words.of === "agent" ? this.outsideOfChain(words.chainId) : null, ...from.slice(1).map(outsideWords), outsideWords(madeOfRoom(room))];
+    const app = made.find((one) => one?.of === "app");
+    // (Each of the two is kept where both are so: what one withholds isn't given for the other.)
+    const through = from.map((task) => task?.through).find((one) => one !== undefined) ?? made.find((one) => one?.of === "device")?.id;
+    const approved = !app || proposed ? undefined : words.of === "you" ? this.now() : from.find((task) => task?.app?.id === app.id)?.app?.approved;
+    const its: TeamTaskApp | undefined = words.of === "app" ? { id: words.app.id, name: words.app.name, ...(words.app.answered ? { answered: true } : {}) } : app?.of === "app" ? { id: app.id, name: app.name, ...(approved !== undefined ? { approved } : {}) } : undefined;
+    return { ...(its ? { app: its } : {}), ...(through !== undefined ? { through } : {}) };
   }
   /** The one door a task is made by (TaskWords). */
   createTask(raw: TeamTaskInput, by: TaskBy): TeamTask {
@@ -887,11 +909,9 @@ export class TeamStore {
         if (!point) throw new TeamError(400, `Task ${source.id} has no step ${input.from.step} kept to start from.`);
         from = { task: source.id, step: point.step, commit: point.commit, command: point.command };
       }
-      const app = this.appOf(words, input, propose);
+      const { app, through } = this.madeOf(words, input, room, propose);
       const before = "after" in words && words.after !== null ? this.task(words.after) : null;
-      // Whose words it is made of follows it as the app does: the conversation's, the work's it goes on from, the room's.
-      const through = [words.of === "agent" ? this.throughOfChain(words.chainId) : null, before?.through, input.from ? this.task(input.from.task)?.through : null, ...(input.dependsOn ?? []).map((one) => this.task(one)?.through), room.through].find((one) => one != null);
-      const chain = words.of === "agent" ? words.chainId : this.chain(room, app, through ?? null);
+      const chain = words.of === "agent" ? words.chainId : this.chain(room, { app, through });
       // An agent's task is proposed to you: it is written down where it was asked for, and waits for your approval. So
       // is the work the primary offers an idle agent from your backlog (backlog.ts): a proposal isn't a give.
       const proposed = propose ? { proposedBy: agent ?? givenBy ?? TEAM_PRIMARY } : {};
@@ -1083,7 +1103,8 @@ export class TeamStore {
       ...(asked ? { room: {
         id: asked.id, name: asked.name, members: asked.members, direct: asked.direct, paused: asked.paused,
         messages: this.messages(asked.id, OVERVIEW.messages).map(({ speaker, speakerName, text, createdAt }) => ({ speaker, speakerName, text: clipped(text, OVERVIEW.message), createdAt })),
-        tasks: this.tasks(asked.id).slice(0, 32).map(({ id, title, assignee, status, verified, app }) => ({ id, title, assignee, status, verified, ...(app ? { app: { name: appName(app.name), approved: app.approved !== undefined } } : {}) })),
+        ...(asked.outside ? { outside: asked.outside.name } : {}),
+        tasks: this.tasks(asked.id).slice(0, 32).map(({ id, title, assignee, status, verified, app, through }) => ({ id, title, assignee, status, verified, ...(through === undefined ? {} : { through: true as const }), ...(app ? { app: { name: appName(app.name), approved: app.approved !== undefined } } : {}) })),
       } } : {}),
       spare: this.spare(all),
     };
