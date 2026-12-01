@@ -1,4 +1,4 @@
-import { type BuiltRequest, ConnectorError, ConnectorManifest, redact } from "@invincible/core";
+import { type BuiltRequest, ConnectorError, ConnectorManifest, redact, redactAnswer } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import { privateConnector, publicIds } from "./connector-catalog.ts";
 import { withoutScripts, withoutTags } from "./html-text.ts";
@@ -193,7 +193,8 @@ export async function sendConnectorRequest(ctx: SendContext, manifest: Connector
   const unknown = !changes || outcome === "not done" ? null : unread ? `it answered ${response.status}, and the answer ${unread}` : outcome === "unknown" ? `it answered ${response.status}` : null;
   const known = key ? [key, Buffer.from(key).toString("base64")] : [];
   const ids = publicIds(manifest);
-  const clean = redact(changes && !packed ? [pointedTo(manifest, request, response), text].filter(Boolean).join("\n") : text, known, ids ? { isPublic: ids } : {});
+  const said = redactAnswer(text, known, ids ? { isPublic: ids } : {});
+  const clean = changes && !packed ? redact([pointedTo(manifest, request, response), said].filter(Boolean).join("\n"), known, ids ? { isPublic: ids } : {}) : said;
   const clipped = clean.length > RETURNED_CHARS;
   return {
     ok: (response.ok || (changes && outcome === "done")) && !packed && !brokeOff,

@@ -91,6 +91,11 @@ describe("the key gateway", () => {
     const res = await w.call("/key/stripe/v1/charges", { headers: { authorization: `Bearer ${w.token}` } });
     expect(res.status).toBe(401);
     expect(await res.text()).not.toContain(KEY);
+    // (In JSON too, as its strings say it: spelled in escapes, and another at a line's beginning.)
+    const aws = ["AKIA", "FAKE".repeat(4)].join("");
+    const echoed = [...KEY].map((char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+    w.answer(() => new Response(`{ "error":"invalid key ${echoed}\\n${aws}" }`, { status: 401 }));
+    expect(await (await w.call("/key/stripe/v1/charges", { headers: { authorization: `Bearer ${w.token}` } })).text()).toBe('{ "error":"invalid key [redacted]\\n[redacted AWS access key]" }');
   });
 
   test("what can be given: a key pinned to an https address that is nobody else's; a model's or a connector's, or one pinned nowhere, never", async () => {

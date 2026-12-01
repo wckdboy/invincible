@@ -1,4 +1,4 @@
-import { redact, type TeamKeyGrant } from "@invincible/core";
+import { redact, redactAnswer, type TeamKeyGrant } from "@invincible/core";
 import { type GatewayTokens, neverLeft, SENT_ONCE } from "@invincible/models";
 import type { Vault } from "@invincible/ledger";
 import type { LedgerEntryInput } from "@invincible/sandbox";
@@ -125,7 +125,7 @@ export async function handleKeyGateway(req: Request, ctx: KeyGatewayContext): Pr
   for (const [field, value] of upstream.headers) if (RETURNED.test(field)) out.set(field, value);
   if (!upstream.ok) {
     // An error's words are small: read whole, scrubbed in case the API echoes the key back.
-    return new Response(redact(await upstream.text(), [key]), { status: upstream.status, headers: out });
+    return new Response(redactAnswer(await upstream.text(), [key]), { status: upstream.status, headers: out });
   }
   return new Response(upstream.body, { status: upstream.status, headers: out });
 }

@@ -120,6 +120,21 @@ describe("sending a request", () => {
     expect(result.body).toContain("[redacted]");
   });
 
+  test("an answer that is JSON is read string by string: a key at a line's beginning, one with a control in it, and an echoed key spelled in escapes are taken out, the rest as it came; one that is cut, by its escapes", async () => {
+    const v = vault();
+    v.set("forge", KEY, { provider: "forge", origin: "https://api.forge.test" });
+    const aws = ["AKIA", "FAKE".repeat(4)].join("");
+    const echoed = [...KEY].map((char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+    const answer = `{ "id": 12345678901234567890,  "log":"one\\n${aws}\\ttwo", "more":"${[...aws].join("\\u0007")}", "sent":"${echoed}", "\\n${aws}":[1.50] }`;
+    const said = async (body: string) => {
+      const { fetch } = recorder(() => new Response(body, { headers: { "content-type": "application/json" } }));
+      return (await sendConnectorRequest({ vault: v, fetch }, forge, buildRequest(forge, "me"))).body;
+    };
+    expect(await said(answer)).toBe('{ "id": 12345678901234567890,  "log":"one\\n[redacted AWS access key]\\ttwo", "more":"[redacted AWS access key]", "sent":"[redacted]", "\\n[redacted AWS access key]":[1.50] }');
+    expect(await said(`{"log":"one\\n${aws}\\ttwo`)).toBe('{"log":"one\\n[redacted AWS access key]\\ttwo');
+    expect(await said('{"plain": "one\\ntwo" }')).toBe('{"plain": "one\\ntwo" }');
+  });
+
   test("a service's own ids are its own, not keys: Drive's file ids and Graph's mail ids come back whole; a key never does, nor another service's ids", async () => {
     const driveId = "1wvUWlyaIe7610BS3JpoTY7JC7UIdxi1U";
     const mailId = "AAMkADVhYzM0NjQ3LTVmYzYtNDQ4Yi1hNGQ0LTFiYzBkZjQxMmQ4NQBGAAAAAACxFakeMessageId=";

@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { isReservedGatewayScope, randomId, redact, sha256B64u, type Usage } from "@invincible/core";
+import { isReservedGatewayScope, randomId, redact, redactAnswer, sha256B64u, type Usage } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import { usageReader } from "./gateway-usage.ts";
 import { askedOf } from "./plain-answers.ts";
@@ -472,7 +472,7 @@ export async function handleGateway(request: Request, ctx: GatewayContext): Prom
   }
   if (!upstream.ok) {
     // Error bodies are small; scrub them in case the provider echoes the key back.
-    const text = redact(await upstream.text(), [provider.apiKey]);
+    const text = redactAnswer(await upstream.text(), [provider.apiKey]);
     // A refusal that says the allowance is spent, and until when (in its words, or a 429's retry-after), is remembered
     // as chat's are: the node's other calls pass it over, and its usage meter says it.
     // (A listing names no model: only a plan's refusal of one says anything of its window.)

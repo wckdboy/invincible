@@ -93,6 +93,12 @@ function keysThroughMarks(text: string): SecretFinding[] {
   return found.sort((a, b) => a.index - b.index);
 }
 
+/** What JSON spells in letters after a backslash (a line's end, a control), where nothing of it is a letter of a word. */
+const ESCAPED = /\\(?:[bfnrt]|u[0-9A-Fa-f]{4})/;
+const ESCAPES = new RegExp(ESCAPED.source, "g");
+/** A text with a space for each of those letters: as long, and a word begins after it. */
+const edged = (text: string): string => text.replace(ESCAPES, (escape) => `\\${" ".repeat(escape.length - 1)}`);
+
 /*
  * What is scanned here may be anyone's words (a server's answer of half a megabyte), read on the node's own thread: every
  * rule takes time in step with the text's length, whatever the text. A rule that tried again from each character, or
@@ -493,7 +499,8 @@ function signed(text: string, least: number, marks: boolean): SecretFinding[] {
  * read twice, as it is written and as it is shown: a key with a zero-width space, a tag or a variation selector between its
  * characters is the key it is shown as, found with what hides in it. What is found as it is written is found still: this
  * finds more, never less. (Of one found both ways, the longer.) And its keys known by name a third time, where what hid may
- * be where one begins or ends: beside a word, or another key, that nothing drawn parts it from. The controls alone part tokens of no kind that is known by
+ * be where one begins or ends: beside a word, or another key, that nothing drawn parts it from. After one of JSON's escapes
+ * one may begin, too. The controls alone part tokens of no kind that is known by
  * name still: tools put them between fields that each look like nothing (git's %x00, what ends in a NUL, a form feed).
  */
 export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFinding[] {
@@ -511,9 +518,13 @@ export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFindin
     const tokensOf: Reading = withControls(text);
     findings = both(findings, read({ text: shown.text.slice(0, end), from: shown.from }, tokensOf, opts, looks));
   }
+  // (A key known by name after one of JSON's escapes begins there: JSON that is cut, or stands in other words, as text.)
+  const escapes = !opts.asWritten && ESCAPED.test(text);
+  if (escapes) findings = both(findings, keys(edged(text)));
   if (!opts.asWritten && holdsRuns(text)) {
     const marked = withMarks(text);
     findings = both(findings, placed(keysThroughMarks(marked.text), marked.from));
+    if (escapes) findings = both(findings, placed(keysThroughMarks(edged(marked.text)), marked.from));
   }
   if (rest < whole.length) findings.push({ kind: TOO_LONG, index: rest, length: whole.length - rest });
   return rest < cut ? findings.sort((a, b) => a.index - b.index) : findings;
@@ -555,6 +566,57 @@ export function redact(text: string, knownValues: (string | null | undefined)[] 
   return marked(out, findings).text;
 }
 
+/** Where each string of a text that is JSON is: its quotes' places. Each character is looked at once or twice. */
+function* strings(json: string): Generator<{ from: number; to: number }> {
+  for (let from = json.indexOf('"'); from >= 0; ) {
+    let to = from;
+    for (let odd = true; odd; ) {
+      to = json.indexOf('"', to + 1);
+      if (to < 0) return;
+      let back = to;
+      while (json[back - 1] === "\\") back--;
+      odd = (to - back) % 2 === 1;
+    }
+    yield { from, to: to + 1 };
+    from = json.indexOf('"', to + 1);
+  }
+}
+
+/**
+ * A text somebody answered with, redacted as redact() does; and where it is JSON, each of its strings (its names too, and
+ * JSON in one) as it is: JSON spells a line's end in letters, and a control out. What holds nothing stays as it came.
+ */
+export function redactAnswer(text: string, knownValues: (string | null | undefined)[] = [], opts: ScanOptions = {}): string {
+  return redact(isJson(text) ? stringsOf(text, (said) => redactAnswer(said, knownValues, opts)) : text, knownValues, opts);
+}
+
+/** Whether a text is JSON that spells something with a backslash, which its strings are read for (what doesn't is as it is). */
+function isJson(text: string): boolean {
+  if (text.length > SCAN_LIMIT || !text.includes("\\") || !/^\s*[{["]/.test(text)) return false;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** JSON with each of its strings that `clean` changes written as it says, and the rest as it was. */
+function stringsOf(json: string, clean: (said: string) => string): string {
+  const parts: string[] = [];
+  let at = 0;
+  for (const { from, to } of strings(json)) {
+    const spelled = json.slice(from, to);
+    if (!spelled.includes("\\")) continue;
+    const said = JSON.parse(spelled) as string;
+    const left = clean(said);
+    if (left === said) continue;
+    parts.push(json.slice(at, from), JSON.stringify(left));
+    at = to;
+  }
+  return parts.join("") + json.slice(at);
+}
+
 /**
  * A value as JSON, with whatever is secret-shaped in its texts and its names, and in the JSON they come to, replaced with a marker. (JSON
  * spells a control character out, and a line's end as two characters, the second a letter: a key with one between its
@@ -562,7 +624,7 @@ export function redact(text: string, knownValues: (string | null | undefined)[] 
  */
 export function redactedJson(value: unknown): string {
   const clean = (held: unknown): unknown => {
-    if (typeof held === "string") return redact(held);
+    if (typeof held === "string") return redactAnswer(held);
     if (held === null || typeof held !== "object" || Array.isArray(held)) return held;
     return Object.fromEntries(Object.entries(held).map(([name, of]) => [redact(name), of]));
   };

@@ -197,6 +197,16 @@ describe("through the gateway", () => {
     expect(kept!.said).not.toContain("A".repeat(20));
   });
 
+  test("a refusal in JSON that says a key at a line's beginning, or its own in escapes, is passed on and kept without it", async () => {
+    const g = gateway();
+    const own = ["FAKE", "mimo-token", "key"].join("-");
+    const aws = ["AKIA", "FAKE".repeat(4)].join("");
+    const echoed = [...own].map((char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+    g.setAnswer(() => new Response(`{ "error": { "message": "Invalid API Key ${echoed}\\n${aws}" } }`, { status: 401, headers: { "content-type": "application/json" } }));
+    expect(await (await g.call()).text()).toBe('{ "error": { "message": "Invalid API Key [redacted]\\n[redacted AWS access key]" } }');
+    expect(JSON.stringify(refusedKeysOf(g.store).list())).not.toMatch(/mimo-token-key|FAKEFAKE/);
+  });
+
   test("a 429 (a spent allowance, not a refused key) is not remembered as a refused key", async () => {
     const g = gateway();
     g.setAnswer(() => new Response('{"error":{"message":"Too Many Requests"}}', { status: 429, headers: { "content-type": "application/json" } }));

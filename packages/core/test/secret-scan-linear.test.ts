@@ -13,7 +13,7 @@ import { LONGEST, WORST } from "./secret-scan-worst.ts";
  * at its place, and the same text left by redact(). Past its two bounds (SCAN_LIMIT, LOOKS) it may find more, never less;
  * and of a text that holds what is never drawn, it finds what that scan finds in it as it is written and as it is shown
  * (its tokens of no kind that is known by name, as it is shown but for its controls, which part them), and the keys known by
- * name in what is shown of it between any two places where something hid.
+ * name in what is shown of it between any two places where something hid, and after JSON's escapes.
  */
 
 /** The same texts each time (a failure says which), and others where a seed is given. */
@@ -116,16 +116,24 @@ const listed = (kind: string): number => (kind === TOKEN ? 1_000 : kind === "pas
 const inOrder = (a: SecretFinding, b: SecretFinding): number => a.index - b.index || listed(a.kind) - listed(b.kind) || b.length - a.length;
 /** What the scan of before finds in a text as it is written and as it is shown: each, but one within another of its kind. */
 function bothWays(text: string, opts: ScanOptions = {}): SecretFinding[] {
-  const written = before.findSecrets(text, opts);
-  if (!hides(text)) return written;
   const inside = (f: SecretFinding, others: SecretFinding[]) => others.some((o) => o.kind === f.kind && o.index <= f.index && f.index + f.length <= o.index + o.length);
-  const more = foundShown(text, opts).filter((f) => !inside(f, written));
-  return [...written.filter((f) => !inside(f, more)), ...more].sort(inOrder);
+  let found = before.findSecrets(text, opts);
+  for (const reading of [hides(text) ? foundShown(text, opts) : [], escapes(text) ? keysIn(edged(text)) : []]) {
+    const more = reading.filter((f) => !inside(f, found));
+    if (more.length) found = [...found.filter((f) => !inside(f, more)), ...more].sort(inOrder);
+  }
+  return found;
 }
+/** A text with a space for each letter of JSON's escapes (a line's end, a control), which is no letter of a word: as long as it was. */
+const edged = (text: string): string => text.replace(/\\[bfnrt]/g, "\\ ").replace(/\\u[0-9a-fA-F]{4}/g, "\\     ");
+const escapes = (text: string): boolean => edged(text) !== text;
+/** The keys known by name that the scan of before finds in a text. */
+const keysIn = (text: string): SecretFinding[] => before.findSecrets(text).filter((f) => f.kind !== TOKEN && f.kind !== "password assignment");
 /** Whether two characters of a text may be drawn as one after the other where something is between them: what is never drawn, or a carriage return alone. */
 const runs = (text: string): boolean => hides(text.replace(/\u0085/g, "")) || /\r(?!\n)/.test(text);
 /** The keys known by name that the scan of before finds in what is shown of a text between any two places where something hid, where each is written. */
-function foundAtEdges(text: string): SecretFinding[] {
+const foundAtEdges = (text: string): SecretFinding[] => [...atEdges(text), ...(escapes(text) ? atEdges(edged(text)) : [])].sort((a, b) => a.index - b.index);
+function atEdges(text: string): SecretFinding[] {
   let shown = "";
   const from: number[] = [];
   const edges = new Set([0]);
@@ -142,16 +150,14 @@ function foundAtEdges(text: string): SecretFinding[] {
   for (const start of edges) {
     for (const end of new Set([...edges, shown.length])) {
       if (end <= start) continue;
-      for (const f of before.findSecrets(shown.slice(start, end))) {
-        if (f.kind !== TOKEN && f.kind !== "password assignment") found.set(`${f.kind} ${f.index + start} ${f.length}`, { ...f, index: f.index + start });
-      }
+      for (const f of keysIn(shown.slice(start, end))) found.set(`${f.kind} ${f.index + start} ${f.length}`, { ...f, index: f.index + start });
     }
   }
   return placed([...found.values()], from).sort((a, b) => a.index - b.index);
 }
 /** What is left of a text once each known value, and all that, is taken out. */
 function leftBothWays(text: string, known: (string | null | undefined)[] = [], opts: ScanOptions = {}): string {
-  if (!hides(text) && !/\r/.test(text)) return before.redact(text, known, opts);
+  if (!hides(text) && !/\r/.test(text) && !escapes(text)) return before.redact(text, known, opts);
   let left = text;
   for (const value of known) {
     if (!value || value.length < 6) continue;
@@ -202,7 +208,7 @@ describe("the scan finds what it found before", () => {
       const it = text(c);
       const known = c.below(5) ? [] : [it.slice(3, 12)];
       const isPublic = c.below(6) ? undefined : (token: string) => token.length % 2 === 0;
-      const old = said(hides(it) || /\r/.test(it) ? scanBothWays : before, it, known, isPublic);
+      const old = said(hides(it) || /\r/.test(it) || escapes(it) ? scanBothWays : before, it, known, isPublic);
       if (old.found.length) found++;
       if (hides(it)) {
         hidden++;

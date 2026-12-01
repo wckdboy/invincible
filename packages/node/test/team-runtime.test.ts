@@ -137,7 +137,7 @@ test("workspace tool calls keep the assigned VM and share one bounded preparatio
 
 test("what a command in its workspace printed is read by its model without a key in it, at a line's beginning and with a control between its characters", async () => {
   const key = ["AKIA", "FAKE".repeat(4)].join("");
-  const f = fixture([call("workspace_exec", { command: "cat notes" }), call("message_agent", { kind: "agent", to: `lin\n${key}`, text: "x" }), say("Read.")], { exec: async () => result({ stdout: `one\n${key}\n${[...key].join("\u0007")}\n` }) });
+  const f = fixture([call("workspace_exec", { command: "cat notes" }), call("message_agent", { kind: "agent", to: `lin\n${key}`, text: "x" }), say("Read.")], { exec: async () => result({ stdout: `one\n${key}\n${[...key].join("\u0007")}\n{"log":"one\\n${key}\\ttwo"}\n`, stderr: JSON.stringify({ log: `one\n${[...key].join("\u0007")}` }) }) });
   expect(await f.runtime.respond(member, room, [], f.context)).toBe("Read.");
   const told = f.bodies[1].messages.findLast((m: any) => m.role === "tool").content as string;
   expect([told.includes("[redacted AWS access key]"), /FAKE|\\u0007/.test(told)]).toEqual([true, false]);
