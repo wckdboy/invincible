@@ -31,6 +31,11 @@ export const OWNER_SCOPES: Scope[] = [...SCOPES];
  * before it would refuse the whole event).
  */
 export const TEAM_SCOPE = "team";
+/**
+ * What an answer uses that your agents give there, on your word about that device (allowTeam's `answers`): their memory,
+ * connections and computers, as the agents they are. The device's own key opens none of it.
+ */
+export const ANSWER_SCOPES: Scope[] = ["mind:read", "mind:write", "connect", "sandbox"];
 /** What a route asks for: a scope, or that. */
 export const RouteScope = z.enum([...SCOPES, TEAM_SCOPE]);
 export type RouteScope = z.infer<typeof RouteScope>;

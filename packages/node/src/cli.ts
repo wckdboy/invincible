@@ -1171,12 +1171,19 @@ Next:
       }
       const target = matches.find((d) => d.id === sub) ?? matches[0]!;
       // (To talk to your agents and give them work is kept on this node, not with the scopes every node holds.)
-      const named = rest.filter((scope) => scope !== TEAM_SCOPE);
-      const team = named.length < rest.length ? command === "grant" : (target.team ?? false);
-      if (named.length < rest.length) await admin.call("allowTeam", { device: target.id, allow: team });
+      // (`answers`: what your agents answer there uses what is theirs. It goes with team, and is taken back with it.)
+      const named = rest.filter((scope) => scope !== TEAM_SCOPE && scope !== "answers");
+      let team = target.team ?? false;
+      let answers = target.answers ?? false;
+      if (named.length < rest.length) {
+        if (rest.includes(TEAM_SCOPE)) team = command === "grant";
+        if (rest.includes("answers")) answers = command === "grant";
+        if (answers && rest.includes("answers") && !team) fail(`what your agents use in an answer there goes with ${TEAM_SCOPE}: invincible grant ${sub} ${TEAM_SCOPE} answers`);
+        answers = (await admin.call<{ answers: boolean }>("allowTeam", { device: target.id, allow: team, ...(team && rest.includes("answers") ? { answers } : {}) })).answers;
+      }
       const scopes = command === "grant" ? [...new Set([...target.scopes, ...named])] : target.scopes.filter((scope) => !named.includes(scope));
       if (named.length) await admin.call("setDeviceScopes", { device: target.id, scopes });
-      console.log(`${target.name} may now: ${[...scopes, ...(team ? [TEAM_SCOPE] : [])].join(", ") || "nothing"}`);
+      console.log(`${target.name} may now: ${[...scopes, ...(team ? [TEAM_SCOPE] : [])].join(", ") || "nothing"}${answers ? "; what your agents answer there uses their memory, connections and computers" : ""}`);
       return;
     }
 

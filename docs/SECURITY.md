@@ -1155,7 +1155,12 @@ It reaches you by Web Push, to your own paired devices only. No messaging gatewa
   from either (what it hands another agent, a task given again, a fix), no call is an agent's own to approve, and no standing
   order answers it: each waits for you, saying whose words it came of. So it is for whoever goes on there, you on your phone
   too, where your agent leads no other agent either; the chat and the room say so. Your own chats and rooms are as they were.
-  **Residual risk:** what an agent keeps of it (a note, a file in its VM) is the agent's, as what it reads on a page is, and
+  What your agents use in an answer there is your word about that device (`invincible grant <device> team answers`), and off
+  until you give it: until then nothing of yours goes with it (no memory, no fact about you, nothing archived) and no tool
+  there reaches any. Given, they use their memory, connections and computers as the agents they are (`ANSWER_SCOPES`): what
+  they keep is an agent's, what would leave or delete waits, a private connector's rules hold. The device's own key opens none
+  of it, and it is taken back by itself or with `team`. **Residual risk:** what an agent may read, whoever speaks through the
+  device can ask it for. And what an agent keeps of it (a note, a file in its VM) is the agent's, as what it reads on a page is, and
   marks nothing. And a device is one others speak through from your word on, not before: give `team` as you pair it.
 - **An app's server in between** (`inv relay`, `inv acp`). An app whose server reaches the node for your devices is given a
   device of its own, which chats and reads and never answers for you: no `fleet:admin`. Whatever shares that server's

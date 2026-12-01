@@ -36,6 +36,8 @@ const github = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 /** The tools each call was offered, by the words it was asked with last; and turns held open until let go. */
 const offered = new Map<string, string[]>();
+/** What each was sent whole, by the same words. */
+const sent = new Map<string, string>();
 let letGo: (() => void) | null = null;
 /** Whoever is told to open one opens an issue, once, by the title it was told last; told to tell someone, it does; told to wait, it waits. */
 const model = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request) => {
@@ -44,7 +46,11 @@ const model = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request)
   const said = JSON.stringify(messages);
   const title = [...said.matchAll(/open the issue (\w+)/g)].at(-1)?.[1];
   const may = tools?.some((tool) => tool.function.name === "connector_call");
-  for (const [word] of said.matchAll(/mark\w+/g)) if (!offered.has(word)) offered.set(word, (tools ?? []).map((tool) => tool.function.name));
+  for (const [word] of said.matchAll(/mark\w+/g)) if (!offered.has(word)) offered.set(word, (tools ?? []).map((tool) => tool.function.name)), sent.set(word, said);
+  const keep = /keep the note (\w+)/.exec(said)?.[1];
+  if (keep && !done && tools?.some((tool) => tool.function.name === "remember")) {
+    return new Response(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_3", function: { name: "remember", arguments: JSON.stringify({ text: `The note ${keep}.` }) } }] } }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  }
   if (said.includes("wait for me") && !said.includes("steered in") && letGo === null) await new Promise<void>((resolve) => (letGo = resolve));
   const told = /tell grace to ([\w ]+)/.exec(said)?.[1];
   const delta = told && title && told.includes(title) && !done && tools?.some((tool) => tool.function.name === "message_agent") && said.includes("You are Ada") ? { tool_calls: [{ index: 0, id: "call_2", function: { name: "message_agent", arguments: JSON.stringify({ to: "grace", text: `Please ${told}` }) } }] } : title && may && !done ? { tool_calls: [{ index: 0, id: "call_1", function: { name: "connector_call", arguments: JSON.stringify({ connector: "github", tool: "issue.create", args: { owner: "lin-example", repo: "notes", title }, why: "You asked." }) } }] } : { content: "Done." };
@@ -123,7 +129,7 @@ beforeAll(async () => {
   await admin("saveAgent", { id: "grace", name: "Grace", role: "engineer", repository: "https://github.com/lin-example/notes" });
   phone = await pair("phone");
   server = await pair("the app's server", ["chat"]);
-  await admin("allowTeam", { device: server.id, allow: true });
+  await admin("allowTeam", { device: server.id, allow: true, answers: true });
 }, 30_000);
 afterAll(async () => {
   await daemon?.stop();
@@ -158,8 +164,10 @@ describe("through a device others speak through", () => {
   }, 30_000);
 
   test("what you go on with, in a chat begun there, waits for you", async () => {
+    await admin("allowTeam", { device: server.id, allow: true, answers: false });
     const id = await chat(server, "When I say go, open the issue Delta");
     expect(await action("Delta")).toBeUndefined();
+    await admin("allowTeam", { device: server.id, allow: true, answers: true });
     await chat(phone, "Go.", { conversation: id });
     const asked = await until(() => action("Delta"));
     expect([asked.state, opened]).toEqual(["waiting", []]);
@@ -208,7 +216,6 @@ describe("through a device others speak through", () => {
     await chat(phone, "markthree");
     expect(["markone", "marktwo", "markthree"].map((word) => offered.get(word)!.includes("team_approve"))).toEqual([false, false, true]);
     expect(offered.get("marktwo")).toContain("connector_call");
-    expect(offered.get("markone")).not.toContain("connector_call");
     const list = (await phone.api<{ conversations: { id: string; through?: string }[] }>("conversations")).conversations;
     expect([list.find((one) => one.id === theirs)!.through, list.filter((one) => one.through !== undefined && one.through !== server.id)]).toEqual([server.id, []]);
   }, 30_000);
@@ -276,7 +283,7 @@ describe("through a device others speak through", () => {
     await admin("allowTeam", { device: server.id, allow: false });
     expect([(await server.call("directAgent", { id: "ada" })).status, (await server.call("draftLoop", {})).status]).toEqual([403, 403]);
     expect((await server.api<{ conversations: { through?: string }[] }>("conversations")).conversations.filter((one) => one.through !== server.id)).toEqual([]);
-    await admin("allowTeam", { device: server.id, allow: true });
+    await admin("allowTeam", { device: server.id, allow: true, answers: true });
   }, 60_000);
 
   test("a task given there, or by an agent you connected, says so, and what follows from it does too", async () => {
@@ -297,15 +304,92 @@ describe("through a device others speak through", () => {
   test("it is so after a restart, and once the device may no longer", async () => {
     const theirs = await chat(server, "When I say now, open the issue Kappa");
     const { room } = await server.api<{ room: TeamRoom }>("directAgent", { id: "ada" });
-    await admin("allowTeam", { device: server.id, allow: false });
     await daemon.stop();
     daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, shutdownGraceMs: 100, fetch: github, lookIntervalMs: false });
-    await chat(phone, "Now.", { conversation: theirs });
-    expect((await until(() => action("Kappa"))).state).toBe("waiting");
     await post(phone, room.id, "Please open the issue Lambda");
     await until(() => action("Lambda"));
     await settled();
     expect([(await action("Lambda"))!.state, opened]).toEqual(["waiting", []]);
+    await admin("allowTeam", { device: server.id, allow: false });
+    await chat(phone, "Now.", { conversation: theirs });
+    expect([(await until(() => action("Kappa"))).state, opened]).toEqual(["waiting", []]);
+    await admin("allowTeam", { device: server.id, allow: true, answers: true });
+  }, 30_000);
+});
+
+describe("what your agents use in an answer there is your word, and off until you give it", () => {
+  const answers = (allow: boolean) => admin("allowTeam", { device: server.id, allow: true, answers: allow });
+
+  test("until then nothing of yours goes with it, and it has no tool to reach any", async () => {
+    await answers(false);
+    await admin("remember", { text: "The owner's door is blue." });
+    await chat(phone, "markmine: what colour is the owner's door?");
+    await chat(server, "marktheirs: what colour is the owner's door?");
+    expect(["markmine", "marktheirs"].map((word) => sent.get(word)!.includes("door is blue"))).toEqual([true, false]);
+    expect(["recall", "remember", "archive_search", "connectors", "connector_call", "sandbox_exec", "ledger"].filter((tool) => offered.get("marktheirs")!.includes(tool))).toEqual([]);
+    const { room } = await server.api<{ room: TeamRoom }>("directAgent", { id: "grace" });
+    await post(server, room.id, "markroom: what colour is the owner's door?");
+    await until(() => offered.has("markroom"));
+    await settled();
+    expect(offered.get("markroom")!.filter((tool) => ["recall", "remember", "archive_search", "connectors", "connector_call", "ledger"].includes(tool))).toEqual([]);
+    expect((await server.api<{ scopes: string[]; answers?: true }>("whoami")).answers).toBeUndefined();
+  }, 30_000);
+
+  test("given, your agent has its memory and connections as itself: what it keeps is an agent's, and what would leave waits", async () => {
+    await answers(true);
+    await chat(server, "marknow: what colour is the owner's door?");
+    expect(sent.get("marknow")).toContain("door is blue");
+    expect(["recall", "remember", "connector_call", "sandbox_exec"].filter((tool) => !offered.get("marknow")!.includes(tool))).toEqual([]);
+    expect(offered.get("marknow")!.filter((tool) => /^team|^about_you|^mac$|^computer$|^outside/.test(tool))).toEqual([]);
+    await chat(server, "Please keep the note Omega");
+    expect((await admin<{ memories: { text: string; trust: string }[] }>("recall", { q: "note Omega" })).memories.filter((one) => one.text.includes("Omega")).map((one) => one.trust)).toEqual(["agent"]);
+    await chat(server, "Please open the issue Mu");
+    expect([(await until(() => action("Mu"))).state, opened]).toEqual(["waiting", []]);
+    const { room } = await server.api<{ room: TeamRoom }>("directAgent", { id: "grace" });
+    await post(server, room.id, "markgrace: good evening");
+    await until(() => offered.has("markgrace"));
+    await settled();
+    expect(offered.get("markgrace")).toContain("recall");
+  }, 30_000);
+
+  test("the device's own key opens nothing more by it, and it says so of itself and to you", async () => {
+    for (const [name, input] of [["recall", { q: "door" }], ["remember", { text: "x" }], ["callConnector", { connector: "github", tool: "issue.create", args: { owner: "lin-example", repo: "notes", title: "Nu" }, why: "x" }], ["archiveSearch", { query: "door" }], ["createSandbox", {}], ["live", undefined], ["actions", undefined]] as const) {
+      expect([name, (await server.call(name, input)).status]).toEqual([name, 403]);
+    }
+    expect(await server.api<{ scopes: string[]; answers?: true }>("whoami")).toMatchObject({ scopes: ["chat", "team"], answers: true });
+    expect((await admin<{ devices: { id: string; answers?: true }[] }>("fleet")).devices.filter((one) => one.answers).map((one) => one.id)).toEqual([server.id]);
+    expect(opened).toEqual([]);
+  }, 30_000);
+
+  test("invincible grant gives it and says so; it goes with team", async () => {
+    const run = async (...args: string[]) => {
+      const proc = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli.ts"), ...args], { env: { INVINCIBLE_HOME: home.dir, INVINCIBLE_KEYSTORE: "file", HOME: root, NO_COLOR: "1", PATH: process.env.PATH ?? "" }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+      return [await proc.exited, (out + err).trim()];
+    };
+    const other = await pair("a kitchen server", ["chat"]);
+    expect(await run("grant", other.id, "answers")).toEqual([1, `invincible: what your agents use in an answer there goes with team: invincible grant ${other.id} team answers`]);
+    expect(await run("grant", other.id, "team", "answers")).toEqual([0, "a kitchen server may now: chat, team; what your agents answer there uses their memory, connections and computers"]);
+    expect(await run("grant", other.id, "team")).toEqual([0, "a kitchen server may now: chat, team; what your agents answer there uses their memory, connections and computers"]);
+    expect(await run("ungrant", other.id, "answers")).toEqual([0, "a kitchen server may now: chat, team"]);
+    expect(await run("grant", other.id, "answers")).toEqual([0, "a kitchen server may now: chat, team; what your agents answer there uses their memory, connections and computers"]);
+    expect(await run("ungrant", other.id, "team")).toEqual([0, "a kitchen server may now: chat"]);
+  }, 30_000);
+
+  test("it is given to such a device alone, by you, and taken back with team or by itself", async () => {
+    expect((await phone.call("allowTeam", { device: phone.id, allow: true, answers: true })).status).toBe(403);
+    expect((await server.call("allowTeam", { device: server.id, allow: true, answers: true })).status).toBe(403);
+    const plain = await pair("a tablet", ["chat"]);
+    expect((await phone.call("allowTeam", { device: plain.id, allow: false, answers: true })).status).toBe(400);
+    const held = async () => (await server.api<{ answers?: true }>("whoami")).answers ?? false;
+    await answers(true);
     await admin("allowTeam", { device: server.id, allow: true });
+    expect(await held()).toBe(true);
+    await answers(false);
+    expect(await held()).toBe(false);
+    await answers(true);
+    await admin("allowTeam", { device: server.id, allow: false });
+    await admin("allowTeam", { device: server.id, allow: true });
+    expect(await held()).toBe(false);
   }, 30_000);
 });

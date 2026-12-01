@@ -11,6 +11,7 @@ import {
   THREAD_HEADER,
   threadNamed,
   askShown,
+  ANSWER_SCOPES,
   type TeamGivenView,
   type TeamSnapshot,
   plainLine,
@@ -881,6 +882,7 @@ export function createApp(ctx: AppContext) {
       role: d.role,
       scopes: d.scopes,
       ...(ctx.teamDevices.has(d.id) ? { team: true as const } : {}),
+      ...(ctx.teamDevices.answers(d.id) ? { answers: true as const } : {}),
       enrolledAt: d.enrolledHlc,
       revokedAt: d.revokedHlc,
       endpoint: d.profile?.endpoint ?? null,
@@ -985,7 +987,7 @@ export function createApp(ctx: AppContext) {
   function primaryFor(p: Principal, through?: string): Principal {
     if (p.kind === "arm") return p;
     // (A fleet node holds every scope and is still not you: Team is yours, and it leads no workers through it.)
-    return { device: `arm:${PRIMARY_ARM}`, kind: "arm", label: PRIMARY_ARM, scopes: p.scopes.filter((s) => !ARM_FORBIDDEN_SCOPES.includes(s)), commandsTeam: (p.kind === "admin" || p.kind === "client") && p.scopes.includes("fleet:admin") && through === undefined, ...(through === undefined ? {} : { through: throughName(through) }) };
+    return { device: `arm:${PRIMARY_ARM}`, kind: "arm", label: PRIMARY_ARM, scopes: usedBy(p).filter((s) => !ARM_FORBIDDEN_SCOPES.includes(s)), commandsTeam: (p.kind === "admin" || p.kind === "client") && p.scopes.includes("fleet:admin") && through === undefined, ...(through === undefined ? {} : { through: throughName(through) }) };
   }
 
   /**
@@ -993,6 +995,10 @@ export function createApp(ctx: AppContext) {
    * of its own, and into none of yours: whoever goes on in those, what an agent would approve alone waits for you.
    */
   const spokenThrough = (p: Principal): boolean => p.kind === "client" && p.spoken === true && !p.scopes.includes("fleet:admin");
+  /** What an answer of your agent's uses: what its asker holds; for a device others speak through, what your word about it gives. */
+  const usedBy = (p: Principal): Scope[] => (spokenThrough(p) ? ["chat", ...(ctx.teamDevices.answers(p.device) ? ANSWER_SCOPES : [])] : p.scopes);
+  /** Whether what's yours goes with an answer: to your own devices, and to an agent that may read the mind itself. */
+  const givenYours = (p: Principal): boolean => (spokenThrough(p) ? ctx.teamDevices.answers(p.device) : isOwner(p) || p.scopes.includes("mind:read"));
   /** Whose words came, as it is said: a device of yours by its name, an agent you connected by its label. */
   const throughName = (id: string): string => plainLine(id.startsWith("arm:") ? `the agent ${id.slice("arm:".length)}` : (ctx.store.device(id)?.name ?? "a device of yours")).slice(0, 80);
   const throughOf = (id: string): { id: string; name: string } => ({ id, name: throughName(id) });
@@ -1455,7 +1461,7 @@ export function createApp(ctx: AppContext) {
    * does (an arm the node minted for that run, `loop.<name>`: no agent can be given such a name). Only those are
    * given its skills and may teach one; any other agent proposes a skill in words, and that waits for you.
    */
-  const hisOwnRun = (p: Principal): boolean => isOwner(p) || (p.kind === "arm" && !!p.label?.startsWith("loop."));
+  const hisOwnRun = (p: Principal): boolean => (isOwner(p) && !spokenThrough(p)) || (p.kind === "arm" && !!p.label?.startsWith("loop."));
   /** The run as its skills' record names it: yours by its id, a loop's under its arm's name. */
   const runRef = (p: Principal, id: string): string => (p.kind === "arm" ? `${armRun(p.label!)}.${id}` : id).slice(0, 100);
   function skillWriter(p: Principal): SkillWriter {
@@ -2346,7 +2352,7 @@ export function createApp(ctx: AppContext) {
     // (A call that asks to go without recalls nothing: an eval of your own work's, whose task the mind may hold the answer to.)
     // What's yours goes with answers to your own devices and to an agent that may read the mind itself: never to one
     // that may only chat (an ACP client others may read), whatever it asks about.
-    const yours = isOwner(p) || p.scopes.includes("mind:read");
+    const yours = givenYours(p);
     const recallFor = !yours || wantMemories === false ? undefined : request.coding ? request.messages.find((m) => m.role === "user") : asked.role === "user" ? asked : undefined;
     // What time it is where you are (your device's zone, else your notifications'), last: it changes every minute. Never
     // with coding work, whose prompt stays the same text turn after turn so a provider can read it from its cache.
@@ -3926,6 +3932,8 @@ export function createApp(ctx: AppContext) {
         // own principal, so every rule of an app's holds (no private connector, every call that isn't a read waits).
         const reach = app ? (apps?.reach(app.id) ?? null) : null;
         const p = app ? (reach as Principal | null) : agentPrincipal(member.id, through ?? null);
+        // In a conversation through a device others speak through, what is an agent's goes with its answer on your word alone.
+        if (!app && through && !ctx.teamDevices.answers(through)) return chatTools([], inProcess(agentPrincipal(member.id, through), signal), explain);
         if (!p) return chatTools([], inProcess(agentPrincipal(member.id), signal), explain);
         const allowed = new Set(["recall", "remember", "skills", "skill_read", "connectors", "connector_tool", "connector_call", "connector_request", "archive_search", "archive_read", "fleet", "compute", "ledger", "notices"]);
         // An agent in sensitive mode saves nothing to the memory every agent shares: their models would read it.
@@ -4323,8 +4331,10 @@ export function createApp(ctx: AppContext) {
       if (p.device === input.device) throw new HttpError(403, "a device can't widen its own access");
       const device = ctx.store.activeDevice(input.device);
       if (!device || device.kind !== "client") throw new HttpError(404, "no such device of yours (a paired phone, browser or command line)");
+      if (input.answers && !input.allow) throw new HttpError(400, "what your agents use in an answer there goes with their talking there: allow that too");
       ctx.teamDevices.set(device.id, input.allow);
-      return { device: device.id, allow: input.allow };
+      if (input.answers !== undefined && input.allow) ctx.teamDevices.setAnswers(device.id, input.answers);
+      return { device: device.id, allow: input.allow, answers: ctx.teamDevices.answers(device.id) };
     },
     giveToTeam: (input, p, req) => {
       if (!leadsTeam(p)) throw new HttpError(403, "only your agent itself gives the agents work this way; you give one among the agents");
@@ -4578,6 +4588,7 @@ export function createApp(ctx: AppContext) {
       device: p.device,
       kind: p.kind,
       scopes: heldBy(p),
+      ...(p.kind === "client" && ctx.teamDevices.answers(p.device) ? { answers: true as const } : {}),
       node: ctx.identity.id,
       nodeName: ctx.nodeName,
       fleet: ctx.store.fleet,

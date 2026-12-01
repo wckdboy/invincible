@@ -1011,8 +1011,11 @@ export const routes = {
     scope: "fleet:admin",
     input: z.strictObject({ device: z.string(), scopes: z.array(ScopeSchema).max(16) }),
   },
-  /** Whether a device of yours may talk to your agents and give them work through this node (TEAM_SCOPE), without fleet:admin. Kept on this node. */
-  allowTeam: { method: "POST", path: "/api/devices/team", scope: "fleet:admin", input: z.strictObject({ device: z.string().min(1).max(120), allow: z.boolean() }) },
+  /**
+   * Whether a device of yours may talk to your agents and give them work through this node (TEAM_SCOPE), without fleet:admin; and with
+   * `answers`, whether what your agents answer there uses what is theirs (ANSWER_SCOPES; left out: as it was). Kept on this node.
+   */
+  allowTeam: { method: "POST", path: "/api/devices/team", scope: "fleet:admin", input: z.strictObject({ device: z.string().min(1).max(120), allow: z.boolean(), answers: z.boolean().optional() }) },
   place: { method: "POST", path: "/api/place", scope: "mind:read", input: PlacementNeeds },
   mintToken: {
     method: "POST",
@@ -1889,6 +1892,8 @@ export interface DeviceView {
   scopes: Scope[];
   /** On this node: it may talk to your agents and give them work without fleet:admin (TEAM_SCOPE). Absent: no. */
   team?: true;
+  /** On this node: what your agents answer there uses what is theirs (ANSWER_SCOPES). Absent: no. */
+  answers?: true;
   enrolledAt: string;
   revokedAt: string | null;
   endpoint: string | null;

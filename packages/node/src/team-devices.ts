@@ -14,6 +14,7 @@ export class TeamDevices {
     db.exec("CREATE TABLE IF NOT EXISTS team_devices (device TEXT PRIMARY KEY, at INTEGER NOT NULL)");
     const columns = new Set(db.query<{ name: string }, []>("PRAGMA table_info(team_devices)").all().map((c) => c.name));
     if (!columns.has("allowed")) db.exec("ALTER TABLE team_devices ADD COLUMN allowed INTEGER NOT NULL DEFAULT 1");
+    if (!columns.has("answers")) db.exec("ALTER TABLE team_devices ADD COLUMN answers INTEGER NOT NULL DEFAULT 0");
     db.exec("CREATE TABLE IF NOT EXISTS team_given (task TEXT PRIMARY KEY, by TEXT NOT NULL, at INTEGER NOT NULL)");
   }
 
@@ -29,7 +30,16 @@ export class TeamDevices {
 
   set(device: string, allow: boolean): void {
     if (allow) this.db.query("INSERT INTO team_devices (device, at, allowed) VALUES (?, ?, 1) ON CONFLICT(device) DO UPDATE SET allowed = 1").run(device, this.now());
-    else this.db.query("UPDATE team_devices SET allowed = 0 WHERE device = ?").run(device);
+    else this.db.query("UPDATE team_devices SET allowed = 0, answers = 0 WHERE device = ?").run(device);
+  }
+
+  /** Whether what your agents answer there uses what is theirs (core's ANSWER_SCOPES). */
+  answers(device: string): boolean {
+    return this.db.query<{ n: number }, [string]>("SELECT 1 AS n FROM team_devices WHERE device = ? AND allowed = 1 AND answers = 1").get(device) !== null;
+  }
+
+  setAnswers(device: string, on: boolean): void {
+    this.db.query("UPDATE team_devices SET answers = ? WHERE device = ?").run(on ? 1 : 0, device);
   }
 
   gave(by: string, task: string): void {

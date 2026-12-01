@@ -138,7 +138,9 @@ the answer back, a line of JSON each way on stdin and stdout: in, `{"id", "to", 
 - Others may run as that server's user, and a paired device is you to your node: with `connect` it sends and deletes
   through your connections without asking, with `mind:write` what it keeps is kept as yours, and an invite carries those
   and `fleet:admin` unless you name what it may. Pair it with little: `invincible invite --client --scopes chat`, then
-  `inv pair` there, then `invincible grant <device> team` on the node if its users may talk to your agents.
+  `inv pair` there, then `invincible grant <device> team` on the node if its users may talk to your agents: it then reaches
+  chats and rooms of its own and nothing else of yours, and what your agents would approve alone waits for you there
+  (docs/SECURITY.md). `invincible grant <device> team answers`: they use their memory, connections and computers in it.
 - By itself it says what waits for you, by its ids alone (`{"waiting": [ids]}`, as that changes, as this machine's own
   device may read it), and `{"reached": false}` while the node isn't there. That device hears it with `mind:read`; without
   it the relay says `{"waiting": null}`, and passes on all the same.
