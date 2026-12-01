@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ActionView, bodyFingerprint, ceilingThreads, clientIdentity, decodeInvite, fromB64u, newClientSecret, pairProof, REFERENCE_SINGLE, type RouteName, routes, SCOPES, signRequest, type TeamRoom, type TeamSnapshot, type TeamTask, utf8 } from "@invincible/core";
+import { type ActionView, bodyFingerprint, ceilingThreads, clientIdentity, decodeInvite, fromB64u, KERNEL, newClientSecret, pairProof, REFERENCE_SINGLE, type RouteName, routes, SCOPES, signRequest, type TeamRoom, type TeamSnapshot, type TeamTask, utf8 } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import { CATALOG, SORT_GUIDE } from "@invincible/models";
 import type { Capabilities } from "../src/capabilities.ts";
@@ -13,6 +13,7 @@ import { sseData } from "../src/inv/client.ts";
 import { SPOKEN_ROUTES } from "../src/spoken.ts";
 import { TeamStore } from "../src/team-store.ts";
 import { offeredIn } from "./offered.ts";
+import { sandboxCaps } from "./fabric-pair.ts";
 import { fakeDocker } from "./fake-docker.ts";
 import { freePort } from "./ports.ts";
 
@@ -23,11 +24,11 @@ import { freePort } from "./ports.ts";
  * stand-ins.
  */
 
-const caps: Capabilities = { os: "linux", arch: "x64", hostname: "words", cores: 4, cpu: "test", memoryGb: 8, hasBattery: false, gpu: [], docker: true, vm: { kvm: false, tools: [] }, tools: ["docker"], localModels: [], tailscale: null, sandbox: { image: true, networks: true } };
+const caps: Capabilities = { ...sandboxCaps("words"), cores: 64, memoryGb: 256 };
 const docker = fakeDocker();
 const measure: Measure = async (reason, body, limit) => {
   const threads = ceilingThreads(body, limit);
-  return { at: Date.now(), tookMs: 1, reason, body: bodyFingerprint(body, limit), cpu: { single: REFERENCE_SINGLE, multi: REFERENCE_SINGLE * threads, threads }, memoryGbps: 9.5 };
+  return { at: Date.now(), tookMs: 1, reason, body: bodyFingerprint(body, limit), cpu: { single: REFERENCE_SINGLE, multi: REFERENCE_SINGLE * threads, threads, kernel: KERNEL } };
 };
 const root = mkdtempSync(join(tmpdir(), "inv-device-words-"));
 const home = new Home(join(root, "node"));
@@ -54,6 +55,9 @@ const offered = new Map<string, string[]>();
 /** What each was sent whole, by the same words. */
 const sent = new Map<string, string>();
 let letGo: (() => void) | null = null;
+/** A tool used once, by the word a message says; and what came of it. */
+const use = new Map<string, { name: string; input: object }>();
+const came = new Map<string, string>();
 /** Whoever is told to open one opens an issue, once, by the title it was told last; told to tell someone, it does; told to wait, it waits. */
 const model = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request) => {
   const { model: asked, messages, tools } = (await request.json()) as { model: string; messages: { role: string; content: unknown }[]; tools?: { function: { name: string; description?: string } }[] };
@@ -64,6 +68,9 @@ const model = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request)
   const title = [...said.matchAll(/open the issue (\w+)/g)].at(-1)?.[1];
   const may = tools?.some((tool) => tool.function.name === "connector_call");
   for (const [word] of said.matchAll(/mark\w+/g)) if (!offered.has(word)) offered.set(word, offeredIn({ tools: tools ?? [] })), sent.set(word, said);
+  const used = [...use.keys()].find((mark) => said.includes(mark));
+  if (used && !done && use.has(used)) return new Response(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_u", function: { name: use.get(used)!.name, arguments: JSON.stringify(use.get(used)!.input) } }] } }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  if (used && done) came.set(used, JSON.stringify(messages.at(-1)));
   const keep = /keep the note (\w+)/.exec(said)?.[1];
   if (keep && !done && tools?.some((tool) => tool.function.name === "remember")) {
     return new Response(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_3", function: { name: "remember", arguments: JSON.stringify({ text: `The note ${keep}.` }) } }] } }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
@@ -149,6 +156,7 @@ beforeAll(async () => {
   store.close();
   home.writeConfig({ v: 1, name: "keep", fleet, port, keystore, advertise: "127.0.0.1" });
   daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, shutdownGraceMs: 100, fetch: github, lookIntervalMs: false, backups: false, archiveIntervalMs: false, ciWatchMs: false, pullWatchMs: false, docker: docker.runner, measure });
+  await until(() => daemon.store.lww(`calibration:${daemon.identity.id}`));
   await admin("setProvider", { id: "stand-in", kind: "openai", baseUrl: `http://127.0.0.1:${model.port}/v1` });
   for (const role of ["planner", "engineer"]) await admin("setRoster", { role, models: ["stand-in/m"] });
   await admin("setConnector", { id: "github", manifest: CATALOG.github!.manifest });
@@ -470,6 +478,31 @@ describe("what your agents use in an answer there is your word, and off until yo
     expect(await held()).toBe(false);
   }, 30_000);
 });
+
+// The independent check of 1 December 2026, S3: the primary's own computers were its to remove there, unasked.
+test("a computer your agent made in a chat of yours is neither run in, kept from nor removed there; one made there is of those words alone", async () => {
+  await admin("allowTeam", { device: server.id, allow: true, answers: true });
+  const told = async (by: Device, name: string, input: object): Promise<string> => {
+    const mark = `use${Math.random().toString(36).slice(2, 10)}`;
+    use.set(mark, { name, input });
+    await chat(by, `${mark}: do it`);
+    return came.get(mark) ?? "";
+  };
+  const mine = /\b([a-f0-9]{10})\b/.exec(await told(phone, "sandbox_create", { label: "mine" }))![1]!;
+  expect(await told(phone, "sandbox_exec", { id: mine, command: "true" })).not.toContain("another run");
+  expect(await told(server, "sandbox_exec", { id: mine, command: "cat notes" })).toContain("that sandbox belongs to another run");
+  expect(await told(server, "sandbox_save", { id: mine, label: "theirs" })).toContain("that sandbox belongs to another run");
+  expect(await told(server, "sandbox_destroy", { id: mine })).toContain("the words came through the app's server: removing that computer is yours");
+  // Its own: with no network and no models, run in, and gone as it ends.
+  const its = /\b([a-f0-9]{10})\b/.exec(await told(server, "sandbox_create", { label: "theirs", network: "online" }))![1]!;
+  const made = (await admin<{ sandboxes: { id: string; run: string; network: string }[] }>("sandboxes")).sandboxes;
+  expect([made.find((one) => one.id === its)!.network, made.find((one) => one.id === its)!.run === made.find((one) => one.id === mine)!.run]).toEqual(["isolated", false]);
+  expect(await told(phone, "sandbox_exec", { id: its, command: "true" })).toContain("that sandbox belongs to another run");
+  expect(await told(server, "sandbox_exec", { id: its, command: "true" })).not.toContain("another run");
+  expect(await told(server, "sandbox_destroy", { id: its })).not.toContain("is yours");
+  expect((await admin<{ sandboxes: { id: string }[] }>("sandboxes")).sandboxes.map((one) => one.id).filter((id) => id === its || id === mine)).toEqual([mine]);
+  await admin("destroySandbox", { id: mine });
+}, 30_000);
 
 describe("what waits for you, it hears by its ids alone", () => {
   /** The stream, read as it comes: what was said, and whether it ended. */

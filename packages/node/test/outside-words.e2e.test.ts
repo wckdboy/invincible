@@ -565,16 +565,6 @@ describe("what their work comes to asks, whichever way it is asked for", () => {
     await admin("controlTeam", { action: "stop", task: task.id }).catch(() => {});
     await answers(false);
   }, 20_000);
-
-  test("S3: nothing of an agent's is destroyed on them unasked", async () => {
-    await answers(true);
-    fresh();
-    let said = "";
-    respond = (a) => (a.said.includes("markdestroy") && !a.done ? call("sandbox_destroy", { id: "0123456789" }) : (a.done && (said = a.last), { content: "Done." }));
-    await chat(server, "markdestroy: do it");
-    expect(said).toContain("is yours");
-    await answers(false);
-  }, 20_000);
 });
 
 describe("anywhere but on the node that knows it, such a device may do nothing", () => {

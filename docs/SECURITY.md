@@ -1166,7 +1166,9 @@ It reaches you by Web Push, to your own paired devices only. No messaging gatewa
   came so in the last day is not its to give in its own words. An agent says it into no conversation of yours (it writes to
   another in a room of those words' own), and it never becomes what your agent answers in your name. Nothing it does there
   outlives it in an agent: no command in its VM, no note of its own, no agent made; what is remembered, noted or archived of it
-  is untrusted, and a loop, a key or a connector asked for there says whose words they were. A computer is not removed on it.
+  is untrusted, and a loop, a key, a connector or a skill asked for there says whose words they were. The computers it makes are
+  those words' own, with no network and no models: none of yours is run in, kept from or removed there, and none of theirs is
+  found in an answer of yours.
 - **What an answer there uses is your word about that device** (`invincible grant <device> answers`), and off until you give
   it, whoever asks or goes on there, you on your phone too. Until then nothing of yours goes with it: no memory, note, other
   conversation, task or room of yours, and no tool to reach any. Given, your agents use their memory, connections and computers

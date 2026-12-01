@@ -1037,6 +1037,14 @@ export function createApp(ctx: AppContext) {
     const words = whoseWords(p);
     return [words && `The words came through ${namedWords(words)}.`, why].filter(Boolean).join(" ").slice(0, most);
   };
+  /**
+   * The run an arm's sandboxes are of: its own; and, where it acts on words that aren't yours, one of those words alone, so what
+   * they make, run in, keep and remove is nothing you or it made otherwise, and none of theirs is found in it later.
+   */
+  const runOf = (p: Principal): string => {
+    const words = whoseWords(p);
+    return words?.of === "device" ? `${armRun(p.label!)}.w${sha256B64u(words.id).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10)}` : armRun(p.label!);
+  };
   /** What words that aren't yours may not do, whoever does it for them. */
   const yoursNotTheirs = (p: Principal, what: string): void => {
     const words = whoseWords(p);
@@ -1509,7 +1517,7 @@ export function createApp(ctx: AppContext) {
   function skillWriter(p: Principal): SkillWriter {
     if (isOwner(p)) return { kind: "owner", ...(p.kind === "client" ? { via: p.device } : {}) };
     // What it writes when asked in a chat is shaped by everything that chat held: it waits for you, like an agent's.
-    if (p.kind === "arm" && p.label === PRIMARY_ARM) return { kind: "primary", trust: "untrusted", source: "written in a chat" };
+    if (p.kind === "arm" && p.label === PRIMARY_ARM) return { kind: "primary", trust: "untrusted", source: `written in a chat${whoseWords(p) ? `, in words that came through ${namedWords(whoseWords(p)!)}` : ""}`.slice(0, 120) };
     if (p.kind === "arm" && p.label) return { kind: "agent", label: p.label };
     throw new HttpError(403, "only you, your agent and your agents write skills");
   }
@@ -5585,7 +5593,7 @@ export function createApp(ctx: AppContext) {
       if (unknown.length) throw new HttpError(400, `no model provider ${unknown.join(", ")} on this fleet (invincible providers lists them)`);
       // An arm's sandboxes all belong to its own run and are always ephemeral. A connected app's, and those made in any words
       // that aren't yours, have no network and no models too (docs/CONNECTED-APPS.md): nothing it runs reaches out, and nothing it runs spends.
-      const scoped = p.kind === "arm" ? { ...request, run: armRun(p.label!), persistent: false, ...(whoseWords(p) ? { network: "isolated" as const, providers: [], search: false } : {}) } : request;
+      const scoped = p.kind === "arm" ? { ...request, run: runOf(p), persistent: false, ...(whoseWords(p) ? { network: "isolated" as const, providers: [], search: false } : {}) } : request;
       // Creating may pull an image: long-running.
       // It takes a slot on its host first, and waits for one when the host is full (a caller that goes away leaves the queue; one that
       // sent a key may ask again for the same one, so that waits on, for as long as any waits: half an hour).
@@ -5604,7 +5612,7 @@ export function createApp(ctx: AppContext) {
       const { on, run: relayed, ...rest } = input;
       // (An agent's own command in its own task, asked by execTeamArgv alone: never a caller's, and never sent on.)
       const held = heldRequests.has(req);
-      const run = p.kind === "arm" ? armRun(p.label!) : p.kind === "node" ? relayed : undefined;
+      const run = p.kind === "arm" ? runOf(p) : p.kind === "node" ? relayed : undefined;
       // An attempt's command: the census has it at the forge while it runs.
       const tag = ctx.compute.attemptOf(rest.id);
       const ended = tag ? ctx.compute.attemptBegin(tag, { station: "forge", doing: "Running a command" }) : null;
@@ -5632,7 +5640,7 @@ export function createApp(ctx: AppContext) {
     },
     followSandbox: async (input, p, req) => {
       const { on, run: relayed, ...rest } = input;
-      const run = p.kind === "arm" ? armRun(p.label!) : p.kind === "node" ? relayed : undefined;
+      const run = p.kind === "arm" ? runOf(p) : p.kind === "node" ? relayed : undefined;
       // Followed on the node the sandbox is on; a request another node forwarded is followed where it lands.
       const target = p.kind === "node" ? null : on ? resolveNode(on) : null;
       if (target && target.id !== ctx.identity.id) return linesFrom(target, routes.followSandbox.path, { ...rest, ...(run ? { run } : {}) }, req.signal);
@@ -5649,7 +5657,7 @@ export function createApp(ctx: AppContext) {
     },
     sandboxSpend: (input, p) => {
       const { on, run: relayed, ...rest } = input;
-      const run = p.kind === "arm" ? armRun(p.label!) : p.kind === "node" ? relayed : undefined;
+      const run = p.kind === "arm" ? runOf(p) : p.kind === "node" ? relayed : undefined;
       return onNode(
         p,
         on,
@@ -5856,7 +5864,7 @@ export function createApp(ctx: AppContext) {
     },
     saveArtifact: (input, p) => {
       const { on, run: relayed, ...rest } = input;
-      const run = p.kind === "arm" ? armRun(p.label!) : p.kind === "node" ? relayed : undefined;
+      const run = p.kind === "arm" ? runOf(p) : p.kind === "node" ? relayed : undefined;
       return onNode(p, on, routes.saveArtifact.path, { ...rest, ...(run ? { run } : {}) }, async () => {
           const sandbox = await ctx.sandbox!.get(rest.sandbox);
           if (!sandbox) throw new HttpError(404, "no such sandbox on this node");
@@ -5913,11 +5921,10 @@ export function createApp(ctx: AppContext) {
       return forward(holder, routes.removeArtifact.path, { id: input.id });
     },
     destroySandbox: (input, p) => {
-      yoursNotTheirs(p, "removing a computer");
       // A request from you (CLI or a paired device) *is* the approval. A node may relay
       // that approval. An arm, or a node acting on its own, goes through approvals.
       const approver: string | undefined = p.kind === "node" ? input.onBehalfOf : p.kind === "arm" ? undefined : p.device;
-      const run = p.kind === "arm" ? armRun(p.label!) : p.kind === "node" ? input.run : undefined;
+      const run = p.kind === "arm" ? runOf(p) : p.kind === "node" ? input.run : undefined;
       const relay = { id: input.id, ...(approver ? { onBehalfOf: approver } : {}), ...(run ? { run } : {}) };
       return onNode(
         p,
@@ -5926,7 +5933,10 @@ export function createApp(ctx: AppContext) {
         relay,
         async () => {
           const decision = await ctx.sandbox!.destroy(input.id, approver ? { approvedBy: approver } : run ? { run } : {});
-          if (decision.verdict !== "allow") throw new HttpError(409, `the policy requires approval: ${decision.reason}`);
+          if (decision.verdict !== "allow") {
+            yoursNotTheirs(p, "removing that computer");
+            throw new HttpError(409, `the policy requires approval: ${decision.reason}`);
+          }
           return { ok: true };
         },
         { sandbox: input.id },
