@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node
 import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonical, decodeHlc, type FabricSettingView, fitLedger, moneyPrices, type SandboxLayoutView, type NodeIdentity, plainLine, pricesOf, PublicOrigin, QAMP_SIDECAR_PORT, type QampEndpoint, REQUESTS_READ, SEATS_READ, screenSessionView, type RouteName, readsLate, inThreadDetail } from "@invincible/core";
+import { canonical, decodeHlc, type FabricSettingView, fitLedger, moneyPrices, outsideWords, type SandboxLayoutView, type NodeIdentity, plainLine, pricesOf, PublicOrigin, QAMP_SIDECAR_PORT, type QampEndpoint, REQUESTS_READ, SEATS_READ, screenSessionView, type RouteName, readsLate, inThreadDetail } from "@invincible/core";
 import { type ModelsContext, CATALOG, GatewayTokens, installedConnectors, type OAuthEndpoints, PLAN_PROVIDERS, pinLegacyKeys, refusedKeysOf, signInWindowsOf, windowsOf } from "@invincible/models";
 // The apps' own words for a task's verdict, cost and what can be done with it (the CLI reads them too).
 import { activityOf } from "../../../apps/web/src/lib/live-activity.ts";
@@ -887,11 +887,11 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   packageSweep.unref?.();
   const connectors = new ConnectorService({ store, vault, identity, local, ledger, log, fetch: opts.fetch, packages, ask: (connector, params, signal) => questions.ask(connector, params, signal), ...(opts.oauthEndpoints ? { oauthEndpoints: opts.oauthEndpoints } : {}), natives: { "github.ship": shipNative(artifacts), "github.ship.update": shipNative(artifacts, true), "github.merge": mergeNative(), ...gmailNatives, ...outlookNatives, ...cloudflareNatives }, repositories: () => team.store.agents().flatMap((k) => (k.repository ? [k.repository] : [])), shipment: shipmentFiles(artifacts),
     // Whose proven work kept work is: a verified task's, or a verified fix task's and where its fix goes (connectors.ts:
-    // only such a fix is its own, and a merge lands only such pushes). What a connected app asked for is never its own to
+    // only such a fix is its own, and a merge lands only such pushes). What a connected app asked for, or came through a device others speak through, is never its own to
     // land, however proven: its merge waits for you, as its ship did.
     proven: (artifact) => {
       const task = team.store.taskOfWork(artifact);
-      if (!task || task.status !== "done" || !task.verified || task.app) return null;
+      if (!task || task.status !== "done" || !task.verified || outsideWords(task) !== null) return null;
       return task.fix ? { fix: { owner: task.fix.owner, repo: task.fix.repo, branch: task.fix.branch } } : {};
     } });
   const taskDeps: LoopTaskDeps = {

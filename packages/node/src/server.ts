@@ -2988,13 +2988,12 @@ export function createApp(ctx: AppContext) {
     // A ship of a task's work, whichever way it comes, is refused as shipTask refuses one, and while another of it is
     // being filed (Connectors' gateShips).
     ctx.connectors.gateShips((args) => {
-      const task = ctx.team?.store.tasks().find((t) => shipOfArgs(args, t));
-      return task ? { task: task.id, refused: shipRefusal(task) } : null;
+      const task = workOf(args.artifact);
+      return task && shipOfArgs(args, task) ? { task: task.id, refused: shipRefusal(task) } : null;
     }),
     // A ship, a push or a merge of a task's work is made in the words it was asked in, whoever makes it.
     ctx.connectors.wordsOfWork((native, args) => {
-      const task = ctx.team?.store.tasks().find((t) => workOfArgs(native, args, t));
-      return task && itsWords(task).through;
+      return worksOfArgs(native, args).map((task) => itsWords(task).through).find((one) => one !== undefined);
     }),
   ];
   ctx.shutdown?.addEventListener(
@@ -3726,12 +3725,20 @@ export function createApp(ctx: AppContext) {
   function shipOfArgs(args: Record<string, unknown>, task: TeamTask): boolean {
     return !!task.changes && args.artifact === task.changes.artifact && String(args.branch ?? "").endsWith(`-${task.id.slice(-8)}`);
   }
-  /** Whether a call's arguments are of this task's work: its kept work, shipped or pushed as any branch; or the pull request it was shipped as, merged. */
-  function workOfArgs(native: string, args: Record<string, unknown>, task: TeamTask): boolean {
-    if (native === "github.ship" || native === "github.ship.update") return !!task.changes && args.artifact === task.changes.artifact;
-    if (native !== "github.merge" || !task.changes || !task.shipped?.pr || args.number !== task.shipped.pr) return false;
-    const where = shippedHead(task.changes.artifact);
-    return where !== null && `${where.owner}/${where.repo}`.toLowerCase() === `${args.owner}/${args.repo}`.toLowerCase();
+  /** The task whose kept work this is, however long ago it was done; null: no agent's here. */
+  const workOf = (artifact: unknown): TeamTask | null => (typeof artifact === "string" ? (ctx.team?.store.taskOfWork(artifact) ?? null) : null);
+  /**
+   * The tasks whose work a call's arguments are of: kept work, shipped or pushed as any branch; or, merged, whatever was
+   * pushed onto the branch of that pull request, as its ship's receipt names it.
+   */
+  function worksOfArgs(native: string, args: Record<string, unknown>): TeamTask[] {
+    const works = (artifacts: unknown[]): TeamTask[] => artifacts.flatMap((artifact) => workOf(artifact) ?? []);
+    if (native === "github.ship" || native === "github.ship.update") return works([args.artifact]);
+    if (native !== "github.merge") return [];
+    const there = (a: ActionView) => `${a.args.owner}/${a.args.repo}`.toLowerCase() === `${args.owner}/${args.repo}`.toLowerCase();
+    const pushed = ctx.connectors.actions(10_000).filter((a) => (a.tool === "ship" || a.tool === "ship.update") && there(a));
+    const branches = new Set(pushed.flatMap((a) => (a.tool === "ship" && a.receipt !== null && pullOf(a.receipt, String(a.args.owner), String(a.args.repo)).pr === args.number ? [a.args.branch] : [])));
+    return works(pushed.filter((a) => branches.has(a.args.branch)).map((a) => a.args.artifact));
   }
   /** Whether an action in the outbox is a ship of this task's work (shipOfArgs). */
   function shipOfTask(action: ActionView, task: TeamTask): boolean {
@@ -3793,8 +3800,8 @@ export function createApp(ctx: AppContext) {
     if (!done.ok || !done.id) return;
     const action = ctx.connectors.actions(10_000).find((a) => a.id === done.id);
     if (!action || action.tool !== "ship" || action.state !== "done") return;
-    const task = ctx.team.store.tasks().find((t) => shipOfTask(action, t));
-    if (task && !task.shipped) teamOf().markShipped(task.id, shippedMark(action));
+    const task = workOf(action.args.artifact);
+    if (task && shipOfTask(action, task) && !task.shipped) teamOf().markShipped(task.id, shippedMark(action));
   }
   /* An agent's verified work as a pull request (PLAN #37): filed as its agent's ship, so it is in the outbox that the CI
    * watcher follows (and a failure can go back to that agent). On your word (`yours`: the device you tapped on) you answer

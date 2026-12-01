@@ -336,6 +336,39 @@ test("work a connected app asked for, proven and kept: your agent's own ship of 
   expect(merged.find((m) => m.number === pr)).toBeUndefined();
   expect((await api<{ actions: { state: string; tool: string; args: Record<string, unknown> }[] }>("actions")).actions.find((a) => a.args.number === pr)).toMatchObject({ state: "waiting" });
 }, 30_000);
+// The second independent check of 1 December 2026, N8: whose words work is of was looked for among the latest 512 tasks, and
+// a pull request of it by the branch its own ship takes.
+test("work that came through a device others speak through is so however long ago it was done and whatever branch it was shipped on: its ship and its merge are asked in its words", async () => {
+  const artifact = await keep("a device's", MAIN, { "src/theirs.ts": "export const k = 1e3;\n" });
+  const team = new TeamStore(join(home.dir, "team.db"));
+  let work: string;
+  try {
+    team.saveAgent({ id: "noa", name: "Noa", repository: REMOTE });
+    const its = team.direct("noa", undefined, { of: "device", id: "c_server", name: "the app's server" });
+    work = team.createTask({ room: its.id, assignee: "noa", title: "Their units", goal: "Their units." }, { words: { of: "you", after: null } }).id;
+    team.finish(work, "done", null, { verified: true, output: "Done.\n\nReview: PASS", changes: { artifact, files: 1, base: MAIN } });
+    const mine = team.direct("noa").id;
+    for (let n = 0; n < 520; n++) {
+      const one = team.createTask({ room: mine, assignee: "noa", title: `Later ${n}`, goal: `Later ${n}.` }, { words: { of: "you", after: null } });
+      team.finish(one.id, "done", null, { verified: true, output: "Done." });
+    }
+  } finally {
+    team.close();
+  }
+  expect((await api<TeamSnapshot>("team")).tasks.some((task) => task.id === work)).toBe(false);
+  const call = (tool: string, args: Record<string, string | number>) => daemon.connectors.call({ connector: "github", tool, args, why: "You asked." }, { kind: "agent", by: "primary" });
+  const why = async (tool: string) => (await actions()).find((one) => one.tool === tool && one.state === "waiting")?.why;
+  const ship = { owner: "amiriteorg", repo: "shipyard", artifact, branch: "invincible/by-another-name", title: "Their units", body: "Done." };
+  expect([(await call("ship", ship)).status, await why("ship")]).toEqual(["asked", expect.stringContaining("The words came through a device")]);
+  const before = pulls.size;
+  await api("decideAction", { id: (await actions()).find((one) => one.tool === "ship" && one.state === "waiting")!.id, approve: true });
+  for (let i = 0; i < 200 && pulls.size === before; i++) await Bun.sleep(20);
+  const pr = [...pulls.keys()].at(-1)!;
+  expect(pulls.get(pr)!.head).toBe("invincible/by-another-name");
+  for (let i = 0; i < 200 && (await actions()).find((one) => one.args.branch === ship.branch)!.state !== "done"; i++) await Bun.sleep(20);
+  expect([(await call("merge", { owner: "amiriteorg", repo: "shipyard", number: pr, sha: heads.get(ship.branch)! })).status, await why("merge"), merged.find((one) => one.number === pr)]).toEqual(["asked", expect.stringContaining("The words came through a device"), undefined]);
+  await api("decideAction", { id: (await actions()).find((one) => one.tool === "merge" && one.state === "waiting" && one.args.number === pr)!.id, approve: false });
+}, 60_000);
 // The re-check of 30 November 2026 (F2): its own ship and merge, their answers lost, and what waits for you because of it.
 test("its own ship or merge whose answer is lost is told as one that may have gone through; one that then waits for you says why it does", async () => {
   const first = ended("Round SI units", await keep("round", MAIN, { "src/round.ts": "export const r = 1;\n" }), true);
