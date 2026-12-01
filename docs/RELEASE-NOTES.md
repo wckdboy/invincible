@@ -35,7 +35,7 @@ What a release has to say beyond its commits: what you must do, and by when. The
     installed on another node, aren't the ones you reviewed isn't called until you review it again, and a notice says so.
     A server that lists its tools only with a real key can't be reviewed, nor an image that declares a volume. After an update, standing orders over its tools
     and actions that wait are asked again.
-  - **Where it is said:** docs/SECURITY.md, "MCP servers shipped as packages".
+  - **Where it is said:** docs/MCP.md (how to add one), docs/SECURITY.md, "MCP servers shipped as packages".
 - **Projects as T3 Code holds them, your forge accounts, and Settings in ten groups.**
   - **What changes:** a project has its remotes, the one that stands for it, and how its chats work: where it has a
     remote, each chat works in a worktree of its own, on its own branch (`invincible/<tag>`), unless you choose one

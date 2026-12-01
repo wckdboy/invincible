@@ -148,7 +148,8 @@ Its event kinds are Invincible's own (`chat.*`, `task.*`, `run.*`, `project.*`, 
 - **Tools:** search and fetch, files, code in its own computer (a persistent VM with a desktop you can watch and take
   over: docs/AGENTS.md), connectors you add: a service's API, a hosted MCP server, or one of the MCP servers shipped as
   packages (npm, PyPI, OCI), found in the official MCP Registry and run on a Linux node in a sandbox of its own, after
-  your review of exactly what it is, what it may reach and its tools (SECURITY.md, "MCP servers shipped as packages").
+  your review of exactly what it is, what it may reach and its tools (MCP.md says how to add one; SECURITY.md, "MCP
+  servers shipped as packages").
 - **Orchestration:** the primary's tools for work are give, check, steer, approve or decline, stop, take up again,
   again-from-a-step, ship and merge (a merge lands only this node's own pushes of proven work, into your default branch,
   once its checks pass: SECURITY.md), each on its own word with a trail and within its money (its steer is
