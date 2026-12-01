@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.core.ChatList
+import sh.invincible.bot.core.AppAsk
 import sh.invincible.bot.core.Handed
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.AgentState
@@ -421,19 +422,20 @@ private fun TaskCard(app: AppModel, t: Json, openTask: (String) -> Unit) {
         return
     }
     // A proposal waits on your yes: an ask, as it would ask it, in a bubble beside whoever proposed it (its own agent, or
-    // another, your agent among them), its answers under it; a tap on it opens its thread.
+    // another, your agent among them; nobody's face beside another node's or a connected app's), its answers under it; a tap on
+    // it opens its thread.
     val scope = rememberCoroutineScope()
     val table by app.table.collectAsState()
     val agents = table.snapshot?.agents ?: emptyList()
     var problem by remember { mutableStateOf<String?>(null) }
-    fun control(action: String) = scope.launch {
-        try {
-            app.client?.post("/api/team/control", Json.obj("task" to t["id"].string, "action" to action))
-            problem = null
-            app.refresh()
-        } catch (e: NodeError) {
-            problem = e.message
-        }
+    val task = remember(t) { TeamTask.of(t) }
+    val nameOf = Roster.namesIn(table.snapshot)
+    val ask = AppAsk.of(task, nameOf)
+    // (A yes to a connected app's: the whole of what it asks, over the page, before it.)
+    var reviewing by remember { mutableStateOf(false) }
+    fun answer(action: String) {
+        if (AppAsk.wholeFirst(task, action)) reviewing = true
+        else scope.launch { problem = app.answerTask(task, action) }
     }
     val assignee = t["assignee"].string
     val by = t["proposedBy"].string?.takeIf { it != assignee && it != "owner" && it != "you" }
@@ -443,23 +445,27 @@ private fun TaskCard(app: AppModel, t: Json, openTask: (String) -> Unit) {
     val fleet by app.fleet.collectAsState()
     val handed = Handed.from(t["proposedBy"].string)
     TheirBubble(
-        face = { if (handed != null) MachineFace(28.dp) else SpeakerFace(by ?: assignee, agents) },
+        face = { if (ask != null) AppFace(28.dp) else if (handed != null) MachineFace(28.dp) else SpeakerFace(by ?: assignee, agents) },
         below = {
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s2), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
-                AnswerPill("Approve", { control("approve") })
-                TextButton(onClick = { control("stop") }) { Text("Decline") }
+                AnswerPill(AppAsk.yesLabel(task, "approve"), { answer("approve") })
+                TextButton(onClick = { answer("stop") }) { Text("Decline") }
             }
             problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = brand.failed) }
         },
     ) {
         Column(Modifier.clickable { t["id"].string?.let(openTask) }.semantics(mergeDescendants = true) { role = Role.Button }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (handed != null) {
+            if (ask != null) {
+                Text(AppAsk.proposal(task, nameOf) ?: ask.line, style = Type.body)
+                Text(ask.note, style = Type.meta, color = brand.needs)
+            } else if (handed != null) {
                 Text(Handed.proposal(name, fleet?.names?.get(handed)), style = Type.meta, color = brand.quiet)
                 Text(title, style = Type.body)
             } else Text(if (by != null) "Shall $name start “$title”?" else "Shall I start “$title”?", style = Type.body)
             goal?.let { Text(it, style = Type.meta, color = brand.quiet, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
         }
     }
+    if (reviewing) AppAskSheet(app, task, "approve", close = { reviewing = false })
 }
 
 /** A compact task's last line (TaskCard), and whether it is said in red. */

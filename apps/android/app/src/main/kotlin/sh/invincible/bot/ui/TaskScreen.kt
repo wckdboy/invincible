@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import sh.invincible.bot.app.AppModel
+import sh.invincible.bot.core.AppAsk
 import sh.invincible.bot.core.Handed
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeError
@@ -143,8 +144,11 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
     }
     // (Why an answer of yours here didn't go through, said over the box.)
     var trouble by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    // (A yes to a connected app's, and which: the whole of what it asks, over the page, before it.)
+    var reviewing by rememberSaveable(id) { mutableStateOf<String?>(null) }
     fun answer(action: String) {
-        app.launch { trouble = control(app, id, action) }
+        if (AppAsk.wholeFirst(task, action)) reviewing = action
+        else task?.let { app.launch { trouble = app.answerTask(it, action) } }
     }
     val list = rememberLazyListState()
     val status = task?.status
@@ -212,6 +216,7 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
     // (Who it came by: another node, as your fleet names it; the agent that wrote it, or yours, by its name.)
     val fleet by app.fleet.collectAsState()
     val node = Handed.node(task, fleet?.names)
+    val nameOf = Roster.namesIn(snapshot)
     val proposer = task.proposedBy?.let { by -> if (by == Primary.HANDLE) Primary.name else snapshot.agents.firstOrNull { it.id == by }?.name ?: by }
     val project = Work.projectsOfAgents(snapshot.agents, projects)(task.assignee)
     val running = task.status == "running"
@@ -245,7 +250,7 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
             }, openAgent = { nav.go(Nav.agent(task.assignee)) })
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(horizontal = Space.margin, vertical = Space.s3), verticalArrangement = Arrangement.spacedBy(Space.s3)) {
-                    part("dispatch") { Dispatch(task, TaskWords.dispatch(task, name, node, proposer)) }
+                    part("dispatch") { Dispatch(task, TaskWords.dispatch(task, name, node, proposer, nameOf)) }
                     part("brief") { Brief(task.goal) }
                     facts(task, table.tasks).takeIf { it.isNotEmpty() }?.let { f -> part("facts") { Text(f, style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
                     problem?.let { p -> part("problem") { Problem(p) } }
@@ -257,7 +262,7 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                             AskItem(a, null, name, decide = { approve -> scope.launch { runCatching { app.decide(a, approve) } } }, more = { nav.go("inbox") }, lead = i == 0)
                         }
                     }
-                    part("asks") { InPlace(app, task, TaskWords.ask(task, name, node, proposer), answer = ::answer, give = { giving = true }, lead = asks.isEmpty()) }
+                    part("asks") { InPlace(app, task, TaskWords.ask(task, name, node, proposer, nameOf), AppAsk.of(task, nameOf)?.line, answer = ::answer, give = { giving = true }, lead = asks.isEmpty()) }
                     // (An agent's bare "Verified." would say the verdict twice beside its proof, in its own voice: left out.)
                     TaskWords.saidBesideProof(TaskWords.end(task)?.said)?.let { said -> part("said") { Said(task, name, agent?.avatar, said) } }
                     if (task.status == "done" || task.status == "failed") part("proof") {
@@ -368,7 +373,14 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
             onDismiss = { proofSheet = false },
         )
     }
-    if (giving) GiveAgainDialog(app, task, opened = { newId -> giving = false; nav.replace(Nav.task(newId)) }) { giving = false }
+    reviewing?.let { yes -> AppAskSheet(app, task, yes, close = { reviewing = null }) }
+    // (A connected app's work you never approved: given again, it is approved, so the whole of what it asks comes first.)
+    if (giving) {
+        // (Which, as it opens: once given, the task is approved, and it isn't asked over.)
+        val whole = remember { AppAsk.whole(task, "again", nameOf) != null }
+        val opened = { newId: String -> giving = false; nav.replace(Nav.task(newId)) }
+        if (whole) AppAskSheet(app, task, "again", close = { giving = false }, given = opened) else GiveAgainDialog(app, task, opened) { giving = false }
+    }
     if (shipping) ShipDialog(app, Json.obj("id" to task.id, "title" to task.title, "changes" to task.changes?.let { Json.obj("files" to it.files) })) { shipping = false }
 }
 
@@ -377,15 +389,6 @@ private fun LazyListScope.part(key: String, content: @Composable () -> Unit) = i
 
 @Composable
 internal fun ThreadPart(content: @Composable () -> Unit) = Column(Modifier.reading(Space.reading - Space.margin * 2)) { content() }
-
-/** Approves, stops or resumes a task: null, or why it couldn't be. */
-private suspend fun control(app: AppModel, task: String, action: String): String? = try {
-    (app.client ?: return "This ${ThisDevice.kind} isn't paired.").post("/api/team/control", Json.obj("task" to task, "action" to action))
-    app.refresh()
-    null
-} catch (e: NodeError) {
-    e.message
-}
 
 // ---- its head ----------------------------------------------------------------------------------------------------------
 
@@ -442,7 +445,9 @@ internal fun unbroken(words: CharSequence): String = words.toString().replace(' 
 private fun Dispatch(task: TeamTask, words: String) {
     val ago = unbroken(threadAgo(task.createdAt))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
-        if (task.givenBy == "primary" || task.proposedBy == "primary") PrimaryMark(18.dp) else Icon(LayersIcon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        // (A connected app's, whoever passed it on: never beside your agent's mark.)
+        if (task.app == null && (task.givenBy == "primary" || task.proposedBy == "primary")) PrimaryMark(18.dp)
+        else Icon(if (task.app != null) PlugIcon else LayersIcon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
             buildAnnotatedString {
                 append(words)
@@ -588,32 +593,33 @@ private fun StepLine(g: Steps.Group) {
     }
 }
 
-/** What only you can move on in place: a proposal to approve, work cut short to resume, stopped work, queued work. [lead]:
- * whether its first answer may take the ink (not where an ask above holds it). */
+/** What only you can move on in place: a proposal to approve, work cut short to resume, stopped work, queued work. [line]: a
+ * connected app's, before what is said of its ask. [lead]: whether its first answer may take the ink (not where an ask above
+ * holds it). */
 @Composable
-private fun InPlace(app: AppModel, task: TeamTask, ask: String, answer: (String) -> Unit, give: () -> Unit, lead: Boolean = true) {
+private fun InPlace(app: AppModel, task: TeamTask, ask: String, line: String?, answer: (String) -> Unit, give: () -> Unit, lead: Boolean = true) {
     val brand = LocalBrand.current
     @Composable
-    fun callout(text: String, tone: Color, actions: @Composable () -> Unit) {
+    fun callout(text: String, tone: Color, line: String? = null, actions: @Composable () -> Unit) {
         Column(
             Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).border(BorderStroke(1.dp, tone.copy(alpha = 0.45f)), MaterialTheme.shapes.large).background(tone.copy(alpha = 0.05f)).padding(Space.s4),
             verticalArrangement = Arrangement.spacedBy(Space.s3),
         ) {
-            Text(text, style = Type.body)
+            if (line != null) AppSays(line, text) else Text(text, style = Type.body)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s2)) { actions() }
         }
     }
     when (task.status) {
-        "proposed" -> callout(ask, brand.needs) {
-            ActionButton("Approve", { answer("approve") }, primary = lead)
+        "proposed" -> callout(ask, brand.needs, line) {
+            ActionButton(AppAsk.yesLabel(task, "approve"), { answer("approve") }, primary = lead)
             ActionButton("Decline", { answer("stop") }, primary = false)
         }
         "interrupted" -> callout("The node was cut off while this ran. Look at what it did, then resume it, or give it again.", brand.needs) {
-            ActionButton("Resume", { answer("resume") }, primary = lead)
+            ActionButton(AppAsk.yesLabel(task, "resume"), { answer("resume") }, primary = lead)
             ActionButton("Give again…", give, primary = false)
         }
         "stopped" -> callout("Stopped before it was done.", MaterialTheme.colorScheme.onSurfaceVariant) {
-            ActionButton("Resume", { answer("resume") }, primary = false)
+            ActionButton(AppAsk.yesLabel(task, "resume"), { answer("resume") }, primary = false)
             ActionButton("Give again…", give, primary = false)
         }
         "queued" -> ActionButton("Stop it", { answer("stop") }, primary = false, icon = StopIcon)
@@ -874,7 +880,7 @@ internal fun Details(task: TeamTask, name: String, proof: Steps.Proof, changes: 
         // What else its summary's one button isn't, quietly, at the foot.
         for (other in rest) Box(Modifier.padding(horizontal = Space.s4, vertical = Space.s1)) {
             when (other) {
-                ProofSummary.Next.RESUME -> ActionButton("Resume", resume, primary = false)
+                ProofSummary.Next.RESUME -> ActionButton(AppAsk.yesLabel(task, "resume"), resume, primary = false)
                 ProofSummary.Next.AGAIN -> ActionButton("Give again…", again, primary = false, icon = RetryIcon)
                 else -> {}
             }
@@ -895,6 +901,8 @@ internal fun GiveAgainDialog(app: AppModel, task: TeamTask, opened: (String) -> 
         title = { Text("Give it again?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+                // (Whose it is, before anything else of it: a connected app's stays the app's.)
+                AppAsk.againWords(task)?.let { Text(it, style = Type.body, color = LocalBrand.current.needs) }
                 Text("“${task.title}”, to the same agent, with the same gates.", style = Type.body)
                 if (body["goal"].string != task.goal.split("\n\nLast time (")[0]) Text("It carries what came of it last time, so the next try starts from there.", style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 said?.let { Text(it, style = Type.meta, color = LocalBrand.current.failed) }

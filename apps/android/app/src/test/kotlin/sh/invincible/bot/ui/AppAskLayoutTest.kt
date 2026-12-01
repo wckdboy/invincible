@@ -29,7 +29,7 @@ import sh.invincible.bot.core.string
 
 /**
  * A connected app's ask as it is drawn, measured: its label first and whole on every row that has it, at every width and text
- * size, beside no agent's mark; and a call it asks for whole on its card, over its answers.
+ * size, beside no agent's mark; and the whole of what it asks on screen, over its answers, before a yes to it can be given.
  */
 class AppAskLayoutTest {
     private val v = Fixture.vectors["appAsks"]!!
@@ -93,6 +93,36 @@ class AppAskLayoutTest {
         // (Any other's who is a line, as it was.)
         val other = Decision("t:1", Lead.Icon(ShieldIcon), ask.line.repeat(3), "Tidy", answer = null, rest = emptyList(), open = {})
         assertEquals(1, shown(360, 1f) { DecisionRow(other, false) }.cut.size)
+    }
+
+    private fun whole(goal: String = "Tidy the notes of the importer.\n\n" + "Say what changed, and why. ".repeat(60), gates: List<String> = listOf("bun test packages/ledger --only-failures", "bun run check"), yes: String = "approve") =
+        AppAsk.whole(task.copy(title = "Tidy the notes of the importer before the release", goal = goal, gates = gates), yes, nameOf)!!
+
+    /** The whole of it is on the sheet, in this order, none of it cut, and what answers it is under all of it. */
+    @Test fun theWholeOfItIsOverItsAnswers() {
+        for ((width, fontScale) in sizes) for (yes in listOf("approve", "resume", "again")) {
+            val w = whole(yes = yes)
+            val at = "$yes, $width dp, text $fontScale"
+            val probe = shown(width, fontScale) { WholeAsk(w, "Your node didn't answer.", false, {}, {}) }
+            assertEquals("$at: cut", emptyList<String>(), probe.cut)
+            assertEquals("$at: over one another", emptyList<String>(), probe.overlaps)
+            val words = probe.words.sortedBy { it.at.top }.map { it.words }
+            val said = listOf(w.ask.line, w.note, w.title, w.goal, "Done when these pass:") + w.gates + listOf(w.budget, "Your node didn't answer.")
+            assertEquals(at, said, words.filter { it in said })
+            assertEquals("$at: its answers, and nothing under them", setOf(w.no, w.yes), words.drop(said.size).toSet())
+            val end = probe.words.filter { it.words in said }.maxOf { it.at.bottom }
+            for (answer in listOf(w.no, w.yes)) assertTrue("$at: $answer", probe.words.single { it.words == answer }.at.top >= end)
+            for (p in probe.words) assertTrue("$at: $p is past the edge", p.at.left >= 0 && p.at.right <= width)
+        }
+    }
+
+    /** Its brief not kept on the phone, or nothing of its goal to read: no yes to it. */
+    @Test fun thereIsNoYesToWhatIsntShown() {
+        for (yes in listOf("approve", "resume", "again")) {
+            val w = whole(goal = "", yes = yes)
+            val words = shown(360, 1f) { WholeAsk(w, null, false, {}, {}) }.words.map { it.words!! }
+            assertTrue("$words", w.no in words && w.yes !in words && words.any { it.startsWith("Its brief isn't kept on this ") })
+        }
     }
 
     private val args = Json.obj("repository" to "example/notes", "title" to "A title ".repeat(30).trim(), "labels" to listOf("bug", "later"), "body" to Json.obj("text" to "One.\nTwo.", "draft" to false))
@@ -182,6 +212,26 @@ class AppAskLayoutTest {
         )
     }
 
+    /** And every answer to a task. */
+    @Test fun everyYesToATaskGoesThroughWhatSaysTheAppBack() {
+        val control = lines("\"/api/team/control\"").sorted()
+        assertEquals("a task's: $control", 4, control.size)
+        assertTrue(control.any { "AppAsk.control(task, action)" in it && it.startsWith("AppModel.kt") })
+        assertTrue("stopping one", control.any { "\"action\" to \"stop\"" in it && it.startsWith("AppModel.kt") })
+        assertTrue("an agent's own, paused and resumed", control.any { "\"agent\" to id" in it && it.startsWith("AgentScreen.kt") })
+        assertTrue("and Needs you's, whose bodies are these", control.any { "body" in it && it.startsWith("Needs.kt") })
+        assertEquals(
+            listOf(
+                "\"Agent paused\" -> Decision(key, Lead.Agent(row), \"\${row.agentName} is paused\", row.title, answer = Answer(\"Resume\") { control(key, Json.obj(\"agent\" to row.agent, \"action\" to \"resume\")) }, rest = emptyList(), open = open, chat = null)",
+                "else control(key, task?.let { AppAsk.control(it, action) } ?: Json.obj(\"task\" to row.id, \"action\" to action))",
+            ),
+            source("ui/Needs").lines().map { it.trim() }.filter { "control(" in it && "fun control" !in it }.sorted(),
+        )
+        // (Given again, it is TaskWords.giveAgain's, whose `app` the vectors hold.)
+        assertEquals(listOf("Steps.kt: \"again\" to task.id,"), lines("\"again\" to "))
+        assertEquals("what gives a task again gives that", 2, lines("TaskWords.giveAgain(task)").size)
+    }
+
     /** A yes to an app's approval opens the whole of it wherever it is asked: in a row, and in a thread. */
     @Test fun anApprovalsYesOpensTheWholeOfItFirst() {
         assertTrue("answer = Answer(if (whole) \"Review…\" else \"Allow once\") { if (whole) card(a) else confirming = a }," in source("ui/Needs") && "val whole = AppAsk.wholeFirst(a)" in source("ui/Needs"))
@@ -190,10 +240,39 @@ class AppAskLayoutTest {
         assertEquals("what Invincible says of a call like it: before it is allowed in a thread, and before it is sent", 2, source("ui/Needs").split("Before.line(a)").size - 1)
     }
 
+    /** And a yes to a task of one: each place asks the one rule, and no other button is a yes. */
+    @Test fun aTasksYesOpensTheWholeOfItFirst() {
+        for (name in listOf("ui/Needs", "ui/TaskScreen", "ui/AgentScreen")) {
+            val text = source(name)
+            assertTrue("$name: a task's yes", Regex("""if \(AppAsk\.wholeFirst\(task, action\)\) reviewing = """).containsMatchIn(text))
+            assertTrue("$name: opens the whole of it", Regex("""[Rr]eviewing.*AppAskSheet\(app, (?:it|task), (?:yes|"approve"), close = \{ reviewing = (?:null|false) \}\)""").containsMatchIn(text))
+        }
+        // (Every button that says yes to a task is named by the rule that says what it does: an agent's Resume alone is none.)
+        for ((name, approve, resume) in listOf(Triple("ui/Needs", 1, 1), Triple("ui/TaskScreen", 1, 3), Triple("ui/AgentScreen", 1, 0), Triple("ui/ProofSheet", 1, 2))) {
+            val text = source(name)
+            fun times(words: String) = text.split(words).size - 1
+            assertEquals(name, approve to resume, times("AppAsk.yesLabel(task, \"approve\")") to times("AppAsk.yesLabel(task, \"resume\")"))
+            assertEquals(name, emptyList<String>(), text.lines().filter { Regex("""(?:"Approve"|"Resume")\)? ?(?:,|to|\{)""").containsMatchIn(it) && "Agent paused" !in it }.map { it.trim() })
+        }
+        // (Given again, what an app asked that you never approved opens whole first.)
+        assertTrue("if (whole) AppAskSheet(app, task, \"again\"" in source("ui/TaskScreen"))
+        assertTrue("AppAsk.againWords(task)?.let" in source("ui/TaskScreen"))
+    }
+
     /** Where an app asks to use a service, its plug stands, and no agent's mark: in a row, in a chat, in a thread. */
     @Test fun noFaceOfAnAgentsIsBesideAnAppsApproval() {
         val needs = source("ui/Needs")
         assertEquals("each place that draws what leads a decision draws an app's plug", 3, Regex("""is Lead\.App -> AppFace\(""").findAll(needs).count())
         assertEquals("an approval's row, and its place in a thread", 2, needs.split("if (ask != null) Lead.App else if (row != null) Lead.Agent(row)").size - 1)
+    }
+
+    /** And where it asks for a task: in a row, in a chat, at its thread's head. */
+    @Test fun noFaceOfAnAgentsIsBesideAnAppsTask() {
+        assertTrue("if (task?.app != null) Lead.App else Lead.Agent(row)" in source("ui/Needs"))
+        val chat = source("ui/AgentScreen")
+        assertTrue("if (ask != null) AppFace(28.dp) else if (handed != null)" in chat)
+        assertTrue("its words there, and that it is an app's", "Text(AppAsk.proposal(task, nameOf) ?: ask.line, style = Type.body)" in chat && "Text(ask.note, " in chat)
+        assertTrue("and over its answers in its thread", "if (line != null) AppSays(line, text)" in source("ui/TaskScreen") && "AppAsk.of(task, nameOf)?.line, answer" in source("ui/TaskScreen"))
+        assertTrue("if (task.app == null && (task.givenBy == \"primary\" || task.proposedBy == \"primary\")) PrimaryMark(18.dp)" in source("ui/TaskScreen"))
     }
 }

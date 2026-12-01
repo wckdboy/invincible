@@ -29,7 +29,7 @@ class HandedVectorsTest {
             assertEquals(at, c["state"].string, Handed.state(task)?.wire)
             assertEquals(at, c["dispatch"].string, Handed.dispatch(task, c["agent"].string!!, c["node"].string))
             // (At the thread's head, that one; and every other task's own words, as they were.)
-            val head = TaskWords.dispatch(task, c["agent"].string!!, c["node"].string, proposer = "Bea")
+            val head = TaskWords.dispatch(task, c["agent"].string!!, c["node"].string, proposer = "Bea", nameOf = { it })
             if (c["dispatch"].string != null) assertEquals(at, c["dispatch"].string, head) else assertFalse(head, head.contains("handed"))
         }
         // (Named as your fleet names its nodes, whether it proposed it or not.)
@@ -40,7 +40,7 @@ class HandedVectorsTest {
     }
 
     @Test fun everyOtherTasksHeadIsAsItWas() {
-        fun head(vararg fields: Pair<String, Any?>) = TaskWords.dispatch(TeamTask.of(Json.obj(*fields)), "Ada", null, proposer = "Bea")
+        fun head(vararg fields: Pair<String, Any?>) = TaskWords.dispatch(TeamTask.of(Json.obj(*fields)), "Ada", null, proposer = "Bea", nameOf = { it })
         assertEquals("Bea proposes it: it starts when you approve it", head("proposedBy" to "bea", "status" to "proposed"))
         assertEquals("Bea proposed it, and it was approved", head("proposedBy" to "bea", "status" to "running"))
         assertEquals("Invincible gave it to the agents, and Ada took it as best suited", head("givenBy" to "primary", "status" to "running"))
@@ -55,13 +55,13 @@ class HandedVectorsTest {
         Fixture.some(cases)
         for (c in cases) {
             val (node, agent) = c["node"].string to c["agent"].string!!
-            assertEquals(c["ask"].string, TaskWords.ask(task, agent, node, proposer = null))
-            assertEquals(c["who"].string, TaskWords.asker(task, agent, node))
+            assertEquals(c["ask"].string, TaskWords.ask(task, agent, node, proposer = null, nameOf = { it }))
+            assertEquals(c["who"].string, TaskWords.asker(task, agent, node, nameOf = { it }))
             assertEquals(c["row"].string, Handed.row(c["titled"].string!!, node))
         }
-        assertEquals("Ada proposes this. Nothing runs until you approve it.", TaskWords.ask(own, "Ada", null, proposer = null))
-        assertEquals("Bea proposes this. Nothing runs until you approve it.", TaskWords.ask(own, "Ada", null, proposer = "Bea"))
-        assertEquals("Ada proposes", TaskWords.asker(own, "Ada", "laptop"))
+        assertEquals("Ada proposes this. Nothing runs until you approve it.", TaskWords.ask(own, "Ada", null, proposer = null, nameOf = { it }))
+        assertEquals("Bea proposes this. Nothing runs until you approve it.", TaskWords.ask(own, "Ada", null, proposer = "Bea", nameOf = { it }))
+        assertEquals("Ada proposes", TaskWords.asker(own, "Ada", "laptop", nameOf = { it }))
     }
 
     @Test fun itsRowInTheListNamesItsNodeAndNeverItsId() {

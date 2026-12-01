@@ -58,6 +58,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import sh.invincible.bot.app.AppModel
+import sh.invincible.bot.core.AppAsk
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.Price
 import sh.invincible.bot.core.ProofSummary
@@ -172,7 +173,7 @@ internal fun ProofStrip(
         if (showActions && (answers.isNotEmpty() || line?.url != null)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s2), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
                 if (ProofSummary.Next.SHIP in answers) ActionButton("Ship it…", ship, primary = lead, icon = ExternalIcon)
-                if (ProofSummary.Next.RESUME in answers) ActionButton("Resume", resume, primary = false)
+                if (ProofSummary.Next.RESUME in answers) ActionButton(AppAsk.yesLabel(task, "resume"), resume, primary = false)
                 if (ProofSummary.Next.AGAIN in answers) ActionButton("Give again…", again, primary = !verified && lead, icon = RetryIcon)
                 if (line?.url != null) {
                     TextButton(
@@ -509,8 +510,8 @@ internal fun ProofSummaryContent(
         val nextAction: Pair<String, () -> Unit>? = when (s.next) {
             ProofSummary.Next.SHIP -> if (!held) "Ship it…" to ship else null
             ProofSummary.Next.AGAIN -> "Give again…" to again
-            ProofSummary.Next.RESUME -> "Resume" to resume
-            ProofSummary.Next.APPROVE -> "Approve" to approve
+            ProofSummary.Next.RESUME -> AppAsk.yesLabel(task, "resume") to resume
+            ProofSummary.Next.APPROVE -> AppAsk.yesLabel(task, "approve") to approve
             ProofSummary.Next.SHIPPED -> s.shipped?.url?.let { url ->
                 s.shipped.text to { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
             }

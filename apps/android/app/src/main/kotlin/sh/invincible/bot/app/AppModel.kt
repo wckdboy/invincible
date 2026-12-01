@@ -777,6 +777,16 @@ class AppModel(context: Context) {
         return got.isSuccess
     }
 
+    /** Your answer to a task ("approve", "stop", "resume"), a yes to a connected app's saying the app back; why it couldn't be
+     * given, null once it was. */
+    suspend fun answerTask(task: TeamTask, action: String): String? = try {
+        (client ?: return "This ${ThisDevice.kind} isn't paired.").post("/api/team/control", AppAsk.control(task, action))
+        refresh()
+        null
+    } catch (e: NodeError) {
+        e.message
+    }
+
     /** Stops a task; why it couldn't be, null once it was. */
     suspend fun stopTask(id: String): String? = try {
         (client ?: return "This ${ThisDevice.kind} isn't paired.").post("/api/team/control", Json.obj("task" to id, "action" to "stop"))

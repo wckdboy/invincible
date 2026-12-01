@@ -192,6 +192,8 @@ object Roster {
     }
 
     private fun named(s: Snapshot, id: String): String = if (id == "primary") "Your agent" else s.agents.firstOrNull { it.id == id }?.name ?: id
+    /** An agent's name by its id, as an app's ask says it (one since removed, as it was called). */
+    fun namesIn(s: Snapshot?): (String) -> String = { id -> s?.agents?.firstOrNull { it.id == id }?.name ?: s?.removed?.firstOrNull { it.first == id }?.second ?: id }
     private fun proposals(jobs: List<Job>) = jobs.filter { it.task && it.status == "proposed" }.sortedByDescending { it.updatedAt }
     /** A task another node handed over, as its row says it while it waits for you (Handed.row); null: none did. */
     private fun handing(task: Job, nodes: Map<String, String>): String? = Handed.from(task.proposedBy)?.let { Handed.row(titled(task), nodes[it]) }

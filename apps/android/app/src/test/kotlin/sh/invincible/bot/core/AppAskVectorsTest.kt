@@ -119,6 +119,44 @@ class AppAskVectorsTest {
         for (w in v["roster"]["rows"].list) assertEquals(w["plain"].string, rows.single { it.id == w["id"].string }.plain)
     }
 
+    /** A yes to an app's work names the app; a no, or a yes to anyone else's, names none. */
+    @Test fun aYesToATaskSaysTheAppBackAndNothingElseDoes() {
+        for (c in v["tasks"].list) {
+            val task = TeamTask.of(c["task"]!!)
+            val echo = c["echo"]["app"].string
+            for (action in listOf("approve", "resume")) assertEquals(task.id, Json.obj("task" to task.id, "action" to action, "app" to echo).canonical(), AppAsk.control(task, action).canonical())
+            assertEquals(task.id, Json.obj("task" to task.id, "action" to "stop").canonical(), AppAsk.control(task, "stop").canonical())
+        }
+    }
+
+    /** What opens before a yes has all that the app asked for: whom, its title, its goal, its gates, its budget, to the cent. */
+    @Test fun theWholeOfItIsWhatIsOpenedBeforeAYes() {
+        val task = TeamTask.of(v["tasks"].list.first()["task"]!!).copy(goal = "Tidy the notes.\n\nThen say what changed.", gates = listOf("bun test", "bun run check"), budgetUsd = 0.5)
+        val ask = AppAsk.of(task, nameOf)!!
+        val approve = AppAsk.whole(task, "approve", nameOf)!!
+        assertEquals(AppAsk.Whole(ask, ask.note, task.title, task.goal, task.gates, "It may spend \$0.50 at your prices.", "Approve", "Decline"), approve)
+        assertEquals(approve.copy(note = "${ask.note} Resuming it approves it.", yes = "Approve and resume", no = "Cancel"), AppAsk.whole(task.copy(status = "stopped"), "resume", nameOf))
+        // (Given again, it is what is sent, which says what came of it last time.)
+        val stopped = task.copy(status = "failed", error = "gave up")
+        val again = AppAsk.whole(stopped, "again", nameOf)!!
+        assertEquals(approve.copy(note = AppAsk.againWords(stopped)!!, goal = TaskWords.giveAgain(stopped)["goal"].string, yes = "Give it again", no = "Cancel"), again)
+        assertTrue(again.goal!!, again.goal.startsWith(task.goal) && again.goal != task.goal)
+        for ((usd, words) in listOf(0.5 to "\$0.50", 2.0 to "\$2.00", 12.0 to "\$12.00", 0.004 to "\$0.004", 12.345 to "\$12.345", 1e-7 to "\$0.0000001")) assertEquals("It may spend $words at your prices.", AppAsk.whole(task.copy(budgetUsd = usd), "approve", nameOf)!!.budget)
+        assertNull("no budget, none said", AppAsk.whole(task.copy(budgetUsd = null), "approve", nameOf)!!.budget)
+        assertNull("its brief isn't kept on the phone: there is nothing to say yes to", AppAsk.whole(task.copy(goal = ""), "approve", nameOf)!!.goal)
+        assertNull("nor again, whatever would be sent", AppAsk.whole(stopped.copy(goal = " "), "again", nameOf)!!.goal)
+    }
+
+    /** It opens for what an app asks that you never approved, and for nothing else. */
+    @Test fun theWholeOfItOpensForEveryYesThatTheWebOpensItFor() {
+        for (c in v["tasks"].list) {
+            val task = TeamTask.of(c["task"]!!)
+            for (yes in listOf("approve", "resume")) assertEquals("${task.id}, $yes", c["whole"][yes].bool, AppAsk.whole(task, yes, nameOf) != null)
+            assertEquals(task.id, task.app != null && task.app?.approved == null, AppAsk.whole(task, "again", nameOf) != null)
+            assertNull(task.id, AppAsk.whole(task, "stop", nameOf))
+        }
+    }
+
     // ---- an approval ----
 
     private val grant = "ag_" + "A".repeat(22)

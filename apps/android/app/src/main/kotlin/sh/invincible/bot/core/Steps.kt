@@ -598,7 +598,7 @@ object TaskWords {
     /** Who gave it, and how, at its thread's head (the PWA's dispatchWords): a connected app first, whoever passed it on
      * ([nameOf]: an agent's name by its id), another node ([node], as your fleet names it), your agent or you to the agents, an
      * agent's proposal ([proposer], by its name), or by name. No full stop: its time follows it. */
-    fun dispatch(task: TeamTask, agent: String, node: String?, proposer: String?, nameOf: (String) -> String = { it }): String = apps(task, nameOf) ?: Handed.dispatch(task, agent, node) ?: when {
+    fun dispatch(task: TeamTask, agent: String, node: String?, proposer: String?, nameOf: (String) -> String): String = apps(task, nameOf) ?: Handed.dispatch(task, agent, node) ?: when {
         task.proposedBy != null -> if (task.status == "proposed") "${proposer ?: task.proposedBy} proposes it: it starts when you approve it" else "${proposer ?: task.proposedBy} proposed it, and it was approved"
         task.givenBy == "primary" -> "${Primary.name} gave it to the agents, and $agent took it as best suited"
         task.givenBy == "owner" -> "You gave it to the agents, and $agent took it as best suited"
@@ -611,11 +611,11 @@ object TaskWords {
     }
 
     /** Over a proposal's Approve and Decline in its thread. */
-    fun ask(task: TeamTask, agent: String, node: String?, proposer: String?, nameOf: (String) -> String = { it }): String =
+    fun ask(task: TeamTask, agent: String, node: String?, proposer: String?, nameOf: (String) -> String): String =
         AppAsk.of(task, nameOf)?.note ?: if (Handed.state(task) != null) Handed.ask(node) else "${proposer ?: agent} proposes this. Nothing runs until you approve it."
 
     /** Who asks for a proposal's approval, over its title, where what waits for you is listed. */
-    fun asker(task: TeamTask?, agent: String, node: String?, nameOf: (String) -> String = { it }): String =
+    fun asker(task: TeamTask?, agent: String, node: String?, nameOf: (String) -> String): String =
         task?.let { AppAsk.of(it, nameOf) }?.line ?: if (task != null && Handed.state(task) != null) Handed.proposal(agent, node) else "$agent proposes"
 
     /** What can be done with a task: a proposal approved or declined, work in hand stopped, work that ended unverified

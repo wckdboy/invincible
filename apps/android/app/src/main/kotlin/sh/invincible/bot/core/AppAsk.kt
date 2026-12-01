@@ -102,6 +102,34 @@ object AppAsk {
     /** The same of an approval: an app's, and a delete's, whoever's. Anything else asks once more before it is sent. */
     fun wholeFirst(action: Json): Boolean = asking(action) != null || action["class"].string == "delete"
 
+    /** The whole of what an app asks of a task, as it opens before your yes to it (the web's answerTask): its answers under
+     * all of it. [goal]: null where it isn't kept here, and there is no yes then. [no]: the other answer. */
+    data class Whole(val ask: Said, val note: String, val title: String, val goal: String?, val gates: List<String>, val budget: String?, val yes: String, val no: String)
+
+    /** What opens before a yes ("approve", "resume", or "again": the work given again), where the whole of it does (else null). */
+    fun whole(task: TeamTask, yes: String, nameOf: (String) -> String): Whole? {
+        val ask = of(task, nameOf) ?: return null
+        val again = yes == "again" && task.app?.approved == null
+        if (!again && !wholeFirst(task, yes)) return null
+        return Whole(
+            ask,
+            if (again) againWords(task) ?: ask.note else if (yes == "resume") "${ask.note} Resuming it approves it." else ask.note,
+            task.title,
+            // (Given again, it is what is sent, with what came of it last time.)
+            (if (again) TaskWords.againGoal(task) else task.goal).takeIf { task.goal.isNotBlank() },
+            task.gates,
+            task.budgetUsd?.let { "It may spend ${dollars(it)} at your prices." },
+            if (again) "Give it again" else if (yes == "resume") "Approve and resume" else "Approve",
+            if (yes == "approve") "Decline" else "Cancel",
+        )
+    }
+
+    /** What it may spend, to the last of it, as a yes to it needs: never rounded. */
+    private fun dollars(usd: Double): String = if (!usd.isFinite()) "$$usd" else java.math.BigDecimal.valueOf(usd).stripTrailingZeros().let { "$" + it.setScale(maxOf(2, it.scale())).toPlainString() }
+
+    /** An answer to a task as it is sent (POST /api/team/control): a yes to an app's says the app back. */
+    fun control(task: TeamTask, action: String): Json.Obj = Json.obj("task" to task.id, "action" to action, "app" to echo(task).takeIf { action == "approve" || action == "resume" })
+
     /** An answer to an approval as it is sent (POST /api/actions/decide): a yes to an app's says the app back. */
     fun decision(action: Json, approve: Boolean, note: String? = null): Json.Obj =
         Json.obj("id" to action["id"].string, "approve" to approve, "note" to note?.ifBlank { null }, "app" to asking(action)?.id?.takeIf { approve })

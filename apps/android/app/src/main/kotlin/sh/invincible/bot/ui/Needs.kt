@@ -111,6 +111,8 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
     val holds by app.scopes.collectAsState()
     var sheet by remember { mutableStateOf<Pair<String, @Composable () -> Unit>?>(null) }
     var confirming by remember { mutableStateOf<Json?>(null) }
+    // A yes to a connected app's task, and which: the whole of what it asks, over the page, before it.
+    var reviewing by remember { mutableStateOf<Pair<String, String>?>(null) }
     // A loop a webhook wakes, just added: its secret, said this once.
     var hook by remember { mutableStateOf<Pair<String, String>?>(null) }
     fun act(key: String, block: suspend () -> Unit) {
@@ -142,6 +144,7 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
         // (An app's card says the app before anything: no title over it.)
         sheet = (if (ask != null) "" else "${a["connector"].string}.${a["tool"].string}") to @Composable { Approval(a, asker(a["by"].string ?: ""), ask) { approve -> act("a:${a["id"].string}") { app.decide(a, approve) }; sheet = null } }
     }
+    val nameOf = Roster.namesIn(table.snapshot)
     fun approval(a: Json, row: Work.Row?): Decision {
         val key = "a:${a["id"].string}"
         val ask = appAsk(a)
@@ -173,12 +176,17 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
         }
         val key = "t:${row.id}"
         val open = { openTask(row.id) }
-        // (Another node's, handed over beyond your grant, is asked by its node.)
-        fun asked(proposed: Work.Row): String = table.tasks.firstOrNull { it.id == proposed.id }.let { task -> TaskWords.asker(task, proposed.agentName, task?.let { Handed.node(it, names) }) }
+        val task = table.tasks.firstOrNull { it.id == row.id }
+        // (Another node's, handed over beyond your grant, is asked by its node; a connected app's, by the app.)
+        val asked = TaskWords.asker(task, row.agentName, task?.let { Handed.node(it, names) }, nameOf)
+        fun answer(action: String) {
+            if (AppAsk.wholeFirst(task, action)) reviewing = row.id to action
+            else control(key, task?.let { AppAsk.control(it, action) } ?: Json.obj("task" to row.id, "action" to action))
+        }
         // (Its agent's chat says each of these as the task it is, its answer in place there.)
         decisions += when (row.word) {
-            "Approve?" -> Decision(key, Lead.Agent(row), asked(row), row.title, answer = Answer("Approve") { control(key, Json.obj("task" to row.id, "action" to "approve")) }, rest = listOf(Answer("Decline", danger = true) { control(key, Json.obj("task" to row.id, "action" to "stop")) }), open = open, chat = null)
-            "Interrupted" -> Decision(key, Lead.Agent(row), "${row.agentName} · interrupted", row.title, answer = Answer("Resume") { control(key, Json.obj("task" to row.id, "action" to "resume")) }, rest = emptyList(), open = open, chat = null)
+            "Approve?" -> Decision(key, if (task?.app != null) Lead.App else Lead.Agent(row), asked, row.title, answer = Answer(AppAsk.yesLabel(task, "approve")) { answer("approve") }, rest = listOf(Answer("Decline", danger = true) { answer("stop") }), open = open, chat = null)
+            "Interrupted" -> Decision(key, Lead.Agent(row), "${row.agentName} · interrupted", row.title, answer = Answer(AppAsk.yesLabel(task, "resume")) { answer("resume") }, rest = emptyList(), open = open, chat = null)
             "Agent paused" -> Decision(key, Lead.Agent(row), "${row.agentName} is paused", row.title, answer = Answer("Resume") { control(key, Json.obj("agent" to row.agent, "action" to "resume")) }, rest = emptyList(), open = open, chat = null)
             else -> Decision(key, Lead.Agent(row), row.agentName, row.title, answer = null, rest = emptyList(), open = open, chat = null)
         }
@@ -425,6 +433,7 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
             dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } },
         )
     }
+    reviewing?.let { (id, yes) -> table.tasks.firstOrNull { it.id == id }?.let { AppAskSheet(app, it, yes, close = { reviewing = null }) } }
     sheet?.let { (title, body) ->
         ModalBottomSheet(onDismissRequest = { sheet = null }, sheetState = rememberFullSheet(), containerColor = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = Space.s4)) {

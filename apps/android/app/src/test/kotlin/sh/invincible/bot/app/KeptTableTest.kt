@@ -119,7 +119,7 @@ class KeptTableTest {
                 {"id":"t2","title":"Sync it again","assignee":"ada","status":"proposed","givenBy":"node:n_laptop","proposedBy":"node:n_laptop"},
                 {"id":"t3","title":"Tidy the logs","assignee":"ada","status":"running","givenBy":"primary"}]}""",
         )
-        val heads = { team: Json -> sh.invincible.bot.core.TeamTask.all(team).map { sh.invincible.bot.core.TaskWords.dispatch(it, "Ada", "laptop", null) } }
+        val heads = { team: Json -> sh.invincible.bot.core.TeamTask.all(team).map { task -> sh.invincible.bot.core.TaskWords.dispatch(task, "Ada", "laptop", null) { it } } }
         val kept = KeptTable.read(Json.parse(KeptTable.of(node, given, turns, asks, waiting = 0, at = 1).text()), node)!!
         assertEquals(heads(given), heads(kept.team))
         assertEquals("laptop handed it over under your grant, and Ada took it", heads(kept.team)[0])
