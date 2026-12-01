@@ -275,12 +275,12 @@ describe("a quick model answers first", () => {
   test("a message of yours that came while it looked hands the answer over, and reaches the one that goes on", async () => {
     const steering = new Steering();
     const { sent, events } = await answered(
-      { quick: [() => (steering.offer("Only Mondays."), toCall(["recall", {}])())], strong: [say("On Mondays it is.")] },
+      { quick: [() => (steering.offer("Only Mondays."), toCall(["recall", {}])()), say("It is, says the quick one.")], strong: [say("On Mondays it is.")] },
       { request: { steering } },
     );
     expect(events.some((e) => e.type === "steer" && e.text === "Only Mondays.")).toBe(true);
     const last = sent.at(-1)!;
-    expect(last.model).toBe("strong");
+    expect(sent.map((s) => s.model)).toEqual(["quick", "strong"]);
     expect(words(last.body)).toContain("Only Mondays.");
     // In its place: after what was asked, and last of all said.
     expect(words(last.body).lastIndexOf("Only Mondays.")).toBeGreaterThan(words(last.body).indexOf("Is it open?"));

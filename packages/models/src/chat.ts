@@ -616,7 +616,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
           yield* tally();
           // Its words withheld: asked once more, a call required of it; words again, and the strong one answers.
           if (error instanceof Withheld) {
-            if (must !== null || req.signal?.aborted) throw new HandOver();
+            if (must !== null) throw new HandOver();
             must = "now";
             round--;
             continue;
