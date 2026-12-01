@@ -113,8 +113,8 @@ beforeAll(async () => {
   const admin = home.adminToken();
   expect((await call("setProvider", { id: "stand-in", kind: "openai", baseUrl: `http://127.0.0.1:${model.port}/v1` }, admin)).status).toBe(200);
   expect((await call("setRoster", { role: "planner", models: ["stand-in/m"] }, admin)).status).toBe(200);
-  // (Its level pinned, the planner's model answers itself: one of the swift role's answering first is chat-front.e2e's to check.)
-  expect((await call("setRosterEffort", { role: "planner", effort: "high" }, admin)).status).toBe(200);
+  // (The planner's own model hired to answer first: it answers everything itself. A quick one that does is chat-front.e2e's to check.)
+  expect((await call("setRoster", { role: "chat", models: ["stand-in/m"] }, admin)).status).toBe(200);
 });
 
 afterAll(async () => {

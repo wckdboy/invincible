@@ -128,6 +128,7 @@ export const ROLES: Record<string, RoleSpec> = {
 
 /** The chores that run on a role of their own once you hire models for one (choreRole), and what each does. */
 export const CHORES: Record<string, string> = {
+  chat: "answers you first, quickly and without thinking, and hands over to the planner what needs more; the swift role does it until you hire models for this (the planner's own first model here: the planner answers everything itself)",
   fold: "sums up a long chat, or a room's conversation, into its story; the swift role does it until you hire models for this",
   audit: "looks at an agent's running task every 20 commands or 15 minutes: is it on its task? the reviewer's role does it until you hire models for this",
 };
@@ -145,7 +146,7 @@ const NOT_FOR_AGENTS = new Set(["reviewer", "decider", "eyes", "embedder"]);
 export const workRole = (role: string): string => (NOT_FOR_AGENTS.has(role) ? "engineer" : role);
 
 /**
- * The role a chore runs on (`fold`: a long chat or a room's conversation summed up into its story; `audit`: a look at an
+ * The role a chore runs on (`chat`: the first, quick answer to you; `fold`: a long chat or a room's conversation summed up into its story; `audit`: a look at an
  * agent's running task): the role named after the chore once you hire models for it (`invincible roster set fold
  * <provider/model> …`), until then the role that does it (CHORE_FALLBACK: swift's, or for an audit the reviewer's). What
  * a chore costs is yours to choose, apart from what answers you, and the reviewer's strongest models answer for its

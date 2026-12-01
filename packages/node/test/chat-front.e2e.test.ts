@@ -115,7 +115,7 @@ describe("your message is answered first by a quick model", () => {
     expect(daemon.store.recall("harbour nine", 5).map((m) => [m.text, m.trust])).toContainEqual(["The harbour opens at nine.", "agent"]);
   });
 
-  test("what you chose stands: a model, a role, how hard to think, the planner's level pinned; and a run's call is never a quick one's", async () => {
+  test("what you chose stands: a model, a role, how hard to think; and a run's call is never a quick one's", async () => {
     await ask("Good morning.", { model: "deepseek/strong" });
     expect(asked()).toEqual(["strong"]);
     await ask("Good morning.", { role: "engineer", tools: false });
@@ -125,12 +125,26 @@ describe("your message is answered first by a quick model", () => {
     expect(bodies[0].reasoning_effort).toBe("max");
     await ask("Good morning.", { tools: false });
     expect(asked()).toEqual(["strong"]);
-    await call("setRosterEffort", { role: "planner", effort: "high" });
+  });
+
+  test("the model you hire for the role chat answers first; hire the planner's own, and it answers everything itself; a level you pin is its role's", async () => {
+    await call("setRoster", { role: "chat", models: ["deepseek/other"] });
+    await ask("Good morning.");
+    expect(asked()).toEqual(["other"]);
+    await call("setRoster", { role: "chat", models: ["deepseek/strong"] });
     await ask("Good morning.");
     expect(asked()).toEqual(["strong"]);
-    await call("setRosterEffort", { role: "planner", effort: "auto" });
+    expect(bodies[0].reasoning_effort).toBe("high");
+    expect(bodies[0].tools.map((t: any) => t.function.name)).not.toContain("hand_over");
+    await call("setRoster", { role: "chat", models: [] });
     await ask("Good morning.");
     expect(asked()).toEqual(["quick"]);
+    // How hard the planner's thinks, where you pinned it, is for what is handed over; the swift role's own level, its own.
+    await call("setRosterEffort", { role: "planner", effort: "low" });
+    script = { quick: [toCall("hand_over", { why: "More." })] };
+    await ask("Plan it.");
+    expect(bodies.map((b) => [b.model, b.reasoning_effort])).toEqual([["quick", "none"], ["strong", "low"]]);
+    await call("setRosterEffort", { role: "planner", effort: "auto" });
     // The swift role's own level, where you pinned one.
     await call("setRosterEffort", { role: "swift", effort: "low" });
     await ask("Good morning.");

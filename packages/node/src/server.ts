@@ -178,7 +178,7 @@ import {
   ssoEnrolledNoticeKey,
 } from "@invincible/core";
 import { AGENTS, acpDriver, ENGRAM_PROBE, ENGRAM_VERSION, agentCleanupCommand, chooseAgentModels, endLeftovers, sweepLeftovers, engramFound, checkModel, eyesForVm, clip, type Trip, tellsAfter, tripOf } from "@invincible/agents";
-import { CATALOG, clientMetadata, isEmbeddingModel, roleModels, ROLES, workRole, chat, decide, DecisionError, GatewayTokens, installedConnector, installedConnectors, keyState, type OAuthEndpoints, handleGateway, ISSUER_CALLBACK, offeredModels, originOf, parseRef, planOf, PLAN_PROVIDERS, PRESETS, preset, providerRecord, providerViews, resolveProvider, roster, SIGN_INS, signIn, signInWindowsOf, windowsOf, choreRole, Steering, countable, paidFor, nowLine, pinnedEffort, PRIMARY_NAME, Pacer, TurnMeter } from "@invincible/models";
+import { CATALOG, clientMetadata, isEmbeddingModel, roleModels, ROLES, workRole, chat, decide, DecisionError, GatewayTokens, installedConnector, installedConnectors, keyState, type OAuthEndpoints, handleGateway, ISSUER_CALLBACK, offeredModels, originOf, parseRef, planOf, PLAN_PROVIDERS, PRESETS, preset, providerRecord, providerViews, resolveProvider, roster, SIGN_INS, signIn, signInWindowsOf, windowsOf, choreRole, Steering, countable, paidFor, nowLine, PRIMARY_NAME, Pacer, TurnMeter } from "@invincible/models";
 import { answerPush, answerSync, PairingError, type PairingHost, peerOf, signedFetch, signedPost, type SyncEngine } from "@invincible/link";
 import { type Device, enrollDevice, type HandoffGrantRecord, isFullNode, type LedgerStore, revokeDevice, type SecretInfo, type Vault } from "@invincible/ledger";
 import { DESKTOP_IMAGE, HARDWARE_IMAGE, type LedgerEntryInput, remakeAsk, SandboxError, type SandboxStream, STREAM_LINE_LIMIT, TEAM_LEASE_MINUTES } from "@invincible/sandbox";
@@ -2385,10 +2385,10 @@ export function createApp(ctx: AppContext) {
     let stable = ready.stable;
     const agent = primaryFor(p);
     const role = request.role ?? "planner";
-    // A message of yours in a chat is answered first by a quick model (the swift role's), which hands it over when it needs
-    // more (chat's `front`); but as you say where you said: a model or a role you chose, how hard to think, or a level you
-    // pinned the planner's role to. What comes back to it by itself (a look, a room) is the planner's.
-    const quickFirst = (how === "asked" || how === "queued") && role === "planner" && !request.model && !request.coding && !asked.effort && pinnedEffort(ctx.store, "planner") === null;
+    // A message of yours in a chat is answered first by a quick model (the swift role's, until you hire models for the role
+    // `chat`), which hands it over to the planner's when it needs more (chat's `front`); but as you say where you said: a
+    // model or a role you chose, or how hard to think. What comes back to it by itself (a look, a room) is the planner's.
+    const quickFirst = (how === "asked" || how === "queued") && role === "planner" && !request.model && !request.coding && !asked.effort;
     const waits: TurnSpec["waits"] = { actions: [], secrets: [] };
     const calls = new TurnToolCalls();
     return {
@@ -2476,7 +2476,7 @@ export function createApp(ctx: AppContext) {
             }
           }
           // What your messages carry is read now, as the model is given them (uploads.ts).
-          for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(messages, ctx.uploads), tools, context, beside, signal, steering, meter, ...(quickFirst ? { front: { role: "swift" } } : {}) }))) {
+          for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(messages, ctx.uploads), tools, context, beside, signal, steering, meter, ...(quickFirst ? { front: { role: choreRole(ctx.store, "chat") } } : {}) }))) {
             keepStep(shown, event);
             if (event.type === "done") state = "done";
             else if (event.type === "error" && !signal.aborted) state = "error";

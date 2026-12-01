@@ -9,7 +9,7 @@ import { type Pacer, waitingOutBursts } from "./bursts.ts";
 import { refusedKeysOf } from "./refused-keys.ts";
 import { followsFormat, readModelCheck, readsScreens, type ModelCheck } from "@invincible/core";
 import { offeredModels, onPlan, PLAN_PROVIDERS, planOf, preset, providerRecords, QUIET_MS, quietly, resolveProvider, whyNoKey } from "./providers.ts";
-import { apartMatches, effortFor, parseRef, pinnedEffort, roleModels, rotated } from "./roster.ts";
+import { apartMatches, effortFor, parseRef, pinnedEffort, roleModels, rotated, sameModel } from "./roster.ts";
 import { type CallMeter, toolChars, type TurnMeter } from "./turn-meter.ts";
 
 export interface ModelsContext {
@@ -255,7 +255,7 @@ export function paidFor(store: LedgerStore, ref: string, prices: Prices = prices
 /** What a quick model that answers first hands the answer over with: offered to it alone, never shown, never run. */
 const HAND_OVER: ToolSpec = {
   name: "hand_over",
-  description: "Hand this answer over, to yourself with time to think: a plan, code, work to give or steer, a decision, exact or long reasoning, or whatever you aren't sure of. Call it before you say anything.",
+  description: "Hand this answer over, to yourself with time to think: a plan, code, work to give or steer, a decision, exact or long reasoning, or whatever you aren't sure of.",
   inputSchema: { type: "object", properties: { why: { type: "string", description: "In a few words" } }, required: ["why"], additionalProperties: false },
 };
 /** Rounds of tools a quick model may take before the answer is handed over: past them it is no quick answer. */
@@ -398,7 +398,9 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
   // The quick models that may answer first, then this request's own. (One you named: never whatever a runtime happens to
   // serve first, which is for chores; nor a coding plan's.)
   const front = req.front;
-  const quick = front ? roleModels(ctx.store, front.role).filter((ref) => !ref.endsWith("/*") && !onPlan(ref)) : [];
+  const named = front ? roleModels(ctx.store, front.role).filter((ref) => !ref.endsWith("/*") && !onPlan(ref)) : [];
+  // (The request's own first model hired to answer first: it answers everything itself.)
+  const quick = named[0] && candidates[0] && sameModel(named[0], candidates[0]) ? [] : named;
   /** What a quick model began, for the one that goes on with it; and that one was asked (no other quick model is). */
   let begun: Begun = { said: "", did: [] };
   let quickAsked = false;
