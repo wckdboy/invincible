@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createBrotliCompress, createDeflate, createGzip, createZstdCompress } from "node:zlib";
+import { constants, createBrotliCompress, createDeflate, createGzip, createZstdCompress } from "node:zlib";
 import { join } from "node:path";
 import { buildRequest, ConnectorManifest, newNodeIdentity } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
@@ -15,7 +15,7 @@ import { plainly } from "../src/plain-answers.ts";
  */
 
 const MB = 1024 * 1024;
-const encodings = { gzip: () => createGzip({ level: 9 }), br: () => createBrotliCompress(), deflate: () => createDeflate({ level: 9 }), zstd: () => createZstdCompress() } as const;
+const encodings = { gzip: () => createGzip({ level: 9 }), br: () => createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 9 } }), deflate: () => createDeflate({ level: 9 }), zstd: () => createZstdCompress() } as const;
 const servers: ReturnType<typeof Bun.serve>[] = [];
 const bombs: Record<string, number> = {};
 /** The encodings each request said it takes. */

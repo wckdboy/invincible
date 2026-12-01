@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { createBrotliCompress, createDeflate, createGzip, createZstdCompress } from "node:zlib";
+import { constants, createBrotliCompress, createDeflate, createGzip, createZstdCompress } from "node:zlib";
 
 /*
  * A small answer that unpacks to 100 MB, at each of the node's own readers (a forge's accounts and sign-in, a skill's
@@ -11,7 +11,7 @@ import { createBrotliCompress, createDeflate, createGzip, createZstdCompress } f
  */
 
 const MB = 1024 * 1024;
-const encodings = { gzip: () => createGzip({ level: 9 }), br: () => createBrotliCompress(), deflate: () => createDeflate({ level: 9 }), zstd: () => createZstdCompress() } as const;
+const encodings = { gzip: () => createGzip({ level: 9 }), br: () => createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 9 } }), deflate: () => createDeflate({ level: 9 }), zstd: () => createZstdCompress() } as const;
 const servers: ReturnType<typeof Bun.serve>[] = [];
 const bombs: Record<string, number> = {};
 /** The encodings each request for a packed answer said it takes. */

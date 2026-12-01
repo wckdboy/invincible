@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { measureImage } from "../src/index.ts";
 import { join } from "node:path";
-import { createBrotliCompress, createGzip, zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { constants, createBrotliCompress, createGzip, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { spawned } from "../../../bench/spawned.ts";
 import { CALLED_GZIP, PLAIN, THROUGH, TWO } from "./fixtures/layers.ts";
 import { END, entry } from "./fixtures/tars.ts";
@@ -32,7 +32,8 @@ let encoding = "gzip";
 const asked: (string | null)[] = [];
 
 beforeAll(async () => {
-  bodies = { gzip: await bomb(createGzip()), br: await bomb(createBrotliCompress()) };
+  // (Brotli at its best packs 400 MB into no fewer bytes, in thirteen times as long.)
+  bodies = { gzip: await bomb(createGzip()), br: await bomb(createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 9 } })) };
   server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
