@@ -459,6 +459,21 @@ describe("your chat history", () => {
     expect((await get(id)).messages.map((m: any) => m.content)).toEqual(["What is the capital of France?", "Paris.", "And of Italy?", "Rome."]);
   });
 
+  test("a new chat begins under the id its caller gives it, once: a client that must name a chat before its first word goes on in it", async () => {
+    const begin = `cv_${"n".repeat(22)}`;
+    script = [say("Begun.")];
+    expect(conversationOf(await ask(home.adminToken(), "Begin here.", { save: true, begin })).id).toBe(begin);
+    script = [say("Gone on.")];
+    await ask(home.adminToken(), "Go on.", { conversation: begin });
+    expect((await get(begin)).messages.map((m: any) => m.content)).toEqual(["Begin here.", "Begun.", "Go on.", "Gone on."]);
+    // There is one now: it is gone on in by its id, and never begun over.
+    const again = await call("chat", { save: true, begin, messages: [{ role: "user", content: "Over it." }] }, home.adminToken());
+    expect([again.status, ((await again.json()) as { error: string }).error]).toEqual([409, "there is such a conversation: go on in it"]);
+    // Only a chat that is kept has an id, and one that goes on has its own.
+    for (const wrong of [{ begin }, { begin, save: true, conversation: begin }, { begin: "cv_short", save: true }]) expect((await call("chat", { messages: [{ role: "user", content: "hi" }], ...wrong }, home.adminToken())).status).toBe(400);
+    expect((await get(begin)).messages).toHaveLength(4);
+  });
+
   test("yours alone: an agent can't read your history or keep chats in it", async () => {
     const { token } = (await (await call("mintArm", { label: "nosy" }, home.adminToken())).json()) as { token: string };
     expect((await call("conversations", undefined, token)).status).toBe(403);

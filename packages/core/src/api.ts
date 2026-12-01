@@ -790,6 +790,11 @@ export const routes = {
       /** Keep it in your chat history: a new conversation, or the one named by `conversation` (whose stored history then leads). */
       save: z.boolean().optional(),
       conversation: ConversationId.optional(),
+      /**
+       * The id a new conversation is kept under, made by its caller (128 random bits, as the node's own): for a client
+       * that must name it before its first word (a session of an ACP client's). Refused (409) where there is one by it.
+       */
+      begin: ConversationId.optional(),
       /** A new conversation's project: its instructions and memories go with every answer. */
       project: ProjectId.optional(),
       /** Ask again: the conversation's last exchange is replaced by this one, when it asked the same (one it never had is just asked). */
@@ -834,7 +839,8 @@ export const routes = {
       loop: z.boolean().optional(),
     })
       .refine((c) => !c.clientTools || c.tools === false, "tools the caller runs go without your agent's own (tools: false)")
-      .refine((c) => !c.clientTools || (!c.save && !c.conversation), "tools the caller runs are never in a kept chat"),
+      .refine((c) => !c.clientTools || (!c.save && !c.conversation), "tools the caller runs are never in a kept chat")
+      .refine((c) => !c.begin || (c.save === true && !c.conversation), "an id is given to a new conversation that is kept"),
   },
   /**
    * A file for a message of yours (a picture, or text), kept on this node by the SHA-256 of its bytes: what you then

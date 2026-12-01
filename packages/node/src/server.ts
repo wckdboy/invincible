@@ -2246,7 +2246,7 @@ export function createApp(ctx: AppContext) {
     // Every message goes to a provider, whoever "said" it, so all of them are scanned: what tools came to and how they
     // were called among them.
     guardAgainstSecrets(...input.messages.flatMap((m) => [m.content, ...(m.results ?? []).map((r) => r.content), ...(m.calls ?? []).flatMap((c) => wordsOf(c.input))]));
-    const { tools: wantTools, save, conversation: continued, project: projectId, retry, archive: wantArchive, memories: wantMemories, attempt, run, ...request } = input;
+    const { tools: wantTools, save, conversation: continued, begin, project: projectId, retry, archive: wantArchive, memories: wantMemories, attempt, run, ...request } = input;
     if (run && !hisOwnRun(p)) throw new HttpError(403, "only its own runs are given its skills");
     const asked = request.messages.at(-1)!;
     // Files go with your messages alone, and only ones this node keeps (uploadAttachment): each is read as the turn runs.
@@ -2275,9 +2275,10 @@ export function createApp(ctx: AppContext) {
     const projectOf = kept?.project ?? projectId ?? null;
     const project = projectOf ? projectsView().find((x) => x.id === projectOf) : undefined;
     if (projectId && !project) throw new HttpError(404, `no project ${projectId}`);
+    if (begin && ctx.chats.summary(begin)) throw new HttpError(409, "there is such a conversation: go on in it");
     if (save && !kept) {
       const first = request.messages.find((m) => m.role === "user");
-      kept = ctx.chats.create({ title: titleFrom(first ? said(first) : ""), project: projectOf, role: request.role ?? "planner" });
+      kept = ctx.chats.create({ title: titleFrom(first ? said(first) : ""), project: projectOf, role: request.role ?? "planner", ...(begin ? { id: begin } : {}) });
       // A conversation started elsewhere (a temporary chat you now keep) brings what was said before.
       for (const m of request.messages.slice(0, -1)) {
         if (m.role === "user") ctx.chats.addUser(kept.id, m.content, m.attachments);

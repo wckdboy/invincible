@@ -380,8 +380,9 @@ export class ChatStore {
     return adopted;
   }
 
-  create(input: { title: string; project: string | null; role: string }): KeptSummary {
-    const id = `cv_${randomId(16)}`;
+  /** A new conversation (`id`: one its caller made, which none here has). */
+  create(input: { title: string; project: string | null; role: string; id?: string }): KeptSummary {
+    const id = input.id ?? `cv_${randomId(16)}`;
     const at = this.now();
     this.db.query("INSERT INTO conversations (id, title, project, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(id, input.title, input.project, input.role, at, at);
     this.changed();
