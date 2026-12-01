@@ -17,7 +17,7 @@ import { AppApproveInput, AppConsentInput, AppIdInput, AppLimitInput, AppRequest
 import { FabricSettingInput, HandId, HandoffGrantInput, HandoffRevokeInput, HandTaskInput } from "./fabric.ts";
 import { RuleInput, RuleName, RuleToldInput, RuleTrippedInput } from "./rules.ts";
 import { SeatAddInput, SeatIdInput, SeatPolicyInput, SeatServesInput, SeatSignInAnswerInput, SeatSignInCancelInput } from "./seats.ts";
-import { type Scope, Scope as ScopeSchema } from "./scopes.ts";
+import { RouteScope, type Scope, Scope as ScopeSchema } from "./scopes.ts";
 import { EvalRecord, EvalRunId, type EvalRunSettings } from "./evals.ts";
 import { HarnessOptions, EvalPins, VariantName } from "./evals.ts";
 import type { Usage } from "./spend.ts";
@@ -390,7 +390,7 @@ export const routes = {
   teamModels: { method: "GET", path: "/api/team/models", scope: "mind:read", input: null },
   saveTeamRoom: { method: "POST", path: "/api/team/rooms", scope: "fleet:admin", input: TeamRoomInput },
   /** Yours alone: the agents' order, and who leads the agents. */
-  directAgent: { method: "POST", path: "/api/team/direct", scope: "fleet:admin", input: z.strictObject({ id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/) }) },
+  directAgent: { method: "POST", path: "/api/team/direct", scope: "team", input: z.strictObject({ id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/) }) },
   teamRoom: { method: "POST", path: "/api/team/room", scope: "chat", input: z.strictObject({ id: z.string().min(1).max(80) }) },
   /** What a task did, as it happened: its kept lines after number `after`, a page at a time, with the task's status now. Yours to read, like a room. */
   teamTrail: { method: "POST", path: "/api/team/trail", scope: "chat", input: z.strictObject({ task: TeamTaskId, after: z.number().int().min(0).max(10_000_000).optional() }) },
@@ -400,7 +400,14 @@ export const routes = {
   teamKeyUses: { method: "POST", path: "/api/team/key-uses", scope: "chat", input: z.strictObject({ id: AgentId }) },
   /** You have looked at an agent's page or a room, on whichever device: what ended there so far is no longer new (`team`'s `seen`). */
   seeTeam: { method: "POST", path: "/api/team/seen", scope: "chat", input: TeamSeenInput },
-  postTeamMessage: { method: "POST", path: "/api/team/messages", scope: "fleet:admin", input: TeamPostInput.safeExtend({ key: OnceKey }) },
+  postTeamMessage: { method: "POST", path: "/api/team/messages", scope: "team", input: TeamPostInput.safeExtend({ key: OnceKey }) },
+  /**
+   * What the agents answer to a message of yours, as they say it: server-sent events (TeamReplyEvent), from the start of
+   * each reply, until the last has ended. Opened again, it is told again from the start.
+   */
+  teamReplies: { method: "POST", path: "/api/team/replies", scope: "team", raw: true, input: z.strictObject({ room: TeamRoomId, message: z.string().min(1).max(80) }) },
+  /** Stop what the agents are answering to a message of yours, and nothing else of theirs. */
+  stopTeamReplies: { method: "POST", path: "/api/team/replies/stop", scope: "team", input: z.strictObject({ room: TeamRoomId, message: z.string().min(1).max(80) }) },
   createTeamTask: { method: "POST", path: "/api/team/tasks", scope: "fleet:admin", input: TeamTaskInput.safeExtend({ key: OnceKey }) },
   /** Outcomes the primary owns (PLAN #43): each with its room, budget and spend, its tasks and its plan. */
   teamOutcomes: { method: "GET", path: "/api/team/outcomes", scope: "chat", input: null },
@@ -413,7 +420,7 @@ export const routes = {
   /** The primary takes on an outcome you asked it to own, in your conversation (its team_outcome; leads the team, as giveToTeam). */
   primaryOutcome: { method: "POST", path: "/api/team/primary-outcome", scope: "mind:write", input: TeamOutcomeInput },
   /** A task given to the agents: the agent best suited to it takes it, and the answer says who and why (everyone considered, each with its reasons). */
-  giveTeamTask: { method: "POST", path: "/api/team/give", scope: "fleet:admin", input: TeamGiveInput.safeExtend({ key: OnceKey }) },
+  giveTeamTask: { method: "POST", path: "/api/team/give", scope: "team", input: TeamGiveInput.safeExtend({ key: OnceKey }) },
   controlTeam: { method: "POST", path: "/api/team/control", scope: "fleet:admin", input: TeamControlInput },
   /**
    * Your words to a running task (a steer), as giving and stopping one are yours: its run takes them at its next safe
@@ -1002,6 +1009,8 @@ export const routes = {
     scope: "fleet:admin",
     input: z.strictObject({ device: z.string(), scopes: z.array(ScopeSchema).max(16) }),
   },
+  /** Whether a device of yours may talk to your agents and give them work through this node (TEAM_SCOPE), without fleet:admin. Kept on this node. */
+  allowTeam: { method: "POST", path: "/api/devices/team", scope: "fleet:admin", input: z.strictObject({ device: z.string().min(1).max(120), allow: z.boolean() }) },
   place: { method: "POST", path: "/api/place", scope: "mind:read", input: PlacementNeeds },
   mintToken: {
     method: "POST",
@@ -1654,7 +1663,7 @@ export const routes = {
     method: "POST",
     path: "/api/arms",
     scope: "fleet:admin",
-    input: z.strictObject({ label: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,47}$/), scopes: z.array(ScopeSchema).max(16).optional() }),
+    input: z.strictObject({ label: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,47}$/), scopes: z.array(RouteScope).max(16).optional() }),
   },
   /** Change what an agent may do without changing its token (e.g. grant mind:read). */
   grantArm: {
@@ -1663,8 +1672,8 @@ export const routes = {
     scope: "fleet:admin",
     input: z.strictObject({
       label: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,47}$/),
-      add: z.array(ScopeSchema).max(16).optional(),
-      remove: z.array(ScopeSchema).max(16).optional(),
+      add: z.array(RouteScope).max(16).optional(),
+      remove: z.array(RouteScope).max(16).optional(),
     }),
   },
   revokeArm: {
@@ -1858,7 +1867,7 @@ export const routes = {
 interface RouteShape {
   method: "GET" | "POST";
   path: string;
-  scope: Scope | null;
+  scope: RouteScope | null;
   raw?: true;
   input: z.ZodType | null;
 }
@@ -1876,6 +1885,8 @@ export interface DeviceView {
   kind: "node" | "client";
   role: string;
   scopes: Scope[];
+  /** On this node: it may talk to your agents and give them work without fleet:admin (TEAM_SCOPE). Absent: no. */
+  team?: true;
   enrolledAt: string;
   revokedAt: string | null;
   endpoint: string | null;

@@ -29,7 +29,7 @@ import { fabricCommand, fleetStatusLines, handCommand } from "./fabric-cli.ts";
 import { computeCommand, parseEffort } from "./compute-cli.ts";
 import { checkGates, githubConnector, githubRepo, investigateFromCli, runFromCli, shipBranch } from "./run-cli.ts";
 import { askCommand, runsCommand, queueCommand, queueLines, turnLine, turnsCommand } from "./turn-cli.ts";
-import { ABOUT_YOU_TAG, chatStateWords, checkFacts, type MemoryView, type ModelCheck, THINKING_EFFORTS } from "@invincible/core";
+import { ABOUT_YOU_TAG, chatStateWords, checkFacts, type MemoryView, type ModelCheck, TEAM_SCOPE, THINKING_EFFORTS } from "@invincible/core";
 import { ShipManifest } from "@invincible/agents";
 import type { ConversationSummary, ConversationView, ProjectGitView, ProjectView, ProviderView, TeamChangesView } from "@invincible/core";
 import { runWithToken } from "./run-tool.ts";
@@ -192,7 +192,9 @@ ${IMPORT_HELP}
                                                            add a device (prints an invite, then asks you to approve)
   pairings | approve <invite> <device> | reject <invite> <device>
   revoke <device> [--reason text]
-  grant <device> <scope…>                                   give a paired phone/browser more permissions (e.g. sandbox)
+  grant <device> <scope…>                                   give a paired phone/browser more permissions (e.g. sandbox);
+                                                           team: to talk to your agents and give them work, here
+  ungrant <device> <scope…>                                 take them back
   status                                                   fleet, peers, capabilities
   live                                                     what your devices are told as it changes: which of what they
                                                            show changed (their live stream), until Ctrl-C
@@ -1139,9 +1141,10 @@ Next:
       return;
     }
 
-    case "grant": {
-      // invincible grant <device> <scope…>: add permissions to a paired phone or browser.
-      if (!sub || !rest.length) fail("usage: invincible grant <device name or id> <scope…>  (e.g. invincible grant iphone sandbox)");
+    case "grant":
+    case "ungrant": {
+      // invincible grant <device> <scope…>: add permissions to a paired phone or browser; ungrant: take them back.
+      if (!sub || !rest.length) fail(`usage: invincible ${command} <device name or id> <scope…>  (e.g. invincible ${command} iphone sandbox)`);
       const admin = new Admin(home);
       const fleet = await admin.call<FleetView>("fleet");
       const matches = fleet.devices.filter(
@@ -1157,9 +1160,13 @@ Next:
         fail(`"${sub}" matches ${matches.length} devices; name one by its id:\n${matches.map((d) => `  ${d.id.slice(0, 12)}  ${d.name}  paired ${pairedOn(d.enrolledAt)}`).join("\n")}`);
       }
       const target = matches.find((d) => d.id === sub) ?? matches[0]!;
-      const scopes = [...new Set([...target.scopes, ...rest])];
-      await admin.call("setDeviceScopes", { device: target.id, scopes });
-      console.log(`${target.name} may now: ${scopes.join(", ")}`);
+      // (To talk to your agents and give them work is kept on this node, not with the scopes every node holds.)
+      const named = rest.filter((scope) => scope !== TEAM_SCOPE);
+      const team = named.length < rest.length ? command === "grant" : (target.team ?? false);
+      if (named.length < rest.length) await admin.call("allowTeam", { device: target.id, allow: team });
+      const scopes = command === "grant" ? [...new Set([...target.scopes, ...named])] : target.scopes.filter((scope) => !named.includes(scope));
+      if (named.length) await admin.call("setDeviceScopes", { device: target.id, scopes });
+      console.log(`${target.name} may now: ${[...scopes, ...(team ? [TEAM_SCOPE] : [])].join(", ") || "nothing"}`);
       return;
     }
 

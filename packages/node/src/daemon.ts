@@ -23,6 +23,7 @@ import { Governor } from "./compute/governor.ts";
 import { modelSpeed, sandboxStart } from "./compute/measure.ts";
 import { ComputeService, liveHost, type Measure, readMacLevel } from "./compute/service.ts";
 import { ArmTokens, PRIMARY_ARM } from "./arms.ts";
+import { TeamDevices } from "./team-devices.ts";
 import { QampGrants, type QampRunner, qampRunner, unspecified } from "./qamp-grants.ts";
 import { Fabric, fabricRequest, type FabricPrincipal } from "./fabric/service.ts";
 import { FABRIC_OFF, Sidecar, sidecarListen, type SpawnSidecar } from "./fabric/sidecar.ts";
@@ -446,6 +447,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   local.exec("PRAGMA journal_mode = WAL");
   const tokens = new GatewayTokens(local);
   const arms = new ArmTokens(local);
+  const teamDevices = new TeamDevices(local);
   const ssoLocal = new SsoLocalStore(local);
   // This node's own count of its model calls (usage.ts): node-local, counts only, never the mind's log.
   const usage = new UsageStore(local);
@@ -1132,6 +1134,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     sandboxLayout,
     tokens,
     arms,
+    teamDevices,
     qamp,
     adminToken: home.adminToken(),
     assets,

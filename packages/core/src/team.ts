@@ -926,3 +926,20 @@ export interface TeamOverview {
   /** How many more workers it may make: on this node in all, and today. */
   spare: { workers: number; today: number };
 }
+
+/**
+ * What the agents answer to a message of yours, as they say it (routes.teamReplies). Each reply is an agent's one answer,
+ * named by `reply`: it begins (again, after a restart of the node: what it said before is said over), says its words and
+ * the tools it uses as it goes, and ends posted whole in the room (`said`, its message's words), with nothing to add
+ * (`silent`), or not at all (`ended`, why). What is told as it goes is words that can't change any more; the message
+ * itself is what was said. `done`: none is under way or waiting.
+ */
+export type TeamReplyEvent =
+  | { type: "begins"; reply: string; agent: string; name: string }
+  | { type: "text"; reply: string; text: string }
+  | { type: "tool"; reply: string; id: string; name: string; title: string; input: string }
+  | { type: "tool_result"; reply: string; id: string; ok: boolean; summary: string }
+  | { type: "said"; reply: string; agent: string; name: string; message: string; text: string }
+  | { type: "silent"; reply: string }
+  | { type: "ended"; reply: string; agent: string; name: string; why: string }
+  | { type: "done" };

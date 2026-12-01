@@ -33,6 +33,9 @@ const DECIDED: Record<string, string[]> = {
     // Yours: anew, or what you give again, which is what it was (N1).
     `createTask ← { of: "you", after: null }`,
     `giveTask ← { of: "you", after: null }`,
+    // From a device or an agent that may only talk to the agents and give them work (TEAM_SCOPE): on your agent's own word,
+    // as if it had been asked to, so within what that may commit, and never in words that wait for you (whyYours).
+    `giveTask ← { of: "primary", after: null }`,
     `giveTask ← { of: "primary", after: null }`,
   ],
   "packages/node/src/team.ts": [
@@ -121,8 +124,8 @@ describe("whose words a task is made of", () => {
     expect(namedIn("  const t = store.createTask(input);").calls).toEqual(["createTask ← undecided"]);
   });
 
-  /** What rewrites a task's record, by the method it is in: none may put another app, or none, on it. */
-  const REWRITES = ["markApp", "endInterrupted", "markShipped", "progress", "intervene", "steer", "takeSteers", "finish", "rest", "interruptForRestart", "keepAccount", "acted", "resumeRestarted", "holdRestarts", "resume"];
+  /** What rewrites a task's record, by the method it is in (repliedWith: a reply's alone): none may put another app, or none, on it. */
+  const REWRITES = ["markApp", "endInterrupted", "markShipped", "repliedWith", "progress", "intervene", "steer", "takeSteers", "finish", "rest", "interruptForRestart", "keepAccount", "acted", "resumeRestarted", "holdRestarts", "resume"];
   test("a task's record is rewritten only where this says, and only markApp touches whose it is", () => {
     const text = code(readFileSync(join(root, "packages/node/src/team-store.ts"), "utf8"));
     const methods = [...text.matchAll(/^ {2}(?:private |async )*(\w+)(?:<[^>]*>)?\(/gm)].map((m) => ({ name: m[1]!, at: m.index }));

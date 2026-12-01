@@ -41,6 +41,8 @@ export interface TeamRunContext {
    * `step` (the commands it had run), each once, in order (RunDeps.steers). Absent: nothing reaches it.
    */
   steers?(step: number): readonly RunSteer[];
+  /** What a reply says and uses, as it goes (a reply's run only): shown to you while it is written, never acted on. */
+  said?(event: { type: "text"; text: string } | { type: "tool"; id: string; name: string; title: string; input: string } | { type: "tool_result"; id: string; ok: boolean; summary: string }): void;
   /** The account this task's work began on (TeamStore keeps it): work taken up again goes on on it alone (the rule). */
   account?: TaskAccount | null;
   /** Told when its work begins on an account it wasn't on before: kept with the task. */
@@ -1123,8 +1125,13 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         let text = "";
         // (An agent is a coding tool at its work, in a room as at a task: a coding plan on its role may answer.)
         for await (const event of chat(deps.brain(agent), { role: agent.role, ...(agent.models?.length ? { models: [...agent.models] } : {}), messages: [{ role: "user", content: asked, ...(files.images.length ? { images: files.images } : {}) }], context, tools, signal: ctx.signal, coding: true })) {
-          if (event.type === "text") text += event.text;
-          else if (event.type === "tool") ctx.emit(`Using ${event.name}`);
+          if (event.type === "text") {
+            text += event.text;
+            ctx.said?.({ type: "text", text: event.text });
+          } else if (event.type === "tool") {
+            ctx.emit(`Using ${event.name}`);
+            ctx.said?.({ type: "tool", id: event.id, name: event.name, title: event.title, input: event.input });
+          } else if (event.type === "tool_result") ctx.said?.({ type: "tool_result", id: event.id, ok: event.ok, summary: event.summary });
           else if (event.type === "error") throw new Error(event.error);
         }
         return text.trim() === "[SILENT]" ? "" : text;

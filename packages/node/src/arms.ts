@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { APP_ARM_PREFIX, randomId, type Scope, sha256B64u } from "@invincible/core";
+import { APP_ARM_PREFIX, randomId, type RouteScope, sha256B64u } from "@invincible/core";
 
 /*
  * Arm tokens: how coding agents (Claude Code, OpenCode, Codex, Hermes, T3 Code)
@@ -11,8 +11,8 @@ import { APP_ARM_PREFIX, randomId, type Scope, sha256B64u } from "@invincible/co
  * Tokens are node-local, stored as hashes, valid on the loopback listener only.
  */
 
-export const ARM_DEFAULT_SCOPES: Scope[] = ["mind:read", "mind:write", "sandbox", "vault:read", "chat", "connect"];
-export const ARM_FORBIDDEN_SCOPES: Scope[] = ["vault:write", "fleet:admin", "gateway:mint", "brain:write"];
+export const ARM_DEFAULT_SCOPES: RouteScope[] = ["mind:read", "mind:write", "sandbox", "vault:read", "chat", "connect"];
+export const ARM_FORBIDDEN_SCOPES: RouteScope[] = ["vault:write", "fleet:admin", "gateway:mint", "brain:write"];
 
 /** The primary itself, when its own chat runs tools: an agent's name no minted agent may take. */
 export const PRIMARY_ARM = "primary";
@@ -20,7 +20,7 @@ export const ARM_LABEL = /^[a-z0-9][a-z0-9._-]{0,47}$/;
 
 export interface ArmInfo {
   label: string;
-  scopes: Scope[];
+  scopes: RouteScope[];
   createdAt: number;
 }
 
@@ -34,7 +34,7 @@ export class ArmTokens {
   }
 
   /** Mint (or re-mint, replacing the old token) a credential for one arm. */
-  mint(label: string, scopes: Scope[] = ARM_DEFAULT_SCOPES): { token: string; info: ArmInfo } {
+  mint(label: string, scopes: RouteScope[] = ARM_DEFAULT_SCOPES): { token: string; info: ArmInfo } {
     if (!ARM_LABEL.test(label)) throw new Error("arm labels are lowercase letters, digits, . _ - (max 48)");
     if (label === PRIMARY_ARM) throw new Error(`"${PRIMARY_ARM}" is your agent itself (its tools in chat); choose another name`);
     if (label.startsWith("team.")) throw new Error(`"${label}" is reserved for Invincible's internal workers; choose another name`);
@@ -52,7 +52,7 @@ export class ArmTokens {
   }
 
   /** Change an arm's scopes and keep its token (granting connect, say). */
-  grant(label: string, add: Scope[] = [], remove: Scope[] = []): ArmInfo {
+  grant(label: string, add: RouteScope[] = [], remove: RouteScope[] = []): ArmInfo {
     const current = this.get(label);
     if (!current) throw new Error(`no agent named ${label}`);
     const forbidden = add.filter((s) => ARM_FORBIDDEN_SCOPES.includes(s));
@@ -93,7 +93,7 @@ interface Row {
   created_at: number;
 }
 
-const toInfo = (row: Row): ArmInfo => ({ label: row.label, scopes: JSON.parse(row.scopes) as Scope[], createdAt: row.created_at });
+const toInfo = (row: Row): ArmInfo => ({ label: row.label, scopes: JSON.parse(row.scopes) as RouteScope[], createdAt: row.created_at });
 
 /** The run every sandbox an arm creates belongs to: it may clean those up, nothing else. */
 export const armRun = (label: string) => `arm.${label}`;

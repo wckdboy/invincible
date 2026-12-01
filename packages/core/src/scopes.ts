@@ -24,6 +24,21 @@ export type Scope = z.infer<typeof Scope>;
 export const OWNER_SCOPES: Scope[] = [...SCOPES];
 
 /**
+ * To talk to your agents and give them work, and nothing else of yours among them: it approves, pairs, configures and
+ * reveals nothing, sets no budget, and what work it gives is held to what your agent may commit on its own. fleet:admin
+ * holds it. For a device that stands where others are too (an app's server), and an agent you connect: one node's word
+ * about them, kept there (allowTeam) and never in the log, whose devices carry the scopes above alone (a node from
+ * before it would refuse the whole event).
+ */
+export const TEAM_SCOPE = "team";
+/** What a route asks for: a scope, or that. */
+export const RouteScope = z.enum([...SCOPES, TEAM_SCOPE]);
+export type RouteScope = z.infer<typeof RouteScope>;
+
+/** Whether what is held covers what a route asks for. */
+export const holdsScope = (held: readonly string[], asked: RouteScope): boolean => held.includes(asked) || (asked === TEAM_SCOPE && held.includes("fleet:admin"));
+
+/**
  * What a newly paired phone or browser gets unless the invite says otherwise.
  * It can do almost everything you can, except mint gateway tokens. Approving
  * new *machines* additionally requires a terminal on an existing node (see the server).

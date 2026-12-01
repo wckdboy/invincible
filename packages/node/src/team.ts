@@ -3,9 +3,11 @@ import {
   TEAM_OWNER, TEAM_PRIMARY, TEAM_LIMITS, capLabel, TeamControlInput, TeamRoomId, type TeamSayInput, AgentId, TeamSteerInput, type TeamSteer,
   type Agent, type AgentInput, type TeamRecruitInput, type TeamRoom, type TeamRoomInput, type TeamPostInput, type TeamWorkspace,
   type TeamMessage, type TeamTask, type TeamTaskChanges, type TeamTaskInput, type TeamTaskRecord, type TeamTrailEntry, type TeamSnapshot, type TeamRoomView, type TeamOverview, type TeamSeenInput,
-  type InterventionKind, type TeamWorkStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamMergeInput,
+  type InterventionKind, type TeamWorkStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamMergeInput, type TeamReplyEvent,
 } from "../../core/src/team.ts";
 import { APP_CANCELED, CUT_OFF, TeamStore, TeamError, teamInput, teamOutput, teamText, WITHDRAWN, YOURS_STOPPED, type TaskBy, type TaskWords, type TeamAnswer, type TeamAsker, type TeamJob, type TeamSelection } from "./team-store.ts";
+
+import { TeamReplies } from "./team-replies.ts";
 
 export { TeamError } from "./team-store.ts";
 import type { TeamRunContext } from "@invincible/agents";
@@ -109,6 +111,8 @@ const selected = (job: TeamJob, select: TeamSelection): boolean => (!select.room
  * this service owns identity, delivery, persistence, budgets, dependencies and exclusive access. */
 export class TeamService {
   private readonly active = new Map<string, Active>();
+  /** What the agents answer, as they say it, for the devices that watch. */
+  readonly replies = new TeamReplies();
   /** Its answers under way, by answer. */
   private readonly answering = new Map<string, { answer: TeamAnswer; controller: AbortController; done: Promise<void> }>();
   /** Workers on their way out: between the pause and the record's retirement nothing may bring one back. */
@@ -539,6 +543,69 @@ export class TeamService {
   direct(agent: string): TeamRoom { this.accepting(); const room = this.store.direct(agent); this.changed(); return room; }
   /** Your words to a room, from the device you wrote on (`asker`), whose own scopes the primary answers with. */
   post(input: TeamPostInput, asker?: Exclude<TeamAsker, { kind: "agent" }>): TeamMessage { this.accepting(); const message = this.store.post(input, asker ? { asker } : {}); this.changed(); this.kick(); return message; }
+  /**
+   * What the agents answer to a message of yours, as they say it: each event once, each reply whole from its start, until
+   * none of them is under way or waiting. Returns how to stop watching.
+   */
+  watchReplies(room: string, message: string, tell: (event: TeamReplyEvent) => void): () => void {
+    this.store.requireRoom(room);
+    const told = new Map<string, { events: readonly TeamReplyEvent[]; n: number }>();
+    const ended = new Set<string>();
+    let over = false;
+    let leave = () => {};
+    const look = (): void => {
+      if (over) return;
+      const replies = this.store.repliesTo(room, message);
+      for (const { id, events } of this.replies.of(room, message)) {
+        // (Begun again after a restart: told over from its start.)
+        const at = told.get(id);
+        const from = at && at.events === events ? at.n : 0;
+        told.set(id, { events, n: events.length });
+        for (const event of events.slice(from)) {
+          if (event.type === "begins") ended.delete(id);
+          else if (event.type === "said" || event.type === "silent" || event.type === "ended") ended.add(id);
+          tell(event);
+        }
+      }
+      const waiting = replies.filter((reply) => reply.status === "queued" || reply.status === "running");
+      if (waiting.length) return;
+      // How the others ended: one stopped as it spoke or as it waited, and one said before anything here could hear it (this
+      // node started again since), as the room keeps it.
+      for (const reply of replies) {
+        if (ended.has(reply.id)) continue;
+        tell(reply.message ? { type: "said", reply: reply.id, agent: reply.agent, name: reply.name, message: reply.message.id, text: reply.message.text } : reply.status === "done" ? { type: "silent", reply: reply.id } : { type: "ended", reply: reply.id, agent: reply.agent, name: reply.name, why: reply.error ?? "It was stopped." });
+      }
+      over = true;
+      leave();
+      tell({ type: "done" });
+    };
+    const heard = this.replies.watch(look);
+    // (One that waits, or is stopped before it begins, says nothing itself: looked at as the team moves.)
+    const every = setInterval(look, 1_000);
+    leave = () => {
+      heard();
+      clearInterval(every);
+    };
+    look();
+    if (over) leave();
+    return () => {
+      over = true;
+      leave();
+    };
+  }
+  /** Stop what the agents answer to a message of yours, and nothing else of theirs. */
+  stopReplies(room: string, message: string): number {
+    this.store.requireRoom(room);
+    let stopped = 0;
+    for (const reply of this.store.repliesTo(room, message)) {
+      if (reply.status !== "queued" && reply.status !== "running") continue;
+      this.cancel({ task: reply.id }, "stopped", "Stopped by you.");
+      this.store.finish(reply.id, "stopped", "Stopped by you.");
+      stopped += 1;
+    }
+    if (stopped) { this.changed(); this.kick(); this.replies.tell(); }
+    return stopped;
+  }
   /** Its workers as the primary itself reads them. */
   overview(room?: string): TeamOverview { return this.store.overview(room); }
   /** What was said in the conversations an agent is part of (its own with you and other agents included) that holds every word of `query`. */
@@ -870,6 +937,8 @@ export class TeamService {
     }).finally(() => {
       if (active.timer) clearTimeout(active.timer);
       this.active.delete(job.agent);
+      // (A reply that was posted has ended already; one that wasn't ends here, however it did.)
+      if (this.running && job.kind === "delivery") this.replies.ended(job.id, { why: this.store.replyError(job.id) ?? "It ended before it had finished." });
       if (this.running) { this.changed(); this.kick(); }
       // (After a bounded shutdown the store is closed: nobody is told, as no observer is.)
       if (this.running && job.kind === "task") {
@@ -938,11 +1007,14 @@ export class TeamService {
     const agent = this.store.requireAgent(job.agent);
     const room = this.store.requireRoom(job.room);
     if (job.kind === "delivery") {
-      const response = await this.options.respond(agent, room, this.store.messages(room.id), context);
+      this.replies.begin({ id: job.id, room: room.id, trigger: this.store.triggerOf(job.id) ?? "", agent: agent.id, name: agent.name });
+      const response = await this.options.respond(agent, room, this.store.messages(room.id), { ...context, said: (event) => this.replies.said(job.id, event) });
       current();
       const text = teamOutput(typeof response === "string" ? response : response.text, TEAM_LIMITS.message).trim();
-      if (text) this.store.post({ room: room.id, text }, { agent: agent.id, chainId: job.chainId, output: true });
+      const posted = text ? this.store.post({ room: room.id, text }, { agent: agent.id, chainId: job.chainId, output: true }) : null;
+      if (posted) this.store.repliedWith(job.id, posted.id);
       this.store.finish(job.id, "done");
+      this.replies.ended(job.id, posted ? { message: posted.id, text: posted.text } : { silent: true });
     } else {
       const task = this.store.task(job.id)!;
       const outcome = await this.options.executeTask(agent, task, context);

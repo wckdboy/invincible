@@ -987,6 +987,25 @@ export class TeamStore {
   deliveries(room?: string): TeamDelivery[] {
     return this.listedJobs("delivery", room).map((r) => ({ id: r.id, room: r.room, agent: r.agent, trigger: (JSON.parse(r.data) as { trigger: string }).trigger, chainId: r.chain_id, status: r.status, error: r.error, createdAt: r.created_at, updatedAt: r.updated_at }));
   }
+  /** The agents' replies to a message, each with the message it was posted as (once it was). */
+  repliesTo(room: string, trigger: string): (TeamDelivery & { name: string; message: { id: string; text: string } | null })[] {
+    return this.db
+      .query<JobRow, [string, string]>("SELECT * FROM team_jobs WHERE kind='delivery' AND room=? AND json_extract(data,'$.trigger')=? ORDER BY seq")
+      .all(room, trigger)
+      .map((r) => {
+        const data = JSON.parse(r.data) as { trigger: string; message?: string };
+        const posted = data.message ? this.db.query<MessageRow, [string]>("SELECT * FROM team_messages WHERE id=?").get(data.message) : null;
+        return { id: r.id, room: r.room, agent: r.agent, trigger, chainId: r.chain_id, status: r.status, error: r.error, createdAt: r.created_at, updatedAt: r.updated_at, name: this.agent(r.agent)?.name ?? r.agent, message: posted ? { id: posted.id, text: posted.text } : null };
+      });
+  }
+  /** The message a reply answers. */
+  triggerOf(key: string): string | null { const row = this.jobRow(key); return row?.kind === "delivery" ? ((JSON.parse(row.data) as { trigger?: string }).trigger ?? null) : null; }
+  /** Why a reply ended without being posted, if it did. */
+  replyError(key: string): string | null { return this.jobRow(key)?.error ?? null; }
+  /** The message a reply was posted as. */
+  repliedWith(key: string, message: string): void {
+    this.db.query("UPDATE team_jobs SET data=json_set(data,'$.message',?) WHERE id=? AND kind='delivery'").run(message, key);
+  }
   queued(): TeamJob[] { return this.db.query<JobRow, []>("SELECT * FROM team_jobs WHERE status='queued' ORDER BY seq").all().map(jobOf); }
   /** A bounded public activity projection: no titles, messages, errors or task JSON
    * leave the store with it. Keep old live jobs and only a minute of terminal states. */

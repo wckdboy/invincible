@@ -11,6 +11,10 @@ import {
   THREAD_HEADER,
   threadNamed,
   askShown,
+  plainLine,
+  holdsScope,
+  type RouteScope,
+  TEAM_SCOPE,
   ZONE_HEADER,
   CHANGE_KEYS_READ,
   isKeyed,
@@ -192,6 +196,7 @@ import { z, ZodError } from "zod";
 import { ARM_FORBIDDEN_SCOPES, type ArmTokens, armRun, PRIMARY_ARM } from "./arms.ts";
 import { chatTools, type ToolApi, toolsFor } from "./tools.ts";
 import { inThread } from "./caller-thread.ts";
+import type { TeamDevices } from "./team-devices.ts";
 import { type ChatStore, type ChatStory, foldAt, type KeptLook, type KeptSummary, type QueuedBy, type Waits } from "./chats.ts";
 import { lookAt, LookLaterError, lookMessage, type LookRunner, lookTime } from "./looks.ts";
 import { writeFirst } from "./write-first.ts";
@@ -308,6 +313,8 @@ export interface AppContext {
   sandboxLayout?(on?: boolean): SandboxLayoutView;
   tokens: GatewayTokens;
   arms: ArmTokens;
+  /** The devices that may talk to your agents and give them work without fleet:admin. */
+  teamDevices: TeamDevices;
   /** Grants to agents on your other machines, over Q-AMP (qamp-grants.ts): each an arm, a chain and a bridge. */
   qamp: QampGrants;
   adminToken: string;
@@ -416,6 +423,8 @@ interface Principal {
   /** admin = you at a terminal · client = a paired device · node = a fleet node · arm = a coding agent via MCP */
   kind: "admin" | "node" | "client" | "arm";
   scopes: Scope[];
+  /** It may talk to your agents and give them work without fleet:admin (core's TEAM_SCOPE). Never the primary's own principal. */
+  team?: boolean;
   label?: string;
   /**
    * On the primary's own principal (primaryFor): it is answering you, on a device that may command its team itself (it
@@ -423,6 +432,10 @@ interface Principal {
    */
   commandsTeam?: boolean;
 }
+
+/** Every scope a principal holds, as it is told of itself and as a route asks for one. */
+const heldBy = (p: Principal): RouteScope[] => (p.team ? [...p.scopes, TEAM_SCOPE] : p.scopes);
+const mayAsk = (p: Principal, asked: RouteScope): boolean => holdsScope(heldBy(p), asked);
 
 export class HttpError extends Error {
   constructor(
@@ -618,7 +631,7 @@ export function createApp(ctx: AppContext) {
       // Arm tokens are local credentials too: never valid over the tailnet or through tailscale serve.
       if (listener !== "loopback") return null;
       const arm = ctx.arms.verify(armToken);
-      return arm ? { device: `arm:${arm.label}`, kind: "arm", scopes: arm.scopes, label: arm.label } : null;
+      return arm ? { device: `arm:${arm.label}`, kind: "arm", scopes: arm.scopes.filter((scope): scope is Scope => scope !== TEAM_SCOPE), ...(arm.scopes.includes(TEAM_SCOPE) ? { team: true } : {}), label: arm.label } : null;
     }
     const bearer = req.headers.get("authorization")?.match(/^Bearer\s+(adm_\S+)$/)?.[1];
     if (bearer) {
@@ -637,7 +650,7 @@ export function createApp(ctx: AppContext) {
     if (!nonces.claim(proof.device, proof.nonce, Date.now(), proof.ts)) return null;
     // Full nodes already hold the vault: they are owner-equivalent, including scopes added later.
     const fullNode = device.kind === "node" && device.role === "full";
-    return { device: device.id, kind: device.kind, scopes: fullNode ? OWNER_SCOPES : device.scopes };
+    return { device: device.id, kind: device.kind, scopes: fullNode ? OWNER_SCOPES : device.scopes, ...(device.kind === "client" && ctx.teamDevices.has(device.id) ? { team: true } : {}) };
   }
 
   function resolveNode(ref: string): Device {
@@ -858,6 +871,7 @@ export function createApp(ctx: AppContext) {
       kind: d.kind,
       role: d.role,
       scopes: d.scopes,
+      ...(ctx.teamDevices.has(d.id) ? { team: true as const } : {}),
       enrolledAt: d.enrolledHlc,
       revokedAt: d.revokedHlc,
       endpoint: d.profile?.endpoint ?? null,
@@ -975,7 +989,7 @@ export function createApp(ctx: AppContext) {
   function inProcess(p: Principal, signal: AbortSignal, opts: { held?: boolean } = {}): ToolApi {
     const invoke = (name: RouteName, raw: unknown) => {
       const route = routes[name];
-      if (route.scope && !p.scopes.includes(route.scope)) throw new HttpError(403, `requires scope ${route.scope}`);
+      if (route.scope && !mayAsk(p, route.scope)) throw new HttpError(403, `requires scope ${route.scope}`);
       const input = route.input ? route.input.parse(raw ?? {}) : undefined;
       const req = new Request("http://invincible.internal/", { signal });
       if (opts.held) heldRequests.add(req);
@@ -2647,6 +2661,51 @@ export function createApp(ctx: AppContext) {
     return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no", ...SECURITY_HEADERS } });
   }
 
+  /** What the agents answer to a message, as they say it, as server-sent events. */
+  function repliesStream(room: string, message: string, req: Request): Response {
+    const encoder = new TextEncoder();
+    let leave: () => void = () => {};
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let open = true;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const close = (): void => {
+          if (!open) return;
+          open = false;
+          clearInterval(heartbeat);
+          leave();
+          try {
+            controller.close();
+          } catch {
+            /* already closed */
+          }
+        };
+        const write = (text: string): void => {
+          if (!open) return;
+          try {
+            controller.enqueue(encoder.encode(text));
+          } catch {
+            close();
+          }
+        };
+        heartbeat = setInterval(() => write(": keep-alive\n\n"), LIVE_BEAT_MS);
+        req.signal.addEventListener("abort", close);
+        const stop = teamOf().watchReplies(room, message, (event) => {
+          write(`data: ${JSON.stringify(event)}\n\n`);
+          if (event.type === "done") close();
+        });
+        if (open) leave = stop;
+        else stop();
+      },
+      cancel() {
+        open = false;
+        clearInterval(heartbeat);
+        leave();
+      },
+    });
+    return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no", ...SECURITY_HEADERS } });
+  }
+
   /** This node's terminals, for you alone: a shell is never opened for an agent or another node. */
   function terminalsFor(p: Principal): Terminals {
     if (!isOwner(p)) throw new HttpError(403, "a terminal is yours alone: no agent or node opens one");
@@ -3352,7 +3411,7 @@ export function createApp(ctx: AppContext) {
    * takes it, in that agent's own conversation with you (agents.ts says who and why). Each agent's VM is asked
    * of its host, once a host; one whose host can't say has no desktop known. */
   /** `words`: whose it is (TaskWords). `opts`: the agents it may go to (your grant's, for a hand-off), and whether it is proposed rather than given. */
-  async function giveTask(input: TeamGiveInput, { words }: { words: TaskWords }, signal: AbortSignal, opts: { agents?: readonly string[]; propose?: boolean } = {}) {
+  async function giveTask(input: TeamGiveInput, { words, said }: { words: TaskWords; said?: string }, signal: AbortSignal, opts: { agents?: readonly string[]; propose?: boolean } = {}) {
     const all = teamOf().snapshot();
     const state = opts.agents ? { ...all, agents: all.agents.filter((m) => opts.agents!.includes(m.id)) } : all;
     const hosts = new Map<string, Promise<SandboxView[] | null>>();
@@ -3379,7 +3438,7 @@ export function createApp(ctx: AppContext) {
     const fields = { room: room.id, assignee: choice.id, title: input.title ?? input.goal.slice(0, 200), goal: input.goal, gates: input.gates ?? [], ...(input.budgetUsd !== undefined ? { budgetUsd: input.budgetUsd } : {}) };
     // On its own word it is held to what it may commit on its own, judged again as it is written (TeamService.giveOwn).
     // Another node's beyond your grant waits for you as a proposal (fabric/handoff.ts).
-    const task = opts.propose ? teamOf().proposeTask(fields, { words }) : words.of === "primary" ? teamOf().giveOwn(fields, { words }) : teamOf().createTask(fields, { words, said: true });
+    const task = opts.propose ? teamOf().proposeTask(fields, { words }) : words.of === "primary" ? teamOf().giveOwn(fields, { words, ...(said ? { said } : {}) }) : teamOf().createTask(fields, { words, said: true });
     return { task, choice, considered };
   }
   /** Whether a ship's arguments are of this task's work: its kept work, on the branch its ships take (its id's last eight
@@ -4192,7 +4251,29 @@ export function createApp(ctx: AppContext) {
       if (before) steppedIn({ task: created.id }, sameGoal && sameGates ? "again" : "rewritten", sameGoal && sameGates ? `given again after “${before.title}”` : `rewrote “${before.title}”`);
       return { task: team.task(created.id) ?? created };
     },
-    giveTeamTask: (input, p, req) => { ownerOnly(p); return giveTask(input, { words: { of: "you", after: null } }, req.signal); },
+    // Yours (fleet:admin) as you give it. From a device or an agent that may only talk to the agents and give them work
+    // (TEAM_SCOPE), it is held to what your agent may commit on its own, whose words it can't be told from being yours.
+    giveTeamTask: (input, p, req) => {
+      if (p.scopes.includes("fleet:admin")) {
+        ownerOnly(p);
+        return giveTask(input, { words: { of: "you", after: null } }, req.signal);
+      }
+      if (p.kind !== "client" && p.kind !== "arm") throw new HttpError(403, "only a device or an agent of yours gives the agents work");
+      const budgetUsd = input.budgetUsd ?? TEAM_LIMITS.ownTaskUsd;
+      teamOf().mayGiveOwn(budgetUsd);
+      const from = p.kind === "arm" ? `the agent ${p.label}` : (ctx.store.device(p.device)?.name ?? "a device of yours");
+      return giveTask({ ...input, budgetUsd }, { words: { of: "primary", after: null }, said: `Given from ${plainLine(from)}, which may not spend for you` }, req.signal);
+    },
+    teamReplies: (input, p, req) => { ownerOnly(p); return repliesStream(input.room, input.message, req); },
+    stopTeamReplies: (input, p) => { ownerOnly(p); return { stopped: teamOf().stopReplies(input.room, input.message) }; },
+    allowTeam: (input, p) => {
+      if (p.kind !== "admin" && p.kind !== "client") throw new HttpError(403, "only you say what a device may do");
+      if (p.device === input.device) throw new HttpError(403, "a device can't widen its own access");
+      const device = ctx.store.activeDevice(input.device);
+      if (!device || device.kind !== "client") throw new HttpError(404, "no such device of yours (a paired phone, browser or command line)");
+      ctx.teamDevices.set(device.id, input.allow);
+      return { device: device.id, allow: input.allow };
+    },
     giveToTeam: (input, p, req) => {
       if (!leadsTeam(p)) throw new HttpError(403, "only your agent itself gives the agents work this way; you give one among the agents");
       // On its own word its money is its budget: $3 unless it names less, within what it may commit on its own
@@ -4444,7 +4525,7 @@ export function createApp(ctx: AppContext) {
       ...whoamiProof(req),
       device: p.device,
       kind: p.kind,
-      scopes: p.scopes,
+      scopes: heldBy(p),
       node: ctx.identity.id,
       nodeName: ctx.nodeName,
       fleet: ctx.store.fleet,
@@ -6800,7 +6881,7 @@ export function createApp(ctx: AppContext) {
       const route = routes[name];
       const principal = authenticate(req, body, pathAndQuery, listener, name);
       if (!principal) throw new HttpError(401, "sign the request with an enrolled device key");
-      if (route.scope && !principal.scopes.includes(route.scope)) throw new HttpError(403, `requires scope ${route.scope}`);
+      if (route.scope && !mayAsk(principal, route.scope)) throw new HttpError(403, `requires scope ${route.scope}`);
       // One of your devices asked: where you are (its zone, a hint outside what's signed, trusted for nothing else) and
       // that you used it last, for notifications (your day's hours, and news to that device). Never an agent's or a node's.
       if (principal.kind === "client" && principal.scopes.includes("mind:read")) ctx.notify.seen(principal.device, req.headers.get(ZONE_HEADER));
