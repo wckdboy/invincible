@@ -128,7 +128,7 @@ fun AgentsScreen(app: AppModel, back: () -> Unit, openChat: () -> Unit, openAgen
         items(agents, key = { "k:${it.id}" }) { row ->
             val person = table.snapshot?.agents?.firstOrNull { it.id == row.id }
             val spent = prices?.let { sh.invincible.bot.core.Work.spentSince(table.tasks, row.id, week, it) }
-            Seat(row.id, row.avatar, row.name, row.state, row.line, row.needs, row.unread, role = person?.role, cost = spent?.let { "${sh.invincible.bot.core.Spend.boundWord(!it.complete, it.atMost)}${sh.invincible.bot.core.Usage.money(it.usd)} this week" }) { openAgent(row.id) }
+            Seat(row.id, row.avatar, row.name, row.state, row.line, row.needs, row.unread, app = row.app, role = person?.role, cost = spent?.let { "${sh.invincible.bot.core.Spend.boundWord(!it.complete, it.atMost)}${sh.invincible.bot.core.Usage.money(it.usd)} this week" }) { openAgent(row.id) }
         }
         if (table.snapshot != null && agents.isEmpty()) {
             item {
@@ -198,7 +198,7 @@ private fun UpdateInvincible(modifier: Modifier = Modifier) {
  * in its word; what's new to you since you last looked, on any device, has a grey dot, as an unread email does.
  */
 @Composable
-private fun Seat(id: String, profile: Json?, name: String, state: AgentState?, line: String, needs: Boolean, unread: Boolean, role: String? = null, cost: String? = null, onClick: () -> Unit) {
+private fun Seat(id: String, profile: Json?, name: String, state: AgentState?, line: String, needs: Boolean, unread: Boolean, app: String? = null, role: String? = null, cost: String? = null, onClick: () -> Unit) {
     val brand = LocalBrand.current
     val beside = Roster.besideChip(line, state)
     Row(
@@ -223,7 +223,7 @@ private fun Seat(id: String, profile: Json?, name: String, state: AgentState?, l
                 if (unread) Box(Modifier.clearAndSetSemantics { contentDescription = "new" }) { Dot(brand.done) }
             }
             if (beside.isNotEmpty()) {
-                Text(beside, style = Type.meta.copy(fontSize = Type.body.fontSize), color = if (needs) brand.needs else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                RowLine(beside, app, Type.meta.copy(fontSize = Type.body.fontSize), if (needs) brand.needs else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
             }
             cost?.let { Text(it, style = Type.small, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
@@ -232,7 +232,7 @@ private fun Seat(id: String, profile: Json?, name: String, state: AgentState?, l
 }
 
 @Composable
-private fun RoomSeat(row: RosterRow, onClick: () -> Unit) {
+internal fun RoomSeat(row: RosterRow, onClick: () -> Unit) {
     val brand = LocalBrand.current
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).semantics(mergeDescendants = true) { role = Role.Button }.padding(horizontal = Space.margin, vertical = Space.s2),
@@ -249,7 +249,7 @@ private fun RoomSeat(row: RosterRow, onClick: () -> Unit) {
                 Text(row.name, style = Type.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (row.unread) Dot(brand.done)
             }
-            Text(row.line, style = Type.body, color = if (row.needs) brand.needs else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            RowLine(row.line, row.app, Type.body, if (row.needs) brand.needs else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
         }
     }
 }

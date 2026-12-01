@@ -69,8 +69,9 @@ internal val SEARCH_PAGES = listOf(
     Find.Page("p:settings", "Settings"),
 )
 
-/** One thing found: its face, its words, and what a tap opens. */
-private class Found(val key: String, val face: @Composable () -> Unit, val title: String, val about: String?, val open: () -> Unit)
+/** One thing found: its face, its words ([app]: a connected app's label, which begins them where they are its ask), and what a
+ * tap opens. */
+internal class Found(val key: String, val face: @Composable () -> Unit, val title: String, val about: String?, val app: String? = null, val open: () -> Unit)
 
 @Composable
 fun SearchScreen(app: AppModel, nav: Nav, back: () -> Unit) {
@@ -98,11 +99,12 @@ fun SearchScreen(app: AppModel, nav: Nav, back: () -> Unit) {
     )
     val rows = listOf(Find.Row("primary", Primary.HANDLE, Primary.name, primaryLine)) + table.home.map { Find.Row(it.row.kind, it.row.id, it.row.name, it.row.plain) }
     val avatars = table.home.associate { it.row.id to it.row.avatar }
+    val apps = table.home.associate { (it.row.kind to it.row.id) to it.row.app }
     val found = Find.of(q, rows, chats, SEARCH_PAGES)
     fun row(r: Find.Row): Found = when (r.kind) {
         "primary" -> Found("primary", { PrimaryMark(28.dp) }, r.name, r.line) { app.chat.openLatest(); nav.replace("chat") }
-        "room" -> Found("room:${r.id}", { RoomFace(28.dp) }, r.name, r.line) { nav.replace(Nav.room(r.id)) }
-        else -> Found("agent:${r.id}", { AgentMarkView(r.id, avatars[r.id], 28.dp) }, r.name, r.line) { nav.replace(Nav.agent(r.id)) }
+        "room" -> Found("room:${r.id}", { RoomFace(28.dp) }, r.name, r.line, apps[r.kind to r.id]) { nav.replace(Nav.room(r.id)) }
+        else -> Found("agent:${r.id}", { AgentMarkView(r.id, avatars[r.id], 28.dp) }, r.name, r.line, apps[r.kind to r.id]) { nav.replace(Nav.agent(r.id)) }
     }
     fun page(p: Find.Page): Found {
         val (icon, about, route) = when (p.key) {
@@ -162,7 +164,7 @@ private fun LazyListScope.section(title: String, found: List<Found>) {
 }
 
 @Composable
-private fun FoundRow(f: Found) {
+internal fun FoundRow(f: Found) {
     val brand = LocalBrand.current
     Row(
         Modifier
@@ -180,7 +182,7 @@ private fun FoundRow(f: Found) {
         Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { f.face() }
         Column(Modifier.weight(1f)) {
             Text(f.title, style = Type.rowTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            f.about?.takeIf { it.isNotEmpty() }?.let { Text(it, style = Type.meta, color = brand.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            f.about?.takeIf { it.isNotEmpty() }?.let { RowLine(it, f.app, Type.meta, brand.quiet, maxLines = 1) }
         }
     }
 }

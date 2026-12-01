@@ -153,6 +153,7 @@ fun HomeList(app: AppModel, open: (String) -> Unit, settings: () -> Unit, curren
                         HomeRowView(
                             name = row.row.name,
                             line = row.row.plain,
+                            app = row.row.app,
                             // (None said where none is known: an agent kept on the phone before its making was.)
                             time = row.at.takeIf { it > 0 }?.let { times.of(it, now) },
                             mark = if (row.count > 0 || row.row.needs) "Needs you" else if (row.row.unread) "New" else null,
@@ -393,6 +394,7 @@ internal fun HomeRowView(
     face: @Composable () -> Unit,
     state: AgentState? = null,
     pinned: Boolean = false,
+    app: String? = null,
     onClick: () -> Unit,
 ) {
     val brand = LocalBrand.current
@@ -416,7 +418,7 @@ internal fun HomeRowView(
         Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { face() }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(name, style = Type.title.copy(fontSize = 17.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (line.isNotEmpty()) Text(line, style = Type.body, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (line.isNotEmpty()) RowLine(line, app, Type.body, MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
         Column(Modifier.widthIn(min = 28.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.s2)) {
             // (Its line kept where no time is said, your agent's pinned row: its dot sits level with every other.)
