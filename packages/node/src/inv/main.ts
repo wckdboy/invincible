@@ -48,6 +48,7 @@ const io: Io = {
     resizes.push(handler);
     return () => void resizes.splice(resizes.indexOf(handler), 1);
   },
+  ...(process.stdin.isTTY ? {} : { input: () => Bun.stdin.stream() }),
   // (A line typed here, and keys pressed: only where stdin is a terminal, so a pipe is never read as one.)
   ...(process.stdin.isTTY
     ? {

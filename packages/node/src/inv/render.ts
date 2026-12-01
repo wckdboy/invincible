@@ -285,9 +285,9 @@ export function hiddenIn(ask: Pick<AskView, "op" | "inputs">): string[] {
   return [...all];
 }
 
-export function askLines(ask: AskView, style: Style): string[] {
+/** What is asked, whole and exactly: the operation, every input with what can't be seen made visible, why, and by when. */
+export function askBody(ask: AskView, style: Style): string[] {
   const label = (char: string) => visibleText(char).text;
-  const head = `${plainLine(ask.by)} asks${ask.task ? ` · task ${ask.task}${ask.title ? ` “${plainLine(ask.title)}”` : ""}` : ""}`;
   const body: string[] = [];
   if (ask.app) body.push(paint(style, "needs", "from an app you connected, not your agent"));
   if (ask.kind === "proposal") body.push(ask.app ? "to have a task started" : "to start a task it proposed");
@@ -303,6 +303,12 @@ export function askLines(ask: AskView, style: Style): string[] {
   const why = whyShown(ask);
   if (why) body.push(`why: ${plainLine(why)}`);
   if (ask.expires) body.push(faint(style, `answer by ${clock(ask.expires)}, or it is no`));
+  return body;
+}
+
+export function askLines(ask: AskView, style: Style): string[] {
+  const head = `${plainLine(ask.by)} asks${ask.task ? ` · task ${ask.task}${ask.title ? ` “${plainLine(ask.title)}”` : ""}` : ""}`;
+  const body = askBody(ask, style);
   // How to answer it, a line each, so neither is ever cut in a narrow terminal.
   if (ask.kind === "proposal") body.push(`inv allow ${ask.id} starts it · inv deny ${ask.id} "why"`);
   else body.push(`inv allow ${ask.id}${ask.task ? " [--for-task]" : ""}`, `inv deny ${ask.id} "why"`);

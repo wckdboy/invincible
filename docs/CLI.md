@@ -103,7 +103,26 @@ Every command that prints a list or a result takes `--json`.
 | `inv seat share <seat> <agent> <agent>…` | Those agents share the seat, said as a share: what it means is said too (what one's runs leave in its home the next runs with: they are one trust domain). |
 | `inv seat sign-in <seat>` | Signs a seat in again (by its label or its id), as `add` does. |
 | `inv seat remove <seat>` | Removes a seat, and the sign-in its tool kept on its node. |
+| `inv acp` | Your agent, for an app of your own that speaks the Agent Client Protocol: the app runs it, and its stdin and stdout are the protocol's (below, "An app that speaks ACP"). |
 | `inv help` | This list, briefly. |
+
+**An app that speaks ACP.** `inv acp` is the Agent Client Protocol (version 1, JSON-RPC a line) for an app of yours that
+talks to agents so. It is this device, with the scopes it was paired with, as every other command is.
+- A session is a chat kept on your node, and its id is the chat's: the same words, memory and record as in any of your
+  apps. A new one is begun by its first prompt. `session/load` and `session/resume` take one up by its id, and
+  `session/list` lists them. A chat you deleted is gone: it isn't taken up, and it isn't begun over.
+- A prompt is a message of yours: its words, its pictures (PNG, JPEG, WebP, GIF) and text files as your attachments. Its
+  answer streams, with the steps it takes as tool calls. `session/cancel` stops it, as Stop does in the apps. A second
+  prompt while one is answered steers it: the first ends and the turn goes on under the second.
+- A turn is the node's. Closing the app, or losing the way there, stops nothing, and what was missed is told once the way
+  is back.
+- It answers no approval, and asks the app nothing: what waits is shown whole, and it waits in Needs you, whatever mode the
+  app is in.
+- What the app is given to read or write on its own machine, and the MCP servers it names, are not used: your agent works
+  on its node.
+
+`invincible acp` is another program: the same protocol for a client that others may read, which may only chat, keeps
+nothing and is told nothing of yours.
 
 **`inv give "…"` takes:**
 - `--project <p>`: a project of yours. An agent that works in its repository takes it.

@@ -30,6 +30,8 @@ export interface Io {
   onResize(handler: (size: { columns: number; rows: number }) => void): () => void;
   /** How long a follower waits between looks when nothing wakes it (tests shorten it). */
   pollMs?: number;
+  /** What is piped in, as it comes (inv acp: an app's protocol). */
+  input?(): AsyncIterable<Uint8Array>;
   /** A line you type, after its prompt (a seat's sign-in: the code its page shows): only where stdin is a terminal. */
   readLine?(prompt: string): Promise<string | null>;
   /**

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ChatMessage, ChatStreamEvent } from "@invincible/core";
-import { ACP_VERSION, acpAgent, promptText } from "../src/acp-agent.ts";
+import { acpAgent, promptText } from "../src/acp-agent.ts";
+import { ACP_VERSION } from "../src/acp-wire.ts";
 
 /*
  * The primary as an ACP agent, as a harness that runs ACP agents drives it (an editor): JSON-RPC a line

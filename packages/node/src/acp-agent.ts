@@ -1,6 +1,7 @@
 import { sseData } from "@invincible/models";
 import type { ChatMessage, ChatStreamEvent } from "@invincible/core";
 import { randomId, redact, routes } from "@invincible/core";
+import { ACP_LINE_LIMIT, ACP_VERSION, acpLines } from "./acp-wire.ts";
 
 /*
  * The primary as an ACP agent (the Agent Client Protocol: JSON-RPC 2.0, a message a line, over stdin and stdout), for any
@@ -13,15 +14,11 @@ import { randomId, redact, routes } from "@invincible/core";
  * none. stdout belongs to the protocol alone.
  */
 
-/** The protocol version this speaks (ACP's integer version). */
-export const ACP_VERSION = 1;
 /** At most this many messages of a session's exchange go with each prompt (the newest), and this many characters of them. */
 const SESSION_MESSAGES = 24;
 const SESSION_CHARS = 200_000;
 /** A longer message keeps its beginning and its end: an editor's request comes first in its prompt, a harness's may come last. */
 const MESSAGE_CHARS = 64_000;
-/** A line longer than this is refused unread: no JSON-RPC message of this protocol is near it. */
-const LINE_LIMIT = 2_000_000;
 
 /** One answer of the primary's to these messages, as the node streams it (the chat route, with the arm's token). */
 export type AskPrimary = (messages: ChatMessage[], signal: AbortSignal) => AsyncIterable<ChatStreamEvent>;
@@ -134,7 +131,7 @@ export function acpAgent(o: AcpAgentOptions) {
   /** One line from the client. A request is answered (prompts as they end); a notification is acted on. */
   function receive(line: string): Promise<void> | void {
     if (!line.trim()) return;
-    if (line.length > LINE_LIMIT) return failed(null, -32600, "message too long");
+    if (line.length > ACP_LINE_LIMIT) return failed(null, -32600, "message too long");
     let message: Json;
     try {
       message = JSON.parse(line) as Json;
@@ -212,32 +209,12 @@ export async function runAcpAgent(o: { base: string; token: string }): Promise<v
   const log = (message: string) => process.stderr.write(`invincible acp: ${message}\n`);
   const agent = acpAgent({ ask: askNode(o.base, o.token), write: (line) => process.stdout.write(`${line}\n`), log });
   const running = new Set<Promise<void>>();
-  const take = (line: string) => {
+  await acpLines(Bun.stdin.stream(), (line) => {
     const handled = agent.receive(line);
     if (!(handled instanceof Promise)) return;
     running.add(handled);
     void handled.finally(() => running.delete(handled));
-  };
-  const decoder = new TextDecoder();
-  let buffer = "";
-  // A line past the limit is refused once, and the rest of it skipped to its end.
-  let skipping = false;
-  for await (const chunk of Bun.stdin.stream()) {
-    buffer += decoder.decode(chunk, { stream: true });
-    let newline: number;
-    while ((newline = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, newline);
-      buffer = buffer.slice(newline + 1);
-      if (skipping) skipping = false;
-      else take(line);
-    }
-    if (buffer.length > LINE_LIMIT) {
-      if (!skipping) take(buffer);
-      skipping = true;
-      buffer = "";
-    }
-  }
-  if (buffer.trim() && !skipping) take(buffer);
+  });
   agent.close();
   await Promise.allSettled(running);
 }
