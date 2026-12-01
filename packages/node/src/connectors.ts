@@ -135,8 +135,11 @@ const inOutsideWords = (caller: Caller): boolean => caller.kind === "agent" && (
 
 export type CallOutcome =
   | { status: "done"; class: string; target: string; result: ConnectorResult; order?: { id: string; label: string }; own?: string; commits?: string[]; action?: string; private?: true }
-  /** `before`: one like it (`same`: the same one) may have gone through, or is being sent, and this is asked of you for that (lostBefore). */
-  | { status: "asked"; action: string; class: string; target: string; expires: number; before?: { said: string; same: boolean } };
+  /**
+   * `before`: one like it (`same`: the same one) may have gone through, or is being sent, and this is asked of you for that
+   * (lostBefore). `same`: it is one that already waits, the same in every part (stillWaits), and nothing was filed.
+   */
+  | { status: "asked"; action: string; class: string; target: string; expires: number; before?: { said: string; same: boolean }; same?: true };
 
 type StoredOrder = OrderTerms & { id: string; revoked: boolean; signedHlc: string; via?: string };
 const DAY_MS = 24 * 60 * 60_000;
@@ -677,6 +680,22 @@ export class ConnectorService {
     }
   }
 
+  /**
+   * The ask this call would file, where it is still waiting for you: the same agent's, of the same tool as it is now, with the
+   * same arguments, in the same words. Nothing it says besides (why) is a part of it. Whose words an ask came in, and its
+   * tool as it was, are kept here alone: after a restart the next one is filed.
+   */
+  private readonly asked = new Map<string, { through: string | undefined; digest: string | null }>();
+  private stillWaits(manifest: ConnectorManifest, tool: string, args: Record<string, ArgValue>, caller: Caller & { kind: "agent" }, digest: string | null): ActionView | undefined {
+    if (this.asked.size === 0) return undefined;
+    const waiting = this.actions(10_000).filter((one) => one.state === "waiting");
+    for (const id of this.asked.keys()) if (!waiting.some((one) => one.id === id)) this.asked.delete(id);
+    return waiting.find((one) => {
+      const kept = this.asked.get(one.id);
+      return kept !== undefined && kept.digest === digest && kept.through === caller.through && one.by === caller.by && one.connector === manifest.id && one.tool === tool && Bun.deepEquals(one.args, args, true);
+    });
+  }
+
   private async callNow(input: { connector: string; tool: string; args?: Record<string, ArgValue>; why?: string }, asked: Caller): Promise<CallOutcome> {
     const manifest = this.manifest(input.connector);
     const caller = this.inItsWords(manifest, input, asked);
@@ -721,6 +740,11 @@ export class ConnectorService {
       const before = this.lostBefore(manifest, input.tool, request, !!judged || !!covering);
       const own = before ? null : judged;
       const order = before ? undefined : covering;
+      const still = own || order || before ? undefined : this.stillWaits(manifest, input.tool, args, caller, digest);
+      if (still) {
+        this.o.ledger({ class: request.class, resource, target: this.said(manifest.id, input.tool, request.target, by), verdict: "ask", reason: decision.reason, run, detail: `action ${still.id}, asked again by ${caller.by}` });
+        return { status: "asked", action: still.id, class: request.class, target: request.target, expires: still.expires, same: true };
+      }
       // (Kept in an agent's, where apps from before its view's `before` read it; an app's is its own words alone.)
       const why = [app ? "" : (before?.said ?? ""), caller.through === undefined ? "" : cameThrough(caller.through), input.why ? redact(input.why) : ""].filter(Boolean).join(" ").slice(0, 500);
       if (manifest.package) this.o.local.query("INSERT INTO action_packages (id, digest) VALUES (?, ?)").run(id, digest);
@@ -759,6 +783,7 @@ export class ConnectorService {
           return { status: "done", class: request.class, target: request.target, result: sent.result, own: own.why, ...(own.facts.pullCommits ? { commits: [...own.facts.pullCommits] } : {}), action: id, ...(this.secretCall(manifest.id, by) ? { private: true as const } : {}) };
         }
       }
+      this.asked.set(id, { through: caller.through, digest });
       this.o.ledger({ class: request.class, resource, target: this.said(manifest.id, input.tool, request.target, by), verdict: "ask", reason: decision.reason, run, detail: `action ${id}, asked by ${caller.by}` });
       // (In words that aren't yours nothing is told of the call before it, which may be anyone's: it waits for you whatever came before.)
       return { status: "asked", action: id, class: request.class, target: request.target, expires, ...(before && !theirs ? { before } : {}) };

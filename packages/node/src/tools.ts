@@ -563,12 +563,12 @@ export const TOOLS: PrimaryTool[] = [
     routes: ["callConnector"],
     flow: "egress",
     async run(api, { connector, tool: name, args, why }) {
-      const outcome = await api.call<{ status: string; action?: string; before?: { said: string }; target: string; order?: { label: string }; own?: string; result?: { status: number; body: string; truncated: boolean; structured?: { shape: string; value: unknown; problem?: string } }; private?: boolean }>(
+      const outcome = await api.call<{ status: string; action?: string; before?: { said: string }; same?: true; target: string; order?: { label: string }; own?: string; result?: { status: number; body: string; truncated: boolean; structured?: { shape: string; value: unknown; problem?: string } }; private?: boolean }>(
         "callConnector",
         { connector, tool: name, ...(args ? { args } : {}), ...(why ? { why } : {}) },
       );
       if (outcome.status === "asked") {
-        return `Filed for the user's approval as action ${outcome.action} (${outcome.target}). ${outcome.before ? `It waits for them because of one before it. ${outcome.before.said} This one hasn't been sent.` : "Nothing has been sent."} It will be sent once, by Invincible, if they approve.`;
+        return `Filed for the user's approval as action ${outcome.action} (${outcome.target}). ${outcome.before ? `It waits for them because of one before it. ${outcome.before.said} This one hasn't been sent.` : "Nothing has been sent."} It will be sent once, by Invincible, if they approve.${outcome.same ? " It's the one you asked for before, which still waits: nothing was added." : ""}`;
       }
       const result = outcome.result!;
       const under = outcome.order

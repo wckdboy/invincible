@@ -632,9 +632,10 @@ describe("the same call, after one whose outcome is unknown", () => {
 
   test("what is said over an ask is read with it as things stand: of one lost since it was asked, not a day on, not once it is answered, and of another tool never", async () => {
     const w = world();
-    const waits = await w.asked({ text: "hello" });
+    // (Three who ask the same: asked twice by one, it is one ask while it waits.)
+    const waits = await w.asked({ text: "hello" }, { kind: "agent", by: "loop:y" });
     const other = await w.asked({ text: "other" });
-    const making = await w.asked({ text: "hello" }, loop, "post");
+    const making = await w.asked({ text: "hello" }, { kind: "agent", by: "loop:z" }, "post");
     expect([w.read(waits).before, w.read(other).before]).toEqual([undefined, undefined]);
     does = lost;
     const first = await w.approved({ text: "hello" });

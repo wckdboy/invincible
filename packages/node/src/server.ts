@@ -2561,7 +2561,7 @@ export function createApp(ctx: AppContext) {
         if (name === "giveToTeam" && turn.conversation && typeof given?.task?.id === "string") ctx.chats.handoff(turn.conversation, given.task.id, { by: turn.by, zone: turn.zone });
         if (name === "giveOutside" && turn.conversation && typeof given?.task?.id === "string") ctx.chats.handoff(turn.conversation, given.task.id);
         const filed = result as { status?: unknown; action?: unknown } | null;
-        if (name === "callConnector" && filed?.status === "asked" && typeof filed.action === "string") waits.actions.push(filed.action);
+        if (name === "callConnector" && filed?.status === "asked" && typeof filed.action === "string" && !waits.actions.includes(filed.action)) waits.actions.push(filed.action);
         const wanted = input as { name?: unknown } | null;
         if (name === "requestSecret" && typeof wanted?.name === "string") waits.secrets.push(wanted.name);
         return result;
