@@ -456,7 +456,7 @@ describe("what a caller's message becomes", () => {
       expect([got.status.state, got.status.message.parts[0].text]).toEqual([`TASK_STATE_${state}`, expect.stringContaining(words)]);
       expect(JSON.stringify(got)).not.toContain("/work/.env");
     }
-    w.move(w.last(), { status: "failed", error: secret, output: `Stopped: the same command failed the same way 3 times in a row.\n$ ${secret}`, progress: secret });
+    w.move(w.last(), { status: "failed", error: secret, output: `Stopped: the same command failed the same way 3 times in a row.\n$ ${secret}`, progress: secret, record: { ...done.record!, said: "agent" } });
     const failed = (await w.call("good", "GetTask", { id: task.id })).result;
     expect(failed.status).toMatchObject({ state: "TASK_STATE_FAILED", message: { parts: [{ text: "It failed." }] } });
     expect(JSON.stringify(failed)).not.toContain("/work/.env");
