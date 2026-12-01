@@ -52,10 +52,23 @@ const model = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
   fetch: async (req) => {
-    bodies.push(await req.json());
+    const body: any = await req.json();
+    // (A chat is folded after its answer, whatever is asked meanwhile: the swift role's calls are kept apart.)
+    if (body.model === "swift" || body.model === "fold-model") {
+      folds.push(body);
+      return fold();
+    }
+    bodies.push(body);
     return (script.shift() ?? say("OK."))();
   },
 });
+/** What the swift role was asked (to fold a chat), and what it answers. */
+const folds: any[] = [];
+let fold: () => Response | Promise<Response> = say("What was said.");
+const until = async (what: string, ready: () => boolean): Promise<void> => {
+  for (let i = 0; i < 400 && !ready(); i++) await Bun.sleep(10);
+  if (!ready()) throw new Error(`never: ${what}`);
+};
 
 /** Another service, for connector calls: records what reached it. */
 const reached: string[] = [];
@@ -235,42 +248,75 @@ describe("your chat history", () => {
     expect(conversations.find((c) => c.id === id)!.count).toBe(4);
   });
 
-  test("a long chat is folded on the swift role: its older words summed up once, the planner told that and only the newest whole", async () => {
+  test("a long chat is folded on the swift role after its answer: its older words summed up once, the planner told that and only the newest whole", async () => {
     const admin = home.adminToken();
     expect((await call("setRoster", { role: "swift", models: ["stand-in/swift"] }, admin)).status).toBe(200);
-    const long = (letter: string) => `${letter.repeat(20_000)} (note ${letter})`;
+    const long = (letter: string) => `${letter.repeat(5_000)} (note ${letter})`;
     // What the model was given: short messages whole, a long note by its last words.
     const said = (body: any) => saidIn(body).map((m) => (m.content.length > 40 ? m.content.slice(-8) : m.content));
     const system = (body: any) => toldIn(body);
+    folds.length = 0;
+    fold = say("You sent notes A and B; your agent noted each.");
     script = [say("Noted A.")];
     const { id } = conversationOf(await ask(admin, long("A"), { save: true }));
     script = [say("Noted B.")];
     await ask(admin, long("B"), { conversation: id });
     script = [say("Noted C.")];
     await ask(admin, long("C"), { conversation: id });
-    // Past the threshold now: the swift role sums up the older words first, then the planner answers.
-    script = [say("You sent notes A and B; your agent noted each."), say("Here is D.")];
+    // Past the threshold now: once that answer is given, the swift role sums up the older words.
+    await until("the fold", () => daemon.chats.told(id).story !== null);
+    expect(folds).toHaveLength(1);
+    expect(folds[0].messages.at(-1).content).toContain("You keep the record of a conversation between the owner and your agent");
+    expect(folds[0].messages.at(-1).content).toContain("(note B)");
+    expect(folds[0].messages.at(-1).content).not.toContain("(note C)");
+    // The next turn asks its planner at once, told the story and the newest words.
+    script = [say("Here is D.")];
     await ask(admin, "And D?", { conversation: id });
-    expect(bodies.map((b) => b.model)).toEqual(["swift", "m"]);
-    expect(bodies[0].messages.at(-1).content).toContain("You keep the record of a conversation between the owner and your agent");
-    expect(bodies[0].messages.at(-1).content).toContain("(note B)");
-    expect(bodies[0].messages.at(-1).content).not.toContain("(note C)");
-    expect(said(bodies[1])).toEqual(["(note C)", "Noted C.", "And D?"]);
-    expect(system(bodies[1])).toContain("This conversation's story so far");
-    expect(system(bodies[1])).toContain("You sent notes A and B; your agent noted each.");
+    expect(bodies.map((b) => b.model)).toEqual(["m"]);
+    expect(said(bodies[0])).toEqual(["(note C)", "Noted C.", "And D?"]);
+    expect(system(bodies[0])).toContain("This conversation's story so far");
+    expect(system(bodies[0])).toContain("You sent notes A and B; your agent noted each.");
     const storyIn = (text: string) => /This conversation's story so far[\s\S]*?<\/chat-story-\d+>/.exec(text)?.[0];
-    const told = storyIn(system(bodies[1]));
+    const told = storyIn(system(bodies[0]));
     expect(told).toBeDefined();
-    // The next turn finds it folded already: no call to the swift role, and the story told again as it was.
+    // And the turn after: folded already, the story told again as it was.
     script = [say("Here is E.")];
     await ask(admin, "And E?", { conversation: id });
-    expect(bodies.map((b) => b.model)).toEqual(["m"]);
+    expect(folds).toHaveLength(1);
     expect(said(bodies[0])).toEqual(["(note C)", "Noted C.", "And D?", "Here is D.", "And E?"]);
-    expect(system(bodies[0])).toContain("You sent notes A and B; your agent noted each.");
     // Told the same way on both turns, so what a provider caches of the beginning still holds.
     expect(storyIn(system(bodies[0]))).toBe(told!);
     // Everything is still kept, to read.
     expect((await get(id)).messages).toHaveLength(10);
+  });
+
+  test("no turn waits for a fold: what you ask while one is under way is answered meanwhile, told it all; one fold of a chat at a time", async () => {
+    const admin = home.adminToken();
+    expect((await call("setRoster", { role: "swift", models: ["stand-in/swift"] }, admin)).status).toBe(200);
+    folds.length = 0;
+    const release = Promise.withResolvers<void>();
+    fold = async () => {
+      await release.promise;
+      return say("You sent notes G and H.")();
+    };
+    script = [say("Noted G.")];
+    const { id } = conversationOf(await ask(admin, `${"g".repeat(6_000)} (note G)`, { save: true }));
+    script = [say("Noted H.")];
+    await ask(admin, `${"h".repeat(6_000)} (note H)`, { conversation: id });
+    script = [say("Noted I.")];
+    await ask(admin, `${"i".repeat(3_000)} (note I)`, { conversation: id });
+    await until("the fold begun", () => folds.length > 0);
+    script = [say("Here it is.")];
+    const events = await ask(admin, "And now?", { conversation: id });
+    expect(events.at(-1)).toMatchObject({ type: "done" });
+    expect(saidIn(bodies[0]).map((m) => m.content.length > 1000)).toEqual([true, false, true, false, true, false, false]);
+    expect(folds).toHaveLength(1);
+    release.resolve();
+    await until("the fold", () => daemon.chats.told(id).story !== null);
+    expect(daemon.chats.told(id).story!.text).toBe("You sent notes G and H.");
+    // What was said meanwhile is after the story, none of it lost.
+    expect(daemon.chats.told(id).recent.map((m) => m.content).at(-1)).toBe("Here it is.");
+    expect(daemon.chats.told(id).recent.some((m) => m.content.includes("(note I)"))).toBe(true);
   });
 
   test("a long chat's story goes with its answer when the archive has something on the question too", async () => {
@@ -279,19 +325,21 @@ describe("your chat history", () => {
     const noted = (await (await call("noteIdea", { title: "A drawbridge for the keep", text: "Counterweighted, so one person can raise the drawbridge." }, admin)).json()) as { id: string };
     const system = (body: any) => toldIn(body);
     try {
+      fold = say("You sent notes K and L.");
       script = [say("Noted K.")];
-      const { id } = conversationOf(await ask(admin, `${"k".repeat(20_000)} (note K)`, { save: true }));
+      const { id } = conversationOf(await ask(admin, `${"k".repeat(5_000)} (note K)`, { save: true }));
       script = [say("Noted L.")];
-      await ask(admin, `${"l".repeat(20_000)} (note L)`, { conversation: id });
+      await ask(admin, `${"l".repeat(5_000)} (note L)`, { conversation: id });
       script = [say("Noted M.")];
-      await ask(admin, `${"m".repeat(20_000)} (note M)`, { conversation: id });
+      await ask(admin, `${"m".repeat(5_000)} (note M)`, { conversation: id });
+      await until("the fold", () => daemon.chats.told(id).story !== null);
       // Folded now, and the archive has an entry on what is asked: the planner is told both.
-      script = [say("You sent notes K and L."), say("Raise it with the counterweight.")];
+      script = [say("Raise it with the counterweight.")];
       const events = await ask(admin, "And the drawbridge?", { conversation: id });
       expect(events.some((e) => e.type === "archive")).toBe(true);
-      expect(bodies.map((b) => b.model)).toEqual(["swift", "m"]);
-      expect(system(bodies[1])).toContain("A drawbridge for the keep");
-      expect(system(bodies[1])).toContain("You sent notes K and L.");
+      expect(bodies.map((b) => b.model)).toEqual(["m"]);
+      expect(system(bodies[0])).toContain("A drawbridge for the keep");
+      expect(system(bodies[0])).toContain("You sent notes K and L.");
     } finally {
       await call("deleteArchived", { id: noted.id, reason: "only for this test" }, admin);
     }
@@ -300,27 +348,29 @@ describe("your chat history", () => {
   test("a chat that can't be folded now is sent as it was, and the answer still comes", async () => {
     const admin = home.adminToken();
     expect((await call("setRoster", { role: "swift", models: ["stand-in/swift"] }, admin)).status).toBe(200);
+    fold = () => new Response("the swift model is down", { status: 500 });
     script = [say("One.")];
     const { id } = conversationOf(await ask(admin, "x".repeat(30_000), { save: true }));
     script = [say("Two.")];
     await ask(admin, "y".repeat(30_000), { conversation: id });
-    script = [() => new Response("the swift model is down", { status: 500 }), say("Three.")];
+    await until("said in the log", () => logs.some((line) => line.startsWith(`fold ${id}:`)));
+    script = [say("Three.")];
     const events = await ask(admin, "And three?", { conversation: id });
     expect(events.some((e) => e.type === "text" && e.text === "Three.")).toBe(true);
     expect((bodies.at(-1).messages as { role: string }[]).filter((m) => m.role !== "system")).toHaveLength(5);
-    expect(logs.some((line) => line.startsWith(`fold ${id}:`))).toBe(true);
   });
 
   test("folding is a chore of its own: once you hire a model for the fold role, it folds instead of the swift role", async () => {
     const admin = home.adminToken();
     expect((await call("setRoster", { role: "fold", models: ["stand-in/fold-model"] }, admin)).status).toBe(200);
+    folds.length = 0;
+    fold = say("You sent two long notes.");
     script = [say("One.")];
     const { id } = conversationOf(await ask(admin, "p".repeat(30_000), { save: true }));
     script = [say("Two.")];
     await ask(admin, "q".repeat(30_000), { conversation: id });
-    script = [say("You sent two long notes."), say("Three.")];
-    await ask(admin, "And three?", { conversation: id });
-    expect(bodies.map((b) => b.model)).toEqual(["fold-model", "m"]);
+    await until("the fold", () => daemon.chats.told(id).story !== null);
+    expect(folds.map((b) => b.model)).toEqual(["fold-model"]);
   });
 
   test("asking again replaces the last exchange; tool steps are kept with the answer", async () => {

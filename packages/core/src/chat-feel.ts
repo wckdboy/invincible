@@ -14,7 +14,7 @@ export const FEEL_PARTS = ["system", "tools", "memory", "context", "history", "t
 export type FeelPart = (typeof FEEL_PARTS)[number];
 
 /** What a turn may wait for before a model is asked. */
-export const FEEL_WAITS = ["slot", "worktree", "fold", "archive", "skills"] as const;
+export const FEEL_WAITS = ["slot", "worktree", "archive", "skills"] as const;
 export type FeelWait = (typeof FEEL_WAITS)[number];
 
 /** What began a turn: a message of yours, one that was queued, a look of its own, a message in a room. */

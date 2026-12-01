@@ -247,9 +247,11 @@ export interface ChatStory {
 /**
  * When a chat is folded, and how far: once the messages after its story pass `high` characters, all but the newest are
  * folded into it; the newest that fit in `keep` stay whole, starting with one of yours (a model is given a conversation
- * that starts with the user). Rarely, so what a provider keeps in its cache, the beginning, changes rarely.
+ * that starts with the user). Rarely, so what a provider keeps in its cache, the beginning, changes rarely; and at no
+ * more than a turn can carry and still be answered at once (some 4,000 tokens: a whole ordinary turn is under 8,000). A
+ * chat is folded once an answer is given, so nothing you ask waits for it.
  */
-export const FOLD = { high: 48_000, keep: 16_000 } as const;
+export const FOLD = { high: 14_000, keep: 6_000 } as const;
 
 /** Where to fold: the index of the first message said whole (one of yours), or null when there is nothing to fold yet. */
 export function foldAt(recent: readonly { role: string; content: string }[], limits: { high: number; keep: number } = FOLD): number | null {

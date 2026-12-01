@@ -91,7 +91,7 @@ test("a turn is kept once, as it ends: its model calls by part, its tool, its ti
   expect(order).toEqual([...order].sort((a, b) => a - b));
   expect(first!.word).toBe(two!.word);
   // (What it waited for before a model was asked is said, each of it.)
-  expect(Object.keys(first!.waits).sort()).toEqual(["archive", "fold", "skills", "slot"]);
+  expect(Object.keys(first!.waits).sort()).toEqual(["archive", "skills", "slot"]);
   expect((await feel({ limit: 1 })).turns).toEqual([again!]);
 });
 

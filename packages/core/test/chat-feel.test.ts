@@ -13,7 +13,7 @@ const turn = (over: Partial<ChatFeel> = {}): ChatFeel => ({
     { model: "stand-in/m", sent: 1600, byte: 2100, word: 2500, end: 6000, chars: chars({ turn: 4000 }), usage: { input: 14_000, output: 300, cached: 10_000, reasoning: 40 }, ended: "words" },
   ],
   tools: [{ name: "team", call: 0, at: 1400, ms: 180, ok: true, chars: 2900 }],
-  waits: { archive: 90, fold: 0 },
+  waits: { archive: 90, slot: 0 },
   word: 2500,
   end: 6010,
   state: "done",

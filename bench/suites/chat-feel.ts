@@ -54,7 +54,7 @@ export const suite: Suite = {
       ctx.quality("chat.results.connectors", toolChars(services, "connectors"), "chars", "lower", { note: "what `connectors` comes to with 11 services, which every later call of the turn carries" });
       ctx.quality("chat.results.team", toolChars(agents, "team"), "chars", "lower", { note: "what `team` comes to with 5 agents" });
 
-      // A long chat, its older words past what is kept whole: what the turn waits for.
+      // A long chat, its older words past what is kept whole: what the turn waits for, and once it is folded, what it carries.
       const long = node.daemon.chats.create({ title: "A long one", project: null, role: "planner" });
       for (let i = 0; i < 30; i++) {
         node.daemon.chats.addUser(long.id, node.words(400));
@@ -62,9 +62,9 @@ export const suite: Suite = {
       }
       const folded = await node.ask("And what did we say about the plan?", [{ say: node.words(900) }], long.id);
       ctx.quality("chat.waits.fold", before(folded.asked, "quick"), "calls", "lower", { note: "calls to the quick model a long chat's turn waits for before its own model is asked" });
-      ctx.quality("chat.prompt.long-history", folded.feel.calls[0]!.chars.history, "chars", "lower", { note: "what was said before, as a long chat's first call is given it" });
+      for (let i = 0; i < 400 && !node.daemon.chats.told(long.id).story; i++) await Bun.sleep(10);
       const next = await node.ask("And after that?", [{ say: node.words(900) }], long.id);
-      ctx.quality("chat.prompt.long-history-next", next.feel.calls[0]!.chars.history, "chars", "lower", { note: "the same, a turn later" });
+      ctx.quality("chat.prompt.long-history", next.feel.calls[0]!.chars.history, "chars", "lower", { note: "what was said before (its story, then its newest words), as a long chat's call is given it once folded" });
 
       // Timed: a short chat's turns, one after another, each our own share (the stand-ins' time taken off).
       const words: number[] = [];

@@ -116,6 +116,8 @@ export interface TurnSpec {
   run(steering: Steering, signal: AbortSignal): AsyncGenerator<ChatStreamEvent>;
   /** Its tool calls while they run: how they're going (in `run`'s events) and each one's own stop (tool-calls.ts). */
   calls?: TurnToolCalls;
+  /** Told once the turn has ended and is written down (never while the node stops): what can wait until after the answer. */
+  after?(): void;
 }
 
 export interface HubLimits extends TurnLimits {
@@ -670,6 +672,13 @@ export class TurnHub {
     const gone = setTimeout(() => this.turns.delete(turn.id), this.limit.keepMs);
     (gone as { unref?: () => void }).unref?.();
     turn.timer = gone;
+    if (!this.closed) {
+      try {
+        turn.spec.after?.();
+      } catch (error) {
+        this.log(`after a turn: ${redact(String((error as Error)?.message ?? error)).slice(0, 200)}`);
+      }
+    }
     this.pump();
   }
 }
