@@ -76,6 +76,7 @@ export * from "./notify-input.ts";
 export * from "./live-activity.ts";
 export * from "./scorecard.ts";
 export * from "./spend.ts";
+export * from "./chat-feel.ts";
 export * from "./usage.ts";
 export * from "./eval-reports.ts";
 export * from "./vm-layout.ts";

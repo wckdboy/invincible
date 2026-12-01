@@ -10,6 +10,7 @@ import { refusedKeysOf } from "./refused-keys.ts";
 import { followsFormat, readModelCheck, readsScreens, type ModelCheck } from "@invincible/core";
 import { offeredModels, onPlan, PLAN_PROVIDERS, planOf, preset, providerRecords, QUIET_MS, quietly, resolveProvider, whyNoKey } from "./providers.ts";
 import { apartMatches, effortFor, parseRef, pinnedEffort, roleModels, rotated } from "./roster.ts";
+import { type CallMeter, toolChars, type TurnMeter } from "./turn-meter.ts";
 
 export interface ModelsContext {
   store: LedgerStore;
@@ -81,7 +82,13 @@ export interface ChatRequest {
   apart?: string | readonly string[];
   /** Messages the owner sends while this answer is under way: each reaches the model at the next safe point. */
   steering?: Steering;
+  /** Told how the turn goes, in times and counts (turn-meter.ts): each model call's, and each tool's. */
+  meter?: TurnMeter;
 }
+
+/** What messages come to, in characters, as a model is given them (their words, calls and results; never a picture's bytes). */
+const messageChars = (messages: readonly ModelMessage[]): number =>
+  messages.reduce((sum, m) => sum + m.content.length + (m.calls ?? []).reduce((n, c) => n + c.name.length + JSON.stringify(c.input).length, 0) + (m.results ?? []).reduce((n, r) => n + r.content.length, 0), 0);
 
 /**
  * Steering: what the owner says while an answer is under way. Whoever owns the turn offers
@@ -168,6 +175,9 @@ export interface ChatTools {
    */
   readOnly?(call: ToolCall): boolean;
 }
+
+/** What a context holds by part, with the messages before this one beside the history it already counts. */
+const withHistory = (parts: Record<"memory" | "context" | "history", number>, earlier: number) => ({ ...parts, history: parts.history + earlier });
 
 /** Tool rounds per answer; past it every call is refused, and then the answer ends. */
 export const MAX_TOOL_ROUNDS = 12;
@@ -358,7 +368,11 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
     }
     // Whether it reads pictures, where a check has said: then that, not the rule of thumb (adapters.ts seesImages).
     const sees = readsScreens(checkOf(ctx.store, ref));
+    /** The call under way, as the turn's meter counts it, and what this turn has said and been told so far, in characters. */
+    let metered: CallMeter | null = null;
+    let exchange = 0;
     const start = () => {
+      exchange = handed.flat().reduce((sum, text) => sum + text.length, 0);
       const fresh = conversationFor({
         provider,
         model: parsed.model,
@@ -368,6 +382,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
         messages,
         effort: pinned ?? effortFor(req.role),
         signal: req.signal,
+        heard: () => metered?.heard(),
         // A call that goes silent is ended as a failed one (QUIET_MS): no turn hangs on a provider that stopped sending.
         // And too many calls at once is waited out and asked again (bursts.ts), except on your own machine's runtime.
         fetch: provider.local
@@ -392,6 +407,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
       const handOver = function* (texts: string[], partial: string | null): Generator<ChatStreamEvent> {
         conversation.interject(texts, partial);
         handed.push(texts);
+        exchange += (partial?.length ?? 0) + texts.reduce((sum, text) => sum + text.length, 0);
         for (const text of texts) yield { type: "steer", text };
         // What follows answers a new message: its own paragraphs, its own continuations, its own calls ("look again").
         spoke = resumed = false;
@@ -417,6 +433,13 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
         const cut = new AbortController();
         const deaf = steering?.onArrive(() => cut.abort());
         let said = "";
+        metered =
+          req.meter?.call(ref, {
+            system: system.length,
+            tools: toolChars(offered),
+            ...withHistory(req.meter.contextParts(req.context?.length ?? 0), messageChars(messages.slice(0, -1))),
+            turn: messageChars(messages.slice(-1)) + exchange,
+          }) ?? null;
         try {
           const turn = conversation.turn(offered, steering ? (req.signal ? AbortSignal.any([req.signal, cut.signal]) : cut.signal) : undefined);
           let next = await turn.next();
@@ -426,13 +449,17 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             resumed = apart = false;
             emitted = spoke = wrote = true;
             said += next.value;
+            if (said.trim()) metered?.said();
             yield { type: "text", text: next.value };
           }
           end = next.value;
+          metered?.ended(end.calls.length ? "calls" : "words", conversation.spent?.());
+          exchange += said.length;
           // A call that got through means the key works: a refusal of it (from an earlier call) is forgotten.
           refusedKeysOf(ctx.store).forget(parsed.provider);
         } catch (error) {
           // A call that failed after it reached the model still cost something: it's counted (as unknown, if nothing said).
+          metered?.ended("failed", conversation.spent?.());
           yield* tally();
           // Cut short for the owner's message (not a stop): what it'd said stays said, and the turn goes on with it.
           const arrived = cut.signal.aborted && !req.signal?.aborted ? (steering?.take() ?? []) : [];
@@ -502,6 +529,8 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
         for (const call of calls) {
           const { title, input } = tools!.describe(call);
           yield { type: "tool", id: call.id, name: call.name, title, input };
+          const ran = req.meter?.tool(call.name, offered);
+          exchange += call.name.length + JSON.stringify(call.input ?? null).length;
           // A tool that is running always finishes and reports. One that hasn't started when a message
           // arrives isn't run: every call still gets its outcome, and this one's says why.
           const runs = !steering?.waiting && round < MAX_TOOL_ROUNDS;
@@ -518,6 +547,8 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
           if (outcome !== NOT_RUN && !(before && before.times >= SAME_ANSWER_LIMIT) && round < MAX_TOOL_ROUNDS) {
             repeats.set(asked, before && before.content === outcome.content ? { content: outcome.content, times: before.times + 1 } : { content: outcome.content, times: 1 });
           }
+          ran?.(!outcome.isError, outcome.content.length);
+          exchange += outcome.content.length;
           yield { type: "tool_result", id: call.id, name: call.name, ok: !outcome.isError, summary: outcome.summary };
           outcomes.push({ id: call.id, content: outcome.content, ...(outcome.isError ? { isError: true } : {}), ...("images" in outcome && outcome.images?.length ? { images: outcome.images } : {}) });
         }

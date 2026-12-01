@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
-import { type DoctorCheck, type DoctorReport, doctorExit, doctorLines, doctorSorted, type DoctorStyle, doctorTally, doctorTook, type RouteName } from "@invincible/core";
+import { type ChatFeelView, type DoctorCheck, type DoctorReport, doctorExit, doctorLines, doctorSorted, type DoctorStyle, doctorTally, doctorTook, feelLines, type RouteName } from "@invincible/core";
 import { realSystem } from "./doctor-facts.ts";
 import type { Home } from "./home.ts";
 
@@ -12,6 +12,7 @@ import type { Home } from "./home.ts";
  *   invincible doctor              the whole check (asks each role's model one word, starts and removes a sandbox)
  *   invincible doctor --offline    the same without asking any model or probing any connector's service
  *   invincible doctor --quick      only what costs nothing to look at (what the app's Overview shows)
+ *   invincible doctor --chat       how its last 20 answers to you felt: each turn's times, tokens by part and tools, never a word
  *
  * With no node running there's nobody to ask, so it says so, and looks at what a
  * stopped node leaves on disk: its key file's mode, the mind's database, the disk.
@@ -89,6 +90,13 @@ export function stoppedReport(home: Home, base: string, started = performance.no
 
 /** Runs the doctor and prints its report. Returns the process's exit code: 0 well, 1 needs you, 2 broken. */
 export async function doctorCommand(api: Api, flags: Flags, stopped: () => DoctorReport, print: (line: string) => void = console.log): Promise<0 | 1 | 2> {
+  if (flags.chat) {
+    const view = await api.call<ChatFeelView>("chatFeel", { limit: 20 });
+    // (`--chat` takes a chat's id elsewhere, so what follows it here is read as its value.)
+    if (flags.json || flags.chat === "--json") print(JSON.stringify(view, null, 2));
+    else for (const line of feelLines(view)) print(line);
+    return 0;
+  }
   let report: DoctorReport;
   try {
     report = await api.call<DoctorReport>("doctor", { ...(flags.quick ? { quick: true } : {}), ...(flags.offline ? { offline: true } : {}) });

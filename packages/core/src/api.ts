@@ -1491,6 +1491,8 @@ export const routes = {
   usage: { method: "POST", path: "/api/usage", scope: "mind:read", input: z.strictObject({ days: z.number().int().min(1).max(366).optional() }) },
   /** This period's model calls on this node at your prices, against your budget for them: a meter's numbers. */
   usageMeter: { method: "GET", path: "/api/usage/meter", scope: "mind:read", input: null },
+  /** How your last turns on this node felt, the newest first (chat-feel.ts): times, tokens by part, tools' times. Never a word. */
+  chatFeel: { method: "POST", path: "/api/chat/feel", scope: "mind:read", input: z.strictObject({ limit: z.number().int().min(1).max(200).optional() }) },
   /** Your budget for this node's model calls (a line to watch, never a stop): a day's or a month's, or none. */
   setUsageBudget: { method: "POST", path: "/api/usage/budget", scope: "brain:write", input: UsageBudgetInput },
 

@@ -21,6 +21,8 @@ export interface CompletionInput {
   images?: ToolImage[];
   /** Whether the model sees pictures, when that is known (a check said so: checks.ts); absent: seesImages decides. */
   sees?: boolean;
+  /** Told as each thing the model streams comes, whatever it is (turn-meter.ts: when its first byte came). */
+  heard?: () => void;
 }
 
 export class RefusalError extends Error {}
@@ -357,6 +359,7 @@ export function anthropicConversation(input: CompletionInput): Conversation {
           { signal: signal ?? input.signal },
         );
         for await (const event of stream) {
+          input.heard?.();
           // The model has begun to answer: from here the call is one that cost something, whatever becomes of it.
           if (spent === undefined) spent = null;
           if (event.type === "content_block_delta" && event.delta.type === "text_delta") yield event.delta.text;
@@ -582,6 +585,7 @@ export function openAIConversation(input: CompletionInput): Conversation {
           continue;
         }
         if (chunk.error) throw new Error(`${input.provider.id}: ${chunk.error.message ?? "stream error"}`);
+        input.heard?.();
         events++;
         spent = openAIUsage(chunk.usage) ?? spent;
         const delta = chunk.choices?.[0]?.delta;

@@ -391,6 +391,7 @@ export const READING_POSTS: ReadonlySet<string> = new Set([
   "/api/loops/runs",
   "/api/away",
   "/api/heartbeat",
+  "/api/chat/feel",
   "/api/usage",
   "/api/artifacts/file",
   "/api/archive/search",

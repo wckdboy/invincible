@@ -1,5 +1,6 @@
 export * from "./adapters.ts";
 export * from "./chat.ts";
+export * from "./turn-meter.ts";
 export * from "./connector-catalog.ts";
 export * from "./connectors.ts";
 export { handedOver, neverLeft, OutcomeUnknown, SENT_ONCE } from "./outcome.ts";

@@ -534,13 +534,16 @@ Maintenance
                                   a Mac's sandbox firewall (pf, from a helper of root's): a gateway sandbox reaches
                                   the gateway alone, an online one the internet, never the Mac or your networks; no
                                   sandbox is made on a Mac while it is off. install and remove ask for your password
-  doctor [--offline] [--quick] [--json]
+  doctor [--offline] [--quick] [--chat] [--json]
                                   is everything well? One look at this node's whole installation, in plain lines
                                   (ok, needs you, broken) with what to do: its keys, the mind, its clock, sync and
                                   backups, the vault, each role's model (asked one word), the embedder and the
                                   archive, sandboxes (one is started and removed), compute, loops, connectors, the
                                   app, notifications, disk, the service. It changes nothing. --offline asks no
                                   model and probes no service; --quick looks only at what costs nothing.
+                                  --chat: how its last 20 answers to you felt: when each was sent to the model, its
+                                  first byte, the first word you saw and the end, its tokens by part, its rounds and
+                                  each tool's time (never a word of one)
                                   Exit code 0: all is well; 1: something needs you; 2: something is broken
   rebuild                         re-materialize the mind from its log and verify the digest
 
@@ -895,7 +898,7 @@ async function main(): Promise<void> {
       online: { type: "boolean" },
       "private-network": { type: "boolean" },
       always: { type: "boolean" },
-      // The doctor: `doctor [--offline] [--quick] [--json]`.
+      // The doctor: `doctor [--offline] [--quick] [--chat] [--json]`.
       offline: { type: "boolean" },
       quick: { type: "boolean" },
       json: { type: "boolean" },

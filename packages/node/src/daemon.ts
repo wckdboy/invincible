@@ -10,6 +10,7 @@ import { activityOf } from "../../../apps/web/src/lib/live-activity.ts";
 import { costWords, factsOfRecord, verdictOf } from "../../../apps/web/src/lib/steps.ts";
 import { taskActions } from "../../../apps/web/src/lib/task-card.ts";
 import { UsageStore } from "./usage.ts";
+import { ChatFeelStore } from "./chat-feel.ts";
 import { cloudflareNatives } from "./cloudflare.ts";
 import { gmailNatives, outlookNatives } from "./mail.ts";
 import { PairingHost, SyncEngine } from "@invincible/link";
@@ -1165,6 +1166,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     archive,
     skills,
     usage,
+    feel: new ChatFeelStore(local),
     ledger,
     shutdown: shutdown.signal,
     ...(opts.pullWatchMs !== undefined ? { pullWatchMs: opts.pullWatchMs } : {}),

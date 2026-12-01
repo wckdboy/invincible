@@ -144,6 +144,7 @@ export function openAIResponsesConversation(input: CompletionInput): Conversatio
         } catch {
           continue;
         }
+        input.heard?.();
         events++;
         switch (event.type) {
           case "response.output_text.delta":

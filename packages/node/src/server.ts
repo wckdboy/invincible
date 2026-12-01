@@ -1,6 +1,9 @@
 import {
   ABOUT_YOU_TAG,
   ARCHIVE_KINDS,
+  type ChatFeel,
+  type ChatFeelView,
+  type FeelHow,
   DESKTOP_FRAMES_TYPE,
   handoffHarness,
   handoffOnPlans,
@@ -175,7 +178,7 @@ import {
   ssoEnrolledNoticeKey,
 } from "@invincible/core";
 import { AGENTS, acpDriver, ENGRAM_PROBE, ENGRAM_VERSION, agentCleanupCommand, chooseAgentModels, endLeftovers, sweepLeftovers, engramFound, checkModel, eyesForVm, clip, type Trip, tellsAfter, tripOf } from "@invincible/agents";
-import { CATALOG, clientMetadata, isEmbeddingModel, roleModels, ROLES, workRole, chat, decide, DecisionError, GatewayTokens, installedConnector, installedConnectors, keyState, type OAuthEndpoints, handleGateway, ISSUER_CALLBACK, offeredModels, originOf, parseRef, planOf, PLAN_PROVIDERS, PRESETS, preset, providerRecord, providerViews, resolveProvider, roster, SIGN_INS, signIn, signInWindowsOf, windowsOf, choreRole, Steering, countable, paidFor, nowLine, PRIMARY_NAME, Pacer } from "@invincible/models";
+import { CATALOG, clientMetadata, isEmbeddingModel, roleModels, ROLES, workRole, chat, decide, DecisionError, GatewayTokens, installedConnector, installedConnectors, keyState, type OAuthEndpoints, handleGateway, ISSUER_CALLBACK, offeredModels, originOf, parseRef, planOf, PLAN_PROVIDERS, PRESETS, preset, providerRecord, providerViews, resolveProvider, roster, SIGN_INS, signIn, signInWindowsOf, windowsOf, choreRole, Steering, countable, paidFor, nowLine, PRIMARY_NAME, Pacer, TurnMeter } from "@invincible/models";
 import { answerPush, answerSync, PairingError, type PairingHost, peerOf, signedFetch, signedPost, type SyncEngine } from "@invincible/link";
 import { type Device, enrollDevice, type HandoffGrantRecord, isFullNode, type LedgerStore, revokeDevice, type SecretInfo, type Vault } from "@invincible/ledger";
 import { DESKTOP_IMAGE, HARDWARE_IMAGE, type LedgerEntryInput, remakeAsk, SandboxError, type SandboxStream, STREAM_LINE_LIMIT, TEAM_LEASE_MINUTES } from "@invincible/sandbox";
@@ -197,6 +200,7 @@ import { ChatPullWatch, PULL_WATCH_MS, PullRefusal } from "./chat-pulls.ts";
 import { type GitHubTokens, GitHubSignIns, renewGitHub } from "./forge-sign-ins.ts";
 import { GatewaySpend } from "./gateway-spend.ts";
 import { type UsageStore } from "./usage.ts";
+import { type ChatFeelStore } from "./chat-feel.ts";
 import { awayLines } from "./away.ts";
 import type { RunBoard } from "./runs.ts";
 import { ArtifactError, type ArtifactStore, contentTypeOf } from "./artifacts.ts";
@@ -364,6 +368,8 @@ export interface AppContext {
   skills: SkillsService;
   /** This node's own count of its model calls (usage.ts): tokens as the providers report them, never a prompt or an answer. */
   usage: UsageStore;
+  /** This node's last turns of yours, in numbers (chat-feel.ts): never a word of one. */
+  feel: ChatFeelStore;
   /** What the node did, for the ledger (the git gateway's reads). */
   ledger?: (entry: LedgerEntryInput) => void;
   /** How the node reaches other machines and services (tests pass a stand-in). */
@@ -2199,7 +2205,9 @@ export function createApp(ctx: AppContext) {
    * kept history that leads, the project, the memories. Nothing here depends on who's listening. `zone`: the asking
    * device's time zone (core's ZONE_HEADER), when it said one.
    */
-  function prepareAnswer(input: ChatInput, p: Principal, about?: string, zone?: string | null) {
+  function prepareAnswer(input: ChatInput, p: Principal, about?: string, zone?: string | null, how: FeelHow = "asked") {
+    // How it feels is counted from here, whether or not it comes to a turn (turn-meter.ts).
+    const meter = new TurnMeter(how, input.role ?? "planner");
     // Every message goes to a provider, whoever "said" it, so all of them are scanned: what tools came to and how they
     // were called among them.
     guardAgainstSecrets(...input.messages.flatMap((m) => [m.content, ...(m.results ?? []).map((r) => r.content), ...(m.calls ?? []).flatMap((c) => wordsOf(c.input))]));
@@ -2260,12 +2268,13 @@ export function createApp(ctx: AppContext) {
     // (Its project's part may be said again as the turn makes this chat's own worktree: knownWith.)
     const aboutYou = yours ? aboutYouContext() : null;
     const recalled = yours && recallFor ? memoryContext(about ?? said(recallFor), !!request.coding) : null;
+    meter.part("memory", (aboutYou?.length ?? 0) + (recalled?.length ?? 0));
     const knownWith = (projectText: string | null): string | undefined => (yours ? [aboutYou, projectText, recalled, clock].filter(Boolean).join("\n\n") || undefined : undefined);
     const known = knownWith(project ? projectContext(project, kept?.worktree ?? null) : null);
     // The archive's most relevant entries, fenced as data: with tools by default; runs ask for it at their start.
     const fromArchive = yours && (wantArchive ?? wantTools !== false) && asked.role === "user";
     // What it is about, for the archive and its skills: the question, or `about` when the last message holds more (a room's answer).
-    return { request, wantTools, kept, messages, asked, recallFor, project, known, knownWith, fromArchive, attempt, run, topic: about ?? said(asked), story, upTo, zone: clockZone };
+    return { request, wantTools, kept, messages, asked, recallFor, project, known, knownWith, fromArchive, attempt, run, topic: about ?? said(asked), story, upTo, zone: clockZone, meter };
   }
 
   /**
@@ -2333,7 +2342,7 @@ export function createApp(ctx: AppContext) {
    * instead of a request's, so nothing about it depends on a connection.
    */
   function turnSpec(ready: ReturnType<typeof prepareAnswer>, p: Principal, opts: { held?: LookHeld | null } = {}): TurnSpec {
-    const { request, messages, asked, project, fromArchive, kept, topic, zone } = ready;
+    const { request, messages, asked, project, fromArchive, kept, topic, zone, meter } = ready;
     let known = ready.known;
     const agent = primaryFor(p);
     const role = request.role ?? "planner";
@@ -2361,6 +2370,7 @@ export function createApp(ctx: AppContext) {
         const shown: AnswerRecord = { content: "", model: null, steps: [], error: null };
         let leave: (() => void) | null = null;
         let answered: (() => void) | null = null;
+        let state: ChatFeel["state"] = "stopped";
         // This chat's own worktree, where its project gives each chat one and it has none yet: made before it begins,
         // its project cloned first where its checkout isn't there (the lead's answer 7). Tried once a chat while this node
         // runs; one that can't be made says why, and the chat works in the project's checkout, as before.
@@ -2376,8 +2386,10 @@ export function createApp(ctx: AppContext) {
             const computer = ctx.team.store.computer()!;
             const checkedOut = project.checkouts.some((one) => one.environment === `vm:${computer.node}:${computer.id}`);
             const owner = inProcess(teamOwner, signal);
-            if (!checkedOut) await owner.call("projectCheckout", { id: project.id });
-            await owner.call("projectCheckout", { id: project.id, chat: kept.id });
+            await meter.waited("worktree", async () => {
+              if (!checkedOut) await owner.call("projectCheckout", { id: project.id });
+              await owner.call("projectCheckout", { id: project.id, chat: kept.id });
+            });
             made = ctx.chats.summary(kept.id)?.worktree ?? null;
           } catch (error) {
             why = redact(String((error as Error).message ?? error)).replace(/^projectCheckout: /, "").slice(0, 300);
@@ -2389,14 +2401,14 @@ export function createApp(ctx: AppContext) {
         }
         try {
           // Yours, with its tools: it never waits for a slot.
-          leave = await ctx.governor.enterModel({ wait: false }, signal);
+          leave = await meter.waited("slot", () => ctx.governor.enterModel({ wait: false }, signal));
           answered = ctx.archive.answering();
           // A long chat is folded first, on the swift role (a chore): its older words summed up into its story, once.
           // One that can't be folded now is sent as it was.
           let sent = messages;
           let story = ready.story;
           if (kept) {
-            const told = await foldChat(kept.id, ready.upTo, p, signal).catch((error) => {
+            const told = await meter.waited("fold", () => foldChat(kept.id, ready.upTo, p, signal)).catch((error) => {
               ctx.log(`fold ${kept.id}: ${redact(String((error as Error).message ?? error)).slice(0, 200)}`);
               return null;
             });
@@ -2406,8 +2418,9 @@ export function createApp(ctx: AppContext) {
             }
           }
           let context = [story ? storyContext(story) : null, known].filter(Boolean).join("\n\n") || undefined;
+          if (story) meter.part("history", storyContext(story).length);
           if (fromArchive) {
-            const found = await ctx.archive.context(topic, { hideKinds: contextHidden(p) }).catch((error) => {
+            const found = await meter.waited("archive", () => ctx.archive.context(topic, { hideKinds: contextHidden(p) })).catch((error) => {
               ctx.log(`archive context: ${(error as Error).message}`);
               return null;
             });
@@ -2419,7 +2432,7 @@ export function createApp(ctx: AppContext) {
               yield event;
             }
             // Its skills that bear on your question, fenced as data like the rest (skills.ts).
-            const skills = answerSkills(topic);
+            const skills = await meter.waited("skills", async () => answerSkills(topic));
             if (skills) {
               context = [context, skills.text].filter(Boolean).join("\n\n");
               const event = skillsStep(skills);
@@ -2428,13 +2441,24 @@ export function createApp(ctx: AppContext) {
             }
           }
           // What your messages carry is read now, as the model is given them (uploads.ts).
-          for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(sent, ctx.uploads), tools, context, signal, steering }))) {
+          for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(sent, ctx.uploads), tools, context, signal, steering, meter }))) {
             keepStep(shown, event);
+            if (event.type === "done") state = "done";
+            else if (event.type === "error" && !signal.aborted) state = "error";
             yield event;
           }
+        } catch (error) {
+          if (!signal.aborted) state = "error";
+          throw error;
         } finally {
           leave?.();
           answered?.();
+          // What it felt like is kept as it ends: counting is never why a turn fails.
+          try {
+            ctx.feel.keep(meter.done(state));
+          } catch (error) {
+            ctx.log(`a turn's times weren't kept: ${redact(String((error as Error).message ?? error)).slice(0, 200)}`);
+          }
         }
       },
     };
@@ -2456,7 +2480,7 @@ export function createApp(ctx: AppContext) {
     const kept = ctx.chats.summary(conversation);
     if (!kept) throw new TurnError(404, "the chat is gone", "device");
     const input = routes.chat.input.parse({ role: queued.role ?? kept.role, conversation, messages: [{ role: "user", content: queued.text }] });
-    return turnSpec(prepareAnswer(input, p), p);
+    return turnSpec(prepareAnswer(input, p, undefined, undefined, "queued"), p);
   });
 
   // A look of its, come: a turn of its in the chat it set it in, as the device whose turn set it as that device stands now
@@ -2471,7 +2495,7 @@ export function createApp(ctx: AppContext) {
     const text = lookMessage(look, Date.now());
     guardAgainstSecrets(text);
     const input = routes.chat.input.parse({ role: kept.role, conversation: look.conversation, messages: [{ role: "user", content: text }] });
-    return turnSpec(prepareAnswer(input, p, undefined, look.zone), p, { held: look.held });
+    return turnSpec(prepareAnswer(input, p, undefined, look.zone, "look"), p, { held: look.held });
   });
 
   /**
@@ -2490,7 +2514,7 @@ export function createApp(ctx: AppContext) {
     const files = byAgent ? [] : newestFiles(history).filter((a) => ctx.uploads.has(a.id));
     const input = routes.chat.input.parse({ role: "planner", messages: [{ role: "user", content, ...(files.length ? { attachments: files } : {}) }], ...(byAgent ? { tools: false, archive: false } : {}) });
     let text = "";
-    for await (const event of turnSpec(prepareAnswer(input, p, ask.trigger?.text), p).run(new Steering(), signal)) {
+    for await (const event of turnSpec(prepareAnswer(input, p, ask.trigger?.text, undefined, "room"), p).run(new Steering(), signal)) {
       if (event.type === "text") text += event.text;
       else if (event.type === "error") throw new Error(event.error);
     }
@@ -5296,6 +5320,7 @@ export function createApp(ctx: AppContext) {
       return { prices: pricesOf(ctx.store) };
     },
     usage: (input): UsageView => ({ node: ctx.nodeName, ...ctx.usage.rows(input.days ?? 30), prices: pricesOf(ctx.store), plans: PLAN_PROVIDERS }),
+    chatFeel: (input): ChatFeelView => ({ node: ctx.nodeName, turns: ctx.feel.last(input.limit ?? 20) }),
     // Money against your budget, outside the coding plans (your word, 23 November 2026).
     usageMeter: (): UsageMeter => ctx.usage.meter(ctx.nodeName, moneyOf(ctx.store), windowsOf(ctx.store).list()),
     setUsageBudget: (input, p) => {
