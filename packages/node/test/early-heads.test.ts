@@ -76,8 +76,8 @@ describe("an answer's head", () => {
     expect(jsonRoutes.length).toBeGreaterThan(200);
     work = () => new Promise(() => {}); // (Work that never ends.)
     const late: string[] = [];
-    for (let at = 0; at < jsonRoutes.length; at += 40) {
-      const part = jsonRoutes.slice(at, at + 40);
+    for (let at = 0; at < jsonRoutes.length; at += 120) {
+      const part = jsonRoutes.slice(at, at + 120);
       const stop = new AbortController();
       const { value, stood } = await still(() =>
         Promise.all(
@@ -96,19 +96,21 @@ describe("an answer's head", () => {
 
   test("is followed by its answer as it comes, and by a space now and then until it does", async () => {
     work = () => Bun.sleep(HEAD_WITHIN_MS + 200).then(() => ({ slow: true }));
-    const text = await (await ask("setLoop")).text();
+    const [text, read] = await Promise.all([ask("setLoop").then((answer) => answer.text()), ask("fleet").then((answer) => answer.json())]);
     expect(text).toMatch(/^ +\{"slow":true\}$/);
-    expect(await (await ask("fleet")).json()).toEqual({ slow: true });
+    expect(read).toEqual({ slow: true });
   });
 
   test("a failure after it is said as { error, status }, and nothing else, as every client reads a late one", async () => {
     const { HttpError } = await import("../src/server.ts");
     work = () => Bun.sleep(HEAD_WITHIN_MS + 200).then(() => Promise.reject(new HttpError(409, "the room is closed")));
-    for (const name of ["postTeamMessage", "fleet"] as const) {
-      const response = await ask(name);
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ error: "the room is closed", status: 409 });
-    }
+    await Promise.all(
+      (["postTeamMessage", "fleet"] as const).map(async (name) => {
+        const response = await ask(name);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ error: "the room is closed", status: 409 });
+      }),
+    );
     // (One nobody expected keeps its inside to the node's log, as a quick one does.)
     work = () => Bun.sleep(HEAD_WITHIN_MS + 200).then(() => Promise.reject(new Error("an inside word")));
     logged.length = 0;
@@ -152,8 +154,9 @@ describe("an answer's head", () => {
     const { HttpError } = await import("../src/server.ts");
     work = () => Bun.sleep(HEAD_WITHIN_MS + 100).then(() => Promise.reject(new HttpError(502, "rack stopped answering", true)));
     const post = (path: string) => fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" }, body: "{}" });
-    expect(await (await post("/api/loops/run")).json()).toEqual({ error: "rack stopped answering", status: 502 });
-    expect(await (await post(readsLate("/api/loops/run"))).json()).toEqual({ error: "rack stopped answering", status: 502, unknown: true });
+    const [reads, readsMore] = await Promise.all([post("/api/loops/run").then((answer) => answer.json()), post(readsLate("/api/loops/run")).then((answer) => answer.json())]);
+    expect(reads).toEqual({ error: "rack stopped answering", status: 502 });
+    expect(readsMore).toEqual({ error: "rack stopped answering", status: 502, unknown: true });
   });
 
   test("nothing on the way holds it back: a proxy is told neither to change it nor to gather it", async () => {
@@ -187,17 +190,19 @@ describe("an answer's head", () => {
   test("a slow read is compressed as a quick one is, its head and its spaces sent on at once", async () => {
     const long = { text: "the same words again ".repeat(400) };
     work = () => Bun.sleep(HEAD_WITHIN_MS + 300).then(() => long);
-    for (const encoding of ["br", "gzip"]) {
+    const reads = ["br", "gzip"].map(async (encoding) => {
       const from = performance.now();
       const { value: response, stood } = await still(() => ask("fleet", { headers: { "accept-encoding": encoding } }));
       expect(response.headers.get("content-encoding")).toBe(encoding);
       expect(performance.now() - from).toBeLessThan(1_000 + stood);
       expect(await response.json()).toEqual(long);
-    }
+    });
     // (What may carry a credential never is: an answer to a change.)
-    const change = await ask("setLoop", { headers: { "accept-encoding": "br, gzip" } });
-    expect(change.headers.get("content-encoding")).toBeNull();
-    expect(await change.json()).toEqual(long);
+    const change = ask("setLoop", { headers: { "accept-encoding": "br, gzip" } }).then(async (answer) => {
+      expect(answer.headers.get("content-encoding")).toBeNull();
+      expect(await answer.json()).toEqual(long);
+    });
+    await Promise.all([...reads, change]);
   });
 
   test("an answer that isn't JSON from a route that doesn't say so is refused: it could have no head before it", async () => {
