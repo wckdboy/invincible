@@ -64,7 +64,7 @@ const call = (channel: StdioMcpServer, tool = "outward", text = "once", timeoutM
     (error: Error) => ({ threw: error.constructor.name, unknown: undefined, body: error.message }),
   );
 
-describe("a call to a package's server whose answer never came", () => {
+describe.concurrent("a call to a package's server whose answer never came", () => {
   test("is unknown once it was written, however its server ended; it is written once, and nothing its server says is told of it", async () => {
     const ends: Record<string, (s: { channel: () => StdioMcpServer; end: (code: number) => void; say: (line: string) => void; close: () => void }) => void> = {
       "its container died": ({ end }) => end(137),
