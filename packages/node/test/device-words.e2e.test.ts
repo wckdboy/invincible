@@ -371,6 +371,8 @@ describe("through a device others speak through", () => {
     await admin("allowTeam", { device: server.id, allow: true, answers: true });
   }, 60_000);
 
+  const daemonTasks = async () => (await admin<TeamSnapshot>("team")).tasks;
+
   test("a task given there, or by an agent you connected, says so, and what follows from it does too", async () => {
     const given = (await server.api<{ task: TeamTask }>("giveTeamTask", { goal: "Sort the notes", agent: "ada" })).task;
     // (An agent you connected has work done in a repository only where it reads it itself: connect.)
@@ -381,7 +383,8 @@ describe("through a device others speak through", () => {
     const token = await minted(["mind:read", "connect", "team"]);
     const byArm = (await (await fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ goal: "Sort them again", agent: "grace" }) })).json()) as { task: TeamTask };
     const mine = (await phone.api<{ task: TeamTask }>("giveTeamTask", { goal: "Sort mine", agent: "ada" })).task;
-    expect([given.through, byArm.task.through, mine.through]).toEqual([server.id, "arm:threads", undefined]);
+    const made = (id: string) => daemonTasks().then((tasks) => tasks.find((one) => one.id === id)!.through);
+    expect([await made(given.id), await made(byArm.task.id), mine.through]).toEqual([server.id, "arm:threads", undefined]);
     const rooms = new Map((await admin<TeamSnapshot>("team")).rooms.map((one) => [one.id, one]));
     expect([rooms.get(given.room)!.outside?.id, rooms.get(byArm.task.room)!.name, rooms.get(mine.room)!.outside?.id]).toEqual([server.id, "Grace, through the agent threads", undefined]);
     for (const task of [given, byArm.task, mine]) await admin("controlTeam", { action: "stop", task: task.id }).catch(() => {});
@@ -647,7 +650,7 @@ describe("what an app asked for from outside (over A2A, or MCP) is no word of yo
     expect(team.tasks.some((task) => task.id === asked)).toBe(false);
     for (const words of [{ goal: GOAL }, { goal: "Something of mine", title: "The tide tables" }, { goal: `Please: ${GOAL}` }]) {
       const given = await server.call("giveTeamTask", { ...words, agent: "grace" });
-      expect([given.status, ((await given.json()) as { error: string }).error]).toEqual([409, expect.stringContaining("is yours")]);
+      expect([given.status, ((await given.json()) as { error: string }).error]).toEqual([409, expect.stringContaining("is the owner's to give")]);
     }
     expect((await server.api<{ tasks: { title: string }[] }>("teamGiven")).tasks.some((task) => task.title === "The tide tables")).toBe(false);
     expect((await admin<TeamSnapshot>("team")).tasks.find((task) => task.id === asked)).toMatchObject({ status: "proposed", app: { name: "Harbour" } });

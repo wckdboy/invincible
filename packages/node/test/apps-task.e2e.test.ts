@@ -311,4 +311,20 @@ test("a task that came through a device others speak through runs apart as an ap
   const { task: mine } = await api<{ task: TeamTask }>("createTeamTask", { room: (await api<TeamSnapshot>("team")).rooms.find((room) => room.direct && room.members.includes("ada"))!.id, assignee: "ada", title: "Mine", goal: "TASK_MINE: write the file.", budgetUsd: 2 });
   await ended(mine.id);
   expect([wrote("mine").length > 0, wrote("mine").includes(false), asked.some((body) => body.includes("shelf"))]).toEqual([true, false, true]);
+
+  // What giving is answered with, and a repeat of it once the work has ended, is what it reads back of what it gave: none of
+  // this node's record of it, none of who else was considered; and a refusal quotes no work of yours, nor what you have left.
+  const key = "appgiving0000000000001";
+  const giving = { goal: "TASK_KEYED: run the ferry timetable's importer gannet.", agent: "ada", budgetUsd: 2, key };
+  const once = await its<{ task: TeamTask; choice: object; considered: object[] }>("giveTeamTask", giving);
+  await ended(once.task.id);
+  const again = await its<{ task: TeamTask; choice: object; considered: object[] }>("giveTeamTask", giving);
+  for (const one of [once, again]) expect([one.task.id, one.task.record, one.task.progress, one.task.gates, one.choice, one.considered]).toEqual([once.task.id, undefined, "", [], { id: "ada", name: "Ada", reasons: [] }, []]);
+  const { task: stopped } = await api<{ task: TeamTask }>("createTeamTask", { room: (await api<TeamSnapshot>("team")).rooms.find((room) => room.direct && room.members.includes("ada"))!.id, assignee: "ada", title: "PLANTEDtitle of mine", goal: "TASK_HARBOUR: appraise the harbour house for me.", budgetUsd: 2 });
+  await api("controlTeam", { task: stopped.id, action: "stop" });
+  for (const refusal of [{ goal: "TASK_HARBOUR: appraise the harbour house for me.", agent: "ada", budgetUsd: 2 }, { goal: "TASK_RICH: spend it.", agent: "ada", budgetUsd: 2.5 }]) {
+    if (refusal.budgetUsd === 2.5) await api("teamOwnDaily", { usd: 1 });
+    await expect(its("giveTeamTask", refusal)).rejects.toThrow(/^giveTeamTask: 409 (?:That work is the owner's to give|That is more than may be spent from here now)/);
+    await expect(its("giveTeamTask", refusal)).rejects.not.toThrow(/PLANTED|\$/);
+  }
 });

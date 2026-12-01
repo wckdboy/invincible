@@ -1491,6 +1491,8 @@ export function createApp(ctx: AppContext) {
         ...(task.budgetUsd === undefined ? {} : { budgetUsd: task.budgetUsd }),
         status: task.status, verified: task.verified, progress: "", ...saidOf(task, words), chainId: "", createdAt: task.createdAt, updatedAt: task.updatedAt,
       }));
+  /** What giving it work is answered with: the task as it reads it, and who took it; none of who else was looked at, nor why. */
+  const givenThere = (task: TeamTask | { id: string }, choice: { id: string; name: string }, words: OutsideWords) => ({ task: "room" in task ? (itsTasks([task], words)[0] ?? { id: task.id }) : task, choice: { id: choice.id, name: choice.name, reasons: [] }, considered: [] });
   const itsReplies = (replies: readonly TeamDelivery[], words: OutsideWords): TeamDelivery[] => replies.map((one) => ({ ...one, error: toldHow(words) ? one.error : null }));
   /** Your agents by who they are, and its own rooms and work with them: what a device others speak through is shown of the team. */
   function itsTeam(words: OutsideWords): TeamSnapshot {
@@ -3711,7 +3713,7 @@ export function createApp(ctx: AppContext) {
     // (A node named for the work, by its name or id, is held to as that node's id: an unknown one is refused, never ignored.)
     const { node: on, ...needs } = input.needs ?? {};
     const { choice, considered } = chooseAgent(input.goal, { ...needs, ...(on ? { node: resolveNode(on).id } : {}) }, facts);
-    if (!choice) throw new HttpError(409, `No agent can take this task now${considered.length ? `: ${considered.map((c) => `${c.name}: ${c.why.join("; ")}`).join(" · ")}` : ": there are no agents"}`);
+    if (!choice) throw new HttpError(409, `No agent can take this task now${opts.inWords ? "" : considered.length ? `: ${considered.map((c) => `${c.name}: ${c.why.join("; ")}`).join(" · ")}` : ": there are no agents"}`);
     // (In words that aren't yours it runs apart, as a connected app's does: where it couldn't, it isn't taken.)
     if (opts.inWords) {
       const at = teamMember(choice.id).workspace?.node;
@@ -4577,7 +4579,13 @@ export function createApp(ctx: AppContext) {
       const words = whoseWords(p);
       if ((p.kind !== "client" && p.kind !== "arm") || words?.of !== "device") throw new HttpError(403, "only a device or an agent of yours gives the agents work");
       const budgetUsd = input.budgetUsd ?? TEAM_LIMITS.ownTaskUsd;
-      teamOf().mayGiveOwn(budgetUsd);
+      // (What is left of your money is yours to know: there, only that it is past it.)
+      try {
+        teamOf().mayGiveOwn(budgetUsd);
+      } catch (error) {
+        if (!(error instanceof TeamError) || error.status !== 409) throw error;
+        throw new HttpError(409, "That is more than may be spent from here now: name less, or ask the owner to give it.");
+      }
       const from = p.kind === "arm" ? `the agent ${p.label}` : (ctx.store.device(p.device)?.name ?? "a device of yours");
       const { agent, ...asked } = input;
       const all = teamOf().snapshot().agents;
@@ -4589,7 +4597,7 @@ export function createApp(ctx: AppContext) {
       if (holds) throw new HttpError(403, `${holds.name} holds a repository of the owner's, and what comes of a task goes back here: that takes the owner's word about ${plainLine(from)}, which they give on the node`);
       const given = await giveTask({ ...asked, budgetUsd }, { words: { of: "primary", after: null }, said: `Given from ${plainLine(from)}, which may not spend for you` }, req.signal, { agents: agent ? [agent] : may, inWords: words });
       ctx.teamDevices.gave(p.device, given.task.id);
-      return given;
+      return givenThere(given.task, given.choice, words);
     },
     teamGiven: (input, p) => {
       if (p.kind !== "client" && p.kind !== "arm") throw new HttpError(403, "only a device or an agent of yours gave the agents work");
@@ -7106,7 +7114,10 @@ export function createApp(ctx: AppContext) {
     createTeamTask: { keep: ({ task }) => ({ id: task.id }), again: ({ id }: { id: string }) => ({ task: teamOf().task(id) ?? { id } }) },
     giveTeamTask: {
       keep: ({ task, choice, considered }) => ({ id: task.id, choice, considered }),
-      again: ({ id, choice, considered }: { id: string; choice: unknown; considered: unknown }) => ({ task: teamOf().task(id) ?? { id }, choice, considered }),
+      again: ({ id, choice, considered }: { id: string; choice: { id: string; name: string }; considered: unknown }, _input, p) => {
+        const words = whoseWords(p);
+        return words ? givenThere(teamOf().task(id) ?? { id }, choice, words) : { task: teamOf().task(id) ?? { id }, choice, considered };
+      },
     },
     steerTeamTask: {
       keep: ({ task, steer }: { task: TeamTask; steer: TeamSteer }) => ({ id: task.id, at: steer.at }),

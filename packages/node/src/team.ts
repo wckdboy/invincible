@@ -325,7 +325,8 @@ export class TeamService {
   giveOwn(input: TeamTaskInput, by: { words: TaskWords; said?: string; fix?: TeamTaskFix }): TeamTask {
     this.accepting();
     const yours = this.whyYours({ room: input.room, assignee: input.assignee, title: input.title, goal: input.goal, after: "after" in by.words ? by.words.after : null }, "give");
-    if (yours) throw new TeamError(409, yours);
+    // (Why names your other work: told to no words but yours.)
+    if (yours) throw new TeamError(409, this.store.room(input.room)?.outside ? "That work is the owner's to give: they stopped it, or were asked for it elsewhere, in the last day, or paused who would do it." : yours);
     const bound = this.mayGiveOwn(input.budgetUsd);
     const task = this.store.createTask(input, { words: by.words, own: true, ...(by.fix ? { fix: by.fix } : {}) });
     this.store.noteTask(task.id, `${by.said ?? "Given by your agent on its own word"}, within its budget of $${input.budgetUsd}, ${this.within(bound)}`.slice(0, 500));
