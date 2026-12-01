@@ -81,7 +81,8 @@ const PLACES: [era: "2026" | "2025", held: string, asksItsTool: boolean][] = [
   ["2025", "tasks/cancel", true],
 ];
 
-describe("a server that never answers one thing", () => {
+// (Each test has a server of its own: their waits pass beside each other.)
+describe.concurrent("a server that never answers one thing", () => {
   for (const [era, held, asksItsTool] of PLACES)
     test(`${era}, ${held}: your Stop ends the call`, async () => {
       const { asked, open, stopped, manifest, vault } = serving(era, held);
@@ -107,7 +108,7 @@ describe("a server that never answers one thing", () => {
 
   for (const [era, held] of PLACES.filter(([, , asksItsTool]) => !asksItsTool)) {
     test(`${era}, ${held}: so does its time, all of connecting having one; a listing's too`, async () => {
-      for (const job of [(m: ReturnType<typeof serving>) => callMcpTool({ vault: m.vault, timeoutMs: 600 }, m.manifest, call), (m: ReturnType<typeof serving>) => discoverMcpTools({ vault: m.vault, timeoutMs: 600 }, m.manifest), (m: ReturnType<typeof serving>) => listMcpResources({ vault: m.vault, timeoutMs: 600 }, m.manifest)]) {
+      await Promise.all(([(m: ReturnType<typeof serving>) => callMcpTool({ vault: m.vault, timeoutMs: 600 }, m.manifest, call), (m: ReturnType<typeof serving>) => discoverMcpTools({ vault: m.vault, timeoutMs: 600 }, m.manifest), (m: ReturnType<typeof serving>) => listMcpResources({ vault: m.vault, timeoutMs: 600 }, m.manifest)]).map(async (job) => {
         const server = serving(era, held);
         const { how, ms } = await ended(job(server));
         expect([how !== "still going", how instanceof Error || (how as { ok?: boolean }).ok === false]).toEqual([true, true]);
@@ -115,7 +116,7 @@ describe("a server that never answers one thing", () => {
         await Bun.sleep(100);
         expect(server.open.size).toBe(0);
         expect(server.asked).not.toContain("tools/call");
-      }
+      }));
     }, 40_000);
   }
 
