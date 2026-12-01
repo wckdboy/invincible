@@ -285,6 +285,12 @@ export interface RunOptions {
   engram?: string;
   /** The VM's own HOME, where a coding agent's config and notes are written (/work in layout 1, its own tree in layout 2). */
   home?: string;
+  /**
+   * Your rules hold it and your checks run as ever, but no model of it is told their names, their words or what a check
+   * printed: what the work says at the end goes to somebody else (a connected app's answered task). The events and the
+   * ledger have them whole. Default off.
+   */
+  rulesUnsaid?: boolean;
 }
 
 /** A gate, and who set it. */
@@ -1088,6 +1094,10 @@ const outOfRoomNote =
 /** What the engineer is told of a command a tripwire of yours refused (a refused gate's excerpt too, and the reviewer's trail). */
 const refusal = (trip: Trip): string => `Not run: the owner's tripwire "${trip.rule}" refuses this command (${trip.why}). Do the work another way, without what it refuses.`;
 
+/** The same two, where the rule is yours alone to read (RunOptions.rulesUnsaid). */
+const REFUSED_UNSAID = "Not run: a rule of the owner's refuses this command. Do the work another way.";
+const checkUnsaid = (exitCode: number): string => (exitCode === 0 ? "\n\n(A check of the owner's ran after this, and passed.)" : "\n\nA check of the owner's ran after this, and failed. Look again at what that command changed before you go on.");
+
 /** What the engineer is told of a check of yours that ran after its command: a line when it passed, all of it when it didn't. */
 const checkSaid = (name: string, run: string, exitCode: number, seen: string): string =>
   exitCode === 0
@@ -1320,6 +1330,7 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
     computer: Boolean(options.tools) && Boolean(options.computer),
     audit: Boolean(options.audit),
     unreviewed: Boolean(options.unreviewed),
+    rulesUnsaid: Boolean(options.rulesUnsaid),
     ...(options.plan !== undefined ? { plan: options.plan } : {}),
     ...(options.review ? { review: options.review } : {}),
     ...(options.agent ? { agent: options.agent } : {}),
@@ -1530,6 +1541,8 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
       throw new Unread(redact(String((error as Error).message ?? error)).slice(0, 300));
     }
   };
+  /** What a refused command's engineer is told (and its reviewer, where it is a gate). */
+  const refused = (found: Trip): string => (o.rulesUnsaid ? REFUSED_UNSAID : refusal(found));
   /** A command your rules tell you of, run: handed on to tell you, never held up for it. */
   const tell = (rules: readonly NamedRule[], command: string, exitCode: number): void => {
     for (const rule of tellsAfter(rules, command)) {
@@ -1567,8 +1580,9 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
       }
       const seen = observation(result);
       emit({ type: "checked", step, rule: c.name, command: c.run, exitCode: result.exitCode, durationMs: result.durationMs, output: seen });
-      trail.push({ command: trailCommand(c.run), exitCode: result.exitCode, excerpt: `(the owner's check "${c.name}", after the command before it)\n${clip(seen.split("\n").slice(1).join("\n"), 600, 300)}` });
-      said += checkSaid(c.name, c.run, result.exitCode, seen);
+      if (o.rulesUnsaid) trail.push({ command: "(a check of the owner's, after the command before it)", exitCode: result.exitCode, excerpt: "" });
+      else trail.push({ command: trailCommand(c.run), exitCode: result.exitCode, excerpt: `(the owner's check "${c.name}", after the command before it)\n${clip(seen.split("\n").slice(1).join("\n"), 600, 300)}` });
+      said += o.rulesUnsaid ? checkUnsaid(result.exitCode) : checkSaid(c.name, c.run, result.exitCode, seen);
     }
     return said;
   };
@@ -1590,7 +1604,7 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
     if (found) {
       await trip(found, gate.command, steps, true);
       if (found.does === "halt") throw new Halted(found, gate.command);
-      ran = { ...NOT_RUN, stdout: refusal(found) };
+      ran = { ...NOT_RUN, stdout: refused(found) };
     } else if (limit < 1) {
       ran = { ...NOT_RUN, stdout: `Not run: this task's gates have had the ${o.gateSeconds} s they may take in all.` };
     } else {
@@ -2466,7 +2480,7 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
               : deps.exec(command, o.commandTimeoutSec, "own").catch((error): ExecResult => ({ exitCode: -1, stdout: "", stderr: `The sandbox could not run this: ${(error as Error).message}`, durationMs: 0, truncated: false })),
           ),
         );
-        const seen = results.map((result, i) => (result ? observation(result, shownFor(batch[i]!)) : refusal(found[i]!)));
+        const seen = results.map((result, i) => (result ? observation(result, shownFor(batch[i]!)) : refused(found[i]!)));
         const notes = batch.map((command, i) => repeated(command, first + i, results[i] ?? NOT_RUN, results[i] ? seen[i]! : `not run\n${seen[i]}`));
         for (const [i, command] of batch.entries()) {
           const result = results[i];
@@ -2571,7 +2585,7 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
           const f = found[i];
           if (f) {
             tripped += 1;
-            const said = refusal(f);
+            const said = refused(f);
             trail.push({ command: trailCommand(r.said), exitCode: -1, excerpt: said });
             const same = repeated(r.said, at, NOT_RUN, `not run\n${said}`);
             if (same.stop) return looped(r.said, said);
@@ -2655,7 +2669,7 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
           tripped += 1;
           await trip(found, action.command, steps);
           if (found.does === "halt") throw new Halted(found, action.command);
-          const said = refusal(found);
+          const said = refused(found);
           trail.push({ command: trailCommand(action.command), exitCode: -1, excerpt: said });
           const again = repeated(action.command, steps, NOT_RUN, `not run\n${said}`);
           if (again.stop) return looped(action.command, said);

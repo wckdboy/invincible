@@ -1,4 +1,5 @@
 import { A2A_LIMITS, type A2AServeStatus, type OutsideAgentView, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a-words";
+import { APP_ANSWERED_SEES } from "@invincible/core/apps-words";
 import { type Ctx, errorMessage } from "../context.ts";
 import { outsideAskWords, outsideCalled, outsideEcho, outsideLine, outsideSent, outsideUnsendable, signatureWords } from "../lib/outside.ts";
 import { relativeTime } from "../lib/time.ts";
@@ -69,7 +70,7 @@ export function outsideSection(ctx: Ctx): HTMLElement | null {
 export function servingSection(ctx: Ctx, signal: AbortSignal): HTMLElement | null {
   if (!ctx.can("fleet:admin")) return null;
   const body = h("div", { class: "serving-body" }, h("div", { class: "skeleton sk-line" }));
-  const host = section("Your agents over A2A", { note: "Over A2A, at this node's public address: each caller allowed by you as a connected app, held to the agents and the money a day you gave it." }, body);
+  const host = section("Your agents over A2A", { note: `Over A2A, at this node's public address: each caller allowed by you as a connected app, held to the agents and the money a day you gave it. What an agent says at the end goes back to the app that asked. ${APP_ANSWERED_SEES}` }, body);
   let status: A2AServeStatus | null = null;
   const draw = (): void => {
     if (!status) return;

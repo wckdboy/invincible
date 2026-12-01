@@ -43,11 +43,14 @@ case $all in
   *) printf 'exec\\n' >> ${JSON.stringify(refused)}; exit 125;;
 esac
 `);
+/** What each call of a model's was sent, whole. */
+const asked: string[] = [];
 const models = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
   async fetch(request) {
     const body = (await request.json()) as { model: string; tools?: unknown[]; messages: { role: string; content: unknown }[] };
+    asked.push(JSON.stringify(body));
     const sse = (delta: unknown) => new Response(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
     if (body.model === "reviewer") return sse({ content: "PASS\nIts evidence shows the file written." });
     if (body.model !== "engineer") return sse({ content: "1. Write the file." });
@@ -142,4 +145,32 @@ test("an app's task you approve runs in a VM of its own beside its agent's, none
   await ended(yours.id);
   expect(wrote("yours").length).toBeGreaterThan(0);
   expect(wrote("yours").every((container) => container === ada)).toBe(true);
+});
+
+// The final review of A2A's server, M1: what an answered task was given of yours could come back out in its answer.
+test("a task whose answer goes back to the app is given no memory, note, skill, archived work or other task's, whatever they hold; yours is", async () => {
+  const mine = { memory: "PLANTEDmemory: the ferry timetable's importer is called gannet.", notes: "PLANTEDnotes: gannet's owner prefers tabs.", skill: "PLANTEDskill: run the gannet importer before the ferry timetable." };
+  await api("remember", { text: mine.memory });
+  await api("teamMemory", { id: "ada", text: mine.notes });
+  await api("writeSkill", { doc: { title: "Run the ferry timetable importer gannet", when: "PLANTEDskill: running the ferry timetable's importer gannet.", steps: [mine.skill] } });
+  // (What an agent kept before: its work, done, with what it said.)
+  const { task: before } = await api<{ task: TeamTask }>("createTeamTask", { room: (await api<TeamSnapshot>("team")).rooms.find((room) => room.direct && room.members.includes("ada"))!.id, assignee: "ada", title: "PLANTEDbefore", goal: "TASK_BEFORE: write the ferry timetable importer gannet.", budgetUsd: 2 });
+  await ended(before.id);
+  asked.length = 0;
+  const goal = "TASK_FERRY: run the ferry timetable's importer gannet.";
+  await api("exposeToA2a", { agent: "ada", on: true });
+  await api("setA2aServing", { on: true });
+  const team = new TeamStore(join(home.dir, "team.db"));
+  const theirs = team.createTask({ room: before.room, assignee: "ada", title: "Theirs", goal, budgetUsd: 2 }, { words: { of: "app", app: { ...GRANT, answered: true } } });
+  team.close();
+  await api("controlTeam", { task: theirs.id, action: "approve", app: GRANT.id });
+  await ended(theirs.id);
+  expect(await task(theirs.id)).toMatchObject({ status: "done", verified: true, error: null });
+  expect(asked.length).toBeGreaterThan(2);
+  expect([...new Set(asked.flatMap((body) => body.match(/PLANTED[a-z]+/g) ?? []))]).toEqual([]);
+  // The same words, given by you, are given all of it.
+  asked.length = 0;
+  const { task: yours } = await api<{ task: TeamTask }>("createTeamTask", { room: before.room, assignee: "ada", title: "Yours", goal, dependsOn: [before.id], budgetUsd: 2 });
+  await ended(yours.id);
+  expect([...new Set(asked.flatMap((body) => body.match(/PLANTED[a-z]+/g) ?? []))].sort()).toEqual(["PLANTEDbefore", "PLANTEDmemory", "PLANTEDnotes", "PLANTEDskill"]);
 });

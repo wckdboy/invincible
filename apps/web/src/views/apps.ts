@@ -1,6 +1,6 @@
 import type { AppConsentView, AppGrantView, AppRequestView, AppsView } from "@invincible/core";
 import { appName } from "@invincible/core/app-ask";
-import { APP_DAYS, APP_LIMITS, APP_NOT_PACKAGES, APP_NOT_PRIVATE, APP_SCOPE_WORDS, type AppScopeName } from "@invincible/core/apps-words";
+import { APP_ANSWERED_SEES, APP_DAYS, APP_LIMITS, APP_NOT_PACKAGES, APP_NOT_PRIVATE, APP_SCOPE_WORDS, type AppScopeName } from "@invincible/core/apps-words";
 import { mayOpen } from "@invincible/core/oauth-redirects";
 import type { Api } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
@@ -92,7 +92,7 @@ export const mayRead = (asked: Pick<AppRequestView, "offered">): boolean => aske
 
 /** Beside the agents you name: that what they say goes back to it, where it does; or null. */
 export const answersWords = (resource: AppRequestView["resource"], app: string): string | null =>
-  resource.answered ? `What an agent says at the end of a task ${appName(app)} asked for, and you approved, goes back to it. Name none that works on what you keep private.` : null;
+  resource.answered ? `What an agent says at the end of a task ${appName(app)} asked for, and you approved, goes back to it. ${APP_ANSWERED_SEES} Name none whose instructions or repository you keep private.` : null;
 
 /** When a grant ends, beside its days: with the device that allowed it. */
 export const endsWords = (device: string | null): string => `Ends if ${device ?? "the device that allowed it"} is removed.`;

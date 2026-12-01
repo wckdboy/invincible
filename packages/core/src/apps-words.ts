@@ -47,6 +47,10 @@ export const APP_NOT_PRIVATE = "Apps can't use your mail, Drive, Home Assistant 
 /** Nor, in this version, an MCP server shipped as a package (mcp-packages.ts), which runs here with what it keeps: refused to apps. */
 export const APP_NOT_PACKAGES = "Apps can't use the MCP servers you run from packages.";
 
+/** What a task whose answer goes back to the app sees of yours, as the consent page, the Agents page and the CLI say it
+ * (team-runtime's answeredTold: what isn't here isn't told). */
+export const APP_ANSWERED_SEES = "Its task sees what the app asked, its agent's own instructions and the repository you gave that agent, if any. Your memory, your agents' notes and skills, your archive and other work's files never go into it.";
+
 /** What an app reads where a service asked a question in the middle of its call (an MCP server's elicitation): it was declined. */
 export const APP_NOT_ASKED = "[The service asked your user a question in the middle of this call. A connected app's calls don't ask one, so it was declined: your user can do this with their own agent.]";
 

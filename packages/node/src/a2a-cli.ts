@@ -1,4 +1,4 @@
-import { plainLine, plainText, shownExactly, type RouteName } from "@invincible/core";
+import { APP_ANSWERED_SEES, plainLine, plainText, shownExactly, type RouteName } from "@invincible/core";
 import { type A2AServeStatus, type OutsideAgentView, outsideCalled, outsideGivenBy, outsideKeyProvider, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a";
 import { outsideAskLines } from "./app-ask-lines.ts";
 
@@ -81,6 +81,7 @@ function printServing(s: A2AServeStatus, print: (line: string) => void): void {
   print(s.served ? `Serving your exposed agents over A2A: its card is at ${s.card}` : `Not serving over A2A${s.why ? `: ${s.why}` : ""}.${s.on ? "" : " Turn it on with invincible a2a serve on."}`);
   if (!s.exposed.length) print("No agent is exposed: invincible a2a expose <agent> on");
   for (const e of s.exposed) print(`  ${e.agent} · ${plainLine(e.description)}`);
+  if (s.exposed.length) print(`What an agent says at the end goes back to the app that asked. ${APP_ANSWERED_SEES}`);
 }
 
 export async function a2aCommand(api: Api, sub: string | undefined, args: string[], flags: Flags, write: (s: string) => void = console.log, readSecret?: (prompt: string) => Promise<string>, confirm: (question: string) => boolean = () => false): Promise<void> {

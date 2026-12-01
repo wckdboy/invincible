@@ -69,7 +69,7 @@ describe("its words", () => {
     const mcp = { offered: ["mind:read", "chat"] as ("mind:read" | "chat")[], resource: { path: "/mcp", label: "MCP" } };
     const a2a = { offered: ["chat"] as "chat"[], resource: { path: "/a2a", label: "A2A", answered: true as const } };
     expect([mayRead(mcp), mayRead(a2a)]).toEqual([true, false]);
-    expect([answersWords(mcp.resource, "Planner"), answersWords(a2a.resource, 'Plan"ner')]).toEqual([null, "What an agent says at the end of a task “Plan'ner” asked for, and you approved, goes back to it. Name none that works on what you keep private."]);
+    expect([answersWords(mcp.resource, "Planner"), answersWords(a2a.resource, 'Plan"ner')]).toEqual([null, "What an agent says at the end of a task “Plan'ner” asked for, and you approved, goes back to it. Its task sees what the app asked, its agent's own instructions and the repository you gave that agent, if any. Your memory, your agents' notes and skills, your archive and other work's files never go into it. Name none whose instructions or repository you keep private."]);
   });
   test("when a grant ends is said with the device it ends with", () => {
     expect(endsWords("Ada's phone")).toBe("Ends if Ada's phone is removed.");
