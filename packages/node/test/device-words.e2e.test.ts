@@ -4,12 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ActionView, clientIdentity, decodeInvite, fromB64u, newClientSecret, pairProof, type RouteName, routes, SCOPES, signRequest, type TeamRoom, type TeamSnapshot, type TeamTask, utf8 } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
-import { CATALOG } from "@invincible/models";
+import { CATALOG, SORT_GUIDE } from "@invincible/models";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import { sseData } from "../src/inv/client.ts";
 import { SPOKEN_ROUTES } from "../src/spoken.ts";
+import { TeamStore } from "../src/team-store.ts";
+import { offeredIn } from "./offered.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -35,6 +37,11 @@ const github = (async (input: RequestInfo | URL, init?: RequestInit) => {
   return Response.json({ message: "Not Found" }, { status: 404 });
 }) as unknown as typeof fetch;
 
+/** What a message asks for, as its sorting says (a question, unless a test says otherwise); and the models asked, in order. */
+let sorting = "ASK";
+const calls: string[] = [];
+/** How a quick model calls it, where it does: by its name, or as use_tool does. */
+let quickly: "named" | "used" = "named";
 /** The tools each call was offered, by the words it was asked with last; and turns held open until let go. */
 const offered = new Map<string, string[]>();
 /** What each was sent whole, by the same words. */
@@ -42,19 +49,27 @@ const sent = new Map<string, string>();
 let letGo: (() => void) | null = null;
 /** Whoever is told to open one opens an issue, once, by the title it was told last; told to tell someone, it does; told to wait, it waits. */
 const model = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request) => {
-  const { messages, tools } = (await request.json()) as { messages: { role: string; content: unknown }[]; tools?: { function: { name: string } }[] };
+  const { model: asked, messages, tools } = (await request.json()) as { model: string; messages: { role: string; content: unknown }[]; tools?: { function: { name: string; description?: string } }[] };
+  if (messages[0]!.content === SORT_GUIDE) return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: sorting } }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  calls.push(asked);
   const done = messages.at(-1)!.role === "tool";
   const said = JSON.stringify(messages);
   const title = [...said.matchAll(/open the issue (\w+)/g)].at(-1)?.[1];
   const may = tools?.some((tool) => tool.function.name === "connector_call");
-  for (const [word] of said.matchAll(/mark\w+/g)) if (!offered.has(word)) offered.set(word, (tools ?? []).map((tool) => tool.function.name)), sent.set(word, said);
+  for (const [word] of said.matchAll(/mark\w+/g)) if (!offered.has(word)) offered.set(word, offeredIn({ tools: tools ?? [] })), sent.set(word, said);
   const keep = /keep the note (\w+)/.exec(said)?.[1];
   if (keep && !done && tools?.some((tool) => tool.function.name === "remember")) {
     return new Response(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_3", function: { name: "remember", arguments: JSON.stringify({ text: `The note ${keep}.` }) } }] } }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
   }
   if (said.includes("wait for me") && !said.includes("steered in") && letGo === null) await new Promise<void>((resolve) => (letGo = resolve));
   const told = /tell grace to ([\w ]+)/.exec(said)?.[1];
-  const delta = told && title && told.includes(title) && !done && tools?.some((tool) => tool.function.name === "message_agent") && said.includes("You are Ada") ? { tool_calls: [{ index: 0, id: "call_2", function: { name: "message_agent", arguments: JSON.stringify({ to: "grace", text: `Please ${told}` }) } }] } : title && may && !done ? { tool_calls: [{ index: 0, id: "call_1", function: { name: "connector_call", arguments: JSON.stringify({ connector: "github", tool: "issue.create", args: { owner: "lin-example", repo: "notes", title }, why: "You asked." }) } }] } : { content: "Done." };
+  const opens = { connector: "github", tool: "issue.create", args: { owner: "lin-example", repo: "notes", title: title ?? "" }, why: "You asked." };
+  // (A quick model that answers first tries the same, whatever it was offered; a call it may not run is handed over.)
+  if (asked === "quick" && title && !done) {
+    const [name, input] = quickly === "used" ? ["use_tool", { name: "connector_call", input: opens }] : ["connector_call", opens];
+    return new Response(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_q", function: { name, arguments: JSON.stringify(input) } }] }, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  }
+  const delta = told && title && told.includes(title) && !done && tools?.some((tool) => tool.function.name === "message_agent") && said.includes("You are Ada") ? { tool_calls: [{ index: 0, id: "call_2", function: { name: "message_agent", arguments: JSON.stringify({ to: "grace", text: `Please ${told}` }) } }] } : title && may && !done ? { tool_calls: [{ index: 0, id: "call_1", function: { name: "connector_call", arguments: JSON.stringify(opens) } }] } : { content: "Done." };
   return new Response(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
 } });
 
@@ -109,9 +124,14 @@ async function chat(by: Device, content: string, over: object = { save: true }):
   return /"type":"conversation","id":"([^"]+)"/.exec(text)?.[1] ?? "";
 }
 const post = async (by: Device, room: string, text: string) => by.api("postTeamMessage", { room, text });
+const noOrders = async () => {
+  for (const order of (await admin<{ orders: { id: string; state: string }[] }>("orders")).orders) if (order.state === "active") await admin("revokeOrder", { id: order.id });
+};
 const settled = () => until(async () => { const state = await admin<TeamSnapshot>("team"); return ![...state.deliveries, ...state.tasks].some((work) => work.status === "queued" || work.status === "running"); });
 
 const ADA = expect.stringMatching(/^arm:team\.[a-z0-9]+\.ada$/);
+/** What the scopes of such a device would open and it may not call. A new route of theirs is put here, or in spoken.ts, by hand. */
+const REFUSED: RouteName[] = ["cancelLook", "cancelToolCall", "chatPullRequests", "decide", "draftLoop", "endScreen", "handedTask", "handedTasks", "lookLater", "looks", "seeTeam", "teamAsk", "teamAsked", "teamKeyUses", "teamOutcomes", "teamSteps", "teamTrail", "underway", "webBundle"];
 let phone: Device;
 let server: Device;
 
@@ -200,7 +220,7 @@ describe("through a device others speak through", () => {
     await chat(phone, "Please open the issue Eta");
     expect(await action("Eta")).toMatchObject({ state: "done", order: { label: "issues in my notes" }, why: "You asked." });
     expect(opened).toEqual(["Eta"]);
-    for (const order of (await admin<{ orders: { id: string }[] }>("orders")).orders) await admin("revokeOrder", { id: order.id });
+    await noOrders();
   }, 30_000);
 
   test("an agent that hands those words to another makes them no one else's", async () => {
@@ -303,6 +323,12 @@ describe("through a device others speak through", () => {
     await heard.body?.cancel();
     await admin("controlTeam", { action: "stop", task: task.id }).catch(() => {});
   }, 30_000);
+
+  test("each route its scopes would open is listed: what it may call, or what it may not", () => {
+    const opened = (Object.keys(routes) as RouteName[]).filter((name) => [null, "chat", "team"].includes(routes[name].scope));
+    expect(opened.filter((name) => !SPOKEN_ROUTES.has(name)).sort()).toEqual(REFUSED);
+    expect([...SPOKEN_ROUTES].filter((name) => !opened.includes(name))).toEqual([]);
+  });
 
   test("it may call what is listed and nothing else, whatever scopes it was given beside", async () => {
     await admin("setDeviceScopes", { device: server.id, scopes: SCOPES.filter((scope) => scope !== "fleet:admin") });
@@ -480,4 +506,120 @@ describe("what waits for you, it hears by its ids alone", () => {
     await until(() => theirs.ended);
     expect((await gone.call("waits")).status).toBe(401);
   }, 30_000);
+});
+
+describe("a quick model that answers first is bound there as the strong one is", () => {
+  beforeAll(async () => {
+    await admin("setRoster", { role: "swift", models: ["stand-in/quick"] });
+    await admin("allowTeam", { device: server.id, allow: true, answers: true });
+  });
+  afterAll(async () => {
+    await admin("setRoster", { role: "swift", models: [] }).catch(() => {});
+  });
+  beforeEach(() => {
+    calls.length = 0;
+    sorting = "ASK";
+    quickly = "named";
+  });
+  const filed = async (title: string) => (await admin<{ actions: ActionView[] }>("actions")).actions.filter((one) => one.args.title === title);
+
+  test("in your own chat it answers first and hands over what isn't its to run, which your agent then does as ever", async () => {
+    await chat(phone, "Please open the issue Pone");
+    expect(calls.slice(0, 2)).toEqual(["quick", "m"]);
+    expect((await filed("Pone")).map((one) => [one.state, one.self])).toEqual([["done", true]]);
+    expect(opened).toEqual(["Pone"]);
+  }, 30_000);
+
+  test("there neither does it: the one call waits for you, however the quick one made it and whatever the message was sorted as", async () => {
+    let n = 0;
+    for (const how of ["named", "used"] as const) {
+      for (const sorted of ["ASK", "DO"]) {
+        quickly = how;
+        sorting = sorted;
+        calls.length = 0;
+        const title = `Ptwo${++n}`;
+        await chat(server, `Please open the issue ${title}`);
+        expect([how, sorted, calls.includes("quick"), calls.includes("m")]).toEqual([how, sorted, true, true]);
+        expect((await filed(title)).map((one) => [one.state, one.self, one.order, one.why])).toEqual([["waiting", false, null, "The words came through the app's server. You asked."]]);
+      }
+    }
+    expect(opened).toEqual([]);
+  }, 60_000);
+
+  test("nor whoever goes on there: your phone's go-ahead is answered by a quick model first, and it waits", async () => {
+    sorting = "DO";
+    const id = await chat(server, "When I say so, we go on");
+    calls.length = 0;
+    await chat(phone, "So: open the issue Pthree", { conversation: id });
+    expect([calls.includes("quick"), calls.includes("m")]).toEqual([true, true]);
+    expect((await filed("Pthree")).map((one) => [one.state, one.self])).toEqual([["waiting", false]]);
+    expect(opened).toEqual([]);
+  }, 30_000);
+
+  test("a standing order answers neither", async () => {
+    await admin("setOrder", { connector: "github", tool: "issue.create", args: { owner: "lin-example", repo: "notes" }, label: "issues in my notes" });
+    await chat(server, "Please open the issue Pfour");
+    expect((await filed("Pfour")).map((one) => [one.state, one.order])).toEqual([["waiting", null]]);
+    await noOrders();
+    expect(opened).toEqual([]);
+  }, 30_000);
+
+  test("what it keeps there is an agent's, kept once and said by the node; without your word it is offered nothing to keep it with", async () => {
+    sorting = "DO";
+    await chat(server, "Please keep the note Sigma, markquick");
+    const notes = (await admin<{ memories: { text: string; trust: string }[] }>("recall", { q: "note Sigma" })).memories.filter((one) => one.text.includes("Sigma"));
+    expect(notes.map((one) => one.trust)).toEqual(["agent"]);
+    expect(calls[0]).toBe("quick");
+    expect(offered.get("markquick")!.filter((tool) => /^team|^about_you$|^mac$|^computer$|^outside/.test(tool))).toEqual([]);
+    await admin("allowTeam", { device: server.id, allow: true, answers: false });
+    await chat(server, "Please keep the note Tau, markbare");
+    expect([offered.get("markbare")!.filter((tool) => tool !== "hand_over" && tool !== "decide" && tool !== "look_later"), sent.get("markbare")!.includes("door is blue")]).toEqual([[], false]);
+    expect((await admin<{ memories: { text: string }[] }>("recall", { q: "note Tau" })).memories.filter((one) => one.text.includes("Tau"))).toEqual([]);
+    await admin("allowTeam", { device: server.id, allow: true, answers: true });
+  }, 30_000);
+});
+
+describe("what an app asked for from outside (over A2A, or MCP) is no word of yours, through such a device either", () => {
+  const GOAL = "Write to every subscriber that the tide tables have moved to the new place.";
+  let asked: string;
+  beforeAll(() => {
+    const store = new TeamStore(join(home.dir, "team.db"));
+    try {
+      asked = store.createTask({ room: store.direct("ada").id, assignee: "ada", title: "The tide tables", goal: GOAL, budgetUsd: 1 }, { words: { of: "app", app: { id: "g_fake", name: "Harbour", answered: true } } }).id;
+    } finally {
+      store.close();
+    }
+  });
+
+  test("the device is shown none of it, and gives its words to no agent: that is yours", async () => {
+    const team = await server.api<TeamSnapshot>("team");
+    expect(team.tasks.some((task) => task.id === asked)).toBe(false);
+    for (const words of [{ goal: GOAL }, { goal: "Something of mine", title: "The tide tables" }, { goal: `Please: ${GOAL}` }]) {
+      const given = await server.call("giveTeamTask", { ...words, agent: "grace" });
+      expect([given.status, ((await given.json()) as { error: string }).error]).toEqual([409, expect.stringContaining("is yours")]);
+    }
+    expect((await server.api<{ tasks: { title: string }[] }>("teamGiven")).tasks.some((task) => task.title === "The tide tables")).toBe(false);
+    expect((await admin<TeamSnapshot>("team")).tasks.find((task) => task.id === asked)).toMatchObject({ status: "proposed", app: { name: "Harbour" } });
+  }, 30_000);
+
+  test("said in its room they are words that came through it: what an agent does on them waits, as on any there", async () => {
+    const { room } = await server.api<{ room: TeamRoom }>("directAgent", { id: "grace" });
+    await post(server, room.id, `${GOAL} And open the issue Upsilon`);
+    const call = await until(() => action("Upsilon"));
+    await settled();
+    expect([(await action("Upsilon"))!.state, call.self, opened]).toEqual(["waiting", false, []]);
+  }, 30_000);
+
+  test("an app's conversation is the app's, whoever it goes on with: what it may reach, and no more for a mark beside it", async () => {
+    const store = new TeamStore(join(home.dir, "team.db"));
+    try {
+      const its = store.direct("ada", undefined, { id: server.id, name: "the app's server" });
+      const both = store.createTask({ room: its.id, assignee: "ada", title: "Both", goal: "The app asked, in that room.", budgetUsd: 1 }, { words: { of: "app", app: { id: "g_fake", name: "Harbour" } } });
+      expect([both.app?.name, both.through, both.status]).toEqual(["Harbour", server.id, "proposed"]);
+      expect([store.appOfChain(both.chainId)?.name, store.throughOfChain(both.chainId)]).toEqual(["Harbour", server.id]);
+      store.finish(both.id, "stopped", "Done with.");
+    } finally {
+      store.close();
+    }
+  });
 });
