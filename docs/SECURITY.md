@@ -1004,13 +1004,13 @@ test; 182 of them (connected apps' own that hold A2A's asks among them) were tak
 - **What it is told of yours** (the final review's M1). A task whose answer goes back to an app is told what is listed and
   nothing else: who its agent is, its job (the instructions you, or whoever made it, wrote), what the app asked, its own
   workspace, gates and steps, its reviewer's notes, and your steers. Its runtime builds that list apart
-  (`answeredTold`, team-runtime.ts), which is given no way to the mind: no memory, no notes of its agent's, no skill, no
-  other work's result, no archive, no word of another agent's or of the primary's. Your tripwires hold it and your checks
+  (`answeredTold`, team-runtime.ts), and a test holds what its run asks the node for to a list that was read: no memory, no
+  notes of its agent's, no skill, no other work's result, no archive, no word of another agent's or of the primary's. Your tripwires hold it and your checks
   run, and neither's name, words or output is told (`rulesUnsaid`, run.ts). It has no tool but its VM's. In its agent's
   repository it starts only from that as it is now, never from a clone other work left. Tested with a fact planted in each:
   in its plan, its work with a shell and with tools, its gates, its steers, its review and what that sends back, its audit,
-  the planner's models taking it, and its repository; and over a real node, with your memory, notes and skills, against the
-  same words given by you. It isn't handed to another node, and has no agent of its own to pass work to (by construction:
+  the planner's models taking it, and its repository; and over a real node, with your memory, notes, skills and archive, its agent's earlier work and its workspace, against
+  the same words given by you (which are given all but the archive, as no task is). It isn't handed to another node, and has no agent of its own to pass work to (by construction:
   nothing in its run can). The consent page, the Agents page and the CLI say what it sees.
 - **Data leaving.** You are told that what an agent says goes back, where you allow the app and beside each answer to it, and
   so is the agent, outside the marks (tested); an app over MCP reads how its task ended and no more. What goes back is whether it was proven (counts and a verdict), never its cost (tested; L2 of the final review), and of work that was proven

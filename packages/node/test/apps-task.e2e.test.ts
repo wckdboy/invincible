@@ -22,8 +22,11 @@ import { freePort } from "./ports.ts";
 setDefaultTimeout(60_000);
 
 const docker = fakeDocker({ engine: "27.3.1" });
-docker.onExec = (_container, command) => {
+/** A VM whose every command prints what is planted there, in its workspace: her own, once a test says so. */
+let workspace: string | null = null;
+docker.onExec = (container, command) => {
   const text = command.join("\n");
+  if (container === workspace) return { code: 0, stdout: "PLANTEDworkspace: gannet's owner prefers tabs." };
   const words = [...text.matchAll(/ '([^']*)'/g)].map((m) => m[1]!);
   if (text.includes("not a store for its gates")) return { code: 0, stdout: words.at(-1) || "c".repeat(40) };
   if (text.includes("not a copy for its gates")) return { code: 0, stdout: `1 1 ${words.at(-3)}` };
@@ -155,10 +158,13 @@ test("a task whose answer goes back to the app is given no memory, note, skill, 
   await api("remember", { text: mine.memory });
   await api("teamMemory", { id: "ada", text: mine.notes });
   await api("writeSkill", { doc: { title: "Run the ferry timetable importer gannet", when: "PLANTEDskill: running the ferry timetable's importer gannet.", steps: [mine.skill] } });
+  await api("noteIdea", { title: "PLANTEDarchive: the ferry timetable's importer gannet", text: "PLANTEDarchive: rewrite the ferry timetable importer gannet." });
+  expect((await api<{ hits: unknown[] }>("archiveSearch", { q: "ferry timetable importer gannet" })).hits.length).toBeGreaterThan(0);
   // (What an agent kept before: its work, done, with what it said.)
   const { task: before } = await api<{ task: TeamTask }>("createTeamTask", { room: (await api<TeamSnapshot>("team")).rooms.find((room) => room.direct && room.members.includes("ada"))!.id, assignee: "ada", title: "PLANTEDbefore", goal: "TASK_BEFORE: write the ferry timetable importer gannet.", budgetUsd: 2 });
   await ended(before.id);
   asked.length = 0;
+  workspace = `invincible-sbx-${(await api<TeamSnapshot>("team")).agents.find((one) => one.id === "ada")!.workspace!.id}`;
   const goal = "TASK_FERRY: run the ferry timetable's importer gannet.";
   await api("exposeToA2a", { agent: "ada", on: true });
   await api("setA2aServing", { on: true });
@@ -174,12 +180,15 @@ test("a task whose answer goes back to the app is given no memory, note, skill, 
   asked.length = 0;
   const { task: yours } = await api<{ task: TeamTask }>("createTeamTask", { room: before.room, assignee: "ada", title: "Yours", goal, dependsOn: [before.id], budgetUsd: 2 });
   await ended(yours.id);
-  expect([...new Set(asked.flatMap((body) => body.match(/PLANTED[a-z]+/g) ?? []))].sort()).toEqual(["PLANTEDbefore", "PLANTEDmemory", "PLANTEDnotes", "PLANTEDskill"]);
+  expect([...new Set(asked.flatMap((body) => body.match(/PLANTED[a-z]+/g) ?? []))].sort()).toEqual(["PLANTEDbefore", "PLANTEDmemory", "PLANTEDnotes", "PLANTEDskill", "PLANTEDworkspace"]);
+  workspace = null;
 });
 
 // The final review of A2A's server, M2: resumed, an answered task spent its budget anew, and the app's day never heard of it.
 test("each run of an app's answered task after its first is charged to the app's day, and to nobody else's", async () => {
   const committed = async () => (await api<{ grants: { id: string; committedUsd: number }[] }>("apps")).grants.find((grant) => grant.id === GRANT.id)!.committedUsd;
+  await api("exposeToA2a", { agent: "ada", on: true });
+  await api("setA2aServing", { on: true });
   const team = new TeamStore(join(home.dir, "team.db"));
   const room = team.direct("ada").id;
   const ask = (answered: boolean) => team.createTask({ room, assignee: "ada", title: "Fails", goal: "TASK_FAILS: write the file.", budgetUsd: 2 }, { words: { of: "app", app: { ...GRANT, ...(answered ? { answered: true as const } : {}) } } });
