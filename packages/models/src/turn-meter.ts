@@ -7,7 +7,7 @@ import type { ToolSpec } from "./adapters.ts";
  * of what a model is given, never the text.
  */
 
-/** A tool's name as it is kept: one the model was offered, or that it was none of them (its own words are never kept). */
+/** A tool's name as it is kept: one of this node's own, or that it was none of them (a model's own words are never kept). */
 const NOT_OFFERED = "not_offered";
 const KEPT_CALLS = 64;
 const KEPT_TOOLS = 256;
@@ -93,11 +93,11 @@ export class TurnMeter {
     };
   }
 
-  /** A tool begins: what it returns is told how it ended. */
-  tool(name: string, offered: readonly ToolSpec[]): (ok: boolean, chars: number) => void {
+  /** A tool begins (`known`: one of this node's own tools, whose name may be kept): what it returns is told how it ended. */
+  tool(name: string, known: boolean): (ok: boolean, chars: number) => void {
     const at = this.ms();
     const call = Math.max(0, this.calls.length - 1);
-    const named = offered.some((s) => s.name === name) && /^[a-z][a-z0-9_]{0,63}$/.test(name) ? name : NOT_OFFERED;
+    const named = known && /^[a-z][a-z0-9_]{0,63}$/.test(name) ? name : NOT_OFFERED;
     return (ok, chars) => {
       if (this.tools.length < KEPT_TOOLS) this.tools.push({ name: named, call, at, ms: this.ms() - at, ok, chars });
     };

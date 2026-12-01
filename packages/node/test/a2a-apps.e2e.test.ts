@@ -17,6 +17,7 @@ import { TeamService } from "../src/team.ts";
 import { TeamStore } from "../src/team-store.ts";
 import { startWorld } from "./a2a-world.ts";
 import { fakeDocker } from "./fake-docker.ts";
+import { offeredIn } from "./offered.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -79,7 +80,7 @@ async function primary(tool: string, input: object): Promise<{ offered: boolean;
   const events = (await response.text()).split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)) as ChatStreamEvent);
   const result = events.flatMap((e) => (e.type === "tool_result" && e.name === tool ? [e.ok] : []))[0] ?? null;
   const told = asked.flatMap((body) => body.messages).findLast((m) => m.role === "tool" && m.tool_call_id === `call_${tool}`)?.content;
-  return { offered: asked[0]?.tools?.some((t) => t.function.name === tool) === true, ok: result, told: JSON.stringify(told ?? "") };
+  return { offered: offeredIn(asked[0]).includes(tool), ok: result, told: JSON.stringify(told ?? "") };
 }
 
 /** An app's authorization, up to your consent: the request your browser is sent with, or the page it got. */

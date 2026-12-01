@@ -179,7 +179,7 @@ test("a turn told of more calls and tools than it keeps still ends, with those i
   const meter = new TurnMeter("asked", "planner", clock, 1);
   const chars = { system: 1, tools: 1, memory: 1, context: 1, history: 1, turn: 1 };
   for (let i = 0; i < 100; i++) meter.call("m/one", chars).ended("words", null);
-  for (let i = 0; i < 300; i++) meter.tool("recall", tools.specs)(true, 1);
+  for (let i = 0; i < 300; i++) meter.tool("recall", true)(true, 1);
   const feel = meter.done("done");
   expect([feel.calls.length, feel.tools.length]).toEqual([64, 256]);
 });

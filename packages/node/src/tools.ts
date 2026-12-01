@@ -1,4 +1,4 @@
-import type { ChatTools, ToolCall, ToolImage } from "@invincible/models";
+import { type ChatTools, type ToolCall, toolChars, type ToolImage } from "@invincible/models";
 import {
   compactValue,
   describeWake,
@@ -1355,6 +1355,18 @@ export const schemaOf = (t: PrimaryTool): Record<string, unknown> => {
 
 const CHAT_RESULT_MAX = 30_000;
 
+/**
+ * The tools that go whole with every call of a chat: what an ordinary question looks at, and what it keeps. The rest (a
+ * tenth of what the owner's chats called, and nine tenths of what their schemas came to, 1 December 2026) are named by
+ * find_tool, read through it when wanted, and called through use_tool: so a call's beginning is small, and the same text
+ * whatever a chat comes to use (a provider's cache keeps it).
+ */
+export const FEW: ReadonlySet<string> = new Set(["recall", "web_search", "remember", "connectors", "connector_call", "notices", "team", "archive_search", "archive_read"]);
+/** Tools that come to no more than this, in characters, go whole: there is nothing to keep back. */
+const FEW_OVER = 12_000;
+/** How many tools one find_tool reads. */
+const FIND_MOST = 6;
+
 /** Why a tool is refused once the user's private data is in the answer, in words for the model. */
 const REFUSED: Record<"egress" | "record", string> = {
   egress: "this tool can carry data out of Invincible (the web, services, sandboxes, another model)",
@@ -1368,26 +1380,79 @@ const REFUSED: Record<"egress" | "record", string> = {
  * Invincible, or write it into the shared memory, runs for the rest of it. Mail's own tools
  * aside: a reply drafted from it stays in that mailbox, and sending one still asks.
  */
-export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: unknown) => string, opts: { tag?: string; held?: LookHeld | null; calls?: TurnToolCalls } = {}): ChatTools {
+export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: unknown) => string, opts: { tag?: string; held?: LookHeld | null; few?: boolean; calls?: TurnToolCalls } = {}): ChatTools {
   const byName = new Map(tools.map((t) => [t.name, t]));
+  const whole = tools.map((t) => ({
+    name: t.name,
+    description: t.flow === "egress" || t.flow === "record" ? `${t.description} Refused once what a private connector of the user's holds is in the answer (their mail or Drive: that connector's own tools aside).` : t.description,
+    inputSchema: schemaOf(t),
+  }));
+  // A chat's: a few go whole, the rest are found (FEW).
+  const kept = opts.few && toolChars(whole) > FEW_OVER ? tools.filter((t) => !FEW.has(t.name)) : [];
+  const specs = !kept.length
+    ? whole
+    : [
+        ...whole.filter((s) => FEW.has(s.name)),
+        {
+          name: "find_tool",
+          description: `Read others of your tools before you call them: what each does, whole, and the arguments it takes. Then call it with use_tool. They are yours as much as the ones you see here; name the ones you want:\n${kept.map((t) => `- ${t.name}: ${t.title}`).join("\n")}`,
+          inputSchema: { type: "object", properties: { names: { type: "array", minItems: 1, maxItems: FIND_MOST, items: { type: "string" }, description: "Their names, from the list" } }, required: ["names"], additionalProperties: false },
+        },
+        {
+          name: "use_tool",
+          description: "Call one of the tools find_tool lists, by its name, with the arguments find_tool says it takes (read it first).",
+          inputSchema: { type: "object", properties: { name: { type: "string", description: "The tool's name" }, input: { type: "object", description: "Its arguments" } }, required: ["name"], additionalProperties: false },
+        },
+      ];
+  /** The call a use_tool stands for: that tool's own, with its input. (One that names no tool is named as no tool is.) */
+  const resolve = (call: ToolCall): ToolCall => {
+    if (!kept.length || call.name !== "use_tool") return call;
+    const asked = call.input && typeof call.input === "object" ? (call.input as { name?: unknown; input?: unknown }) : {};
+    let input = asked.input ?? {};
+    if (typeof input === "string") {
+      try {
+        input = JSON.parse(input);
+      } catch {
+        /* said as invalid where it is run */
+      }
+    }
+    return { id: call.id, name: typeof asked.name === "string" && byName.has(asked.name) ? asked.name : "", input };
+  };
+  /** The tools find_tool reads: each whole, as the model would have been given it. */
+  const found = (input: unknown): { content: string; isError?: boolean; summary: string } => {
+    const parsed = z.object({ names: z.array(z.string().max(64)).min(1).max(FIND_MOST) }).safeParse(input ?? {});
+    if (!parsed.success) return { content: `Invalid input: names: one to ${FIND_MOST} of your tools' names`, isError: true, summary: "invalid input" };
+    const names = [...new Set(parsed.data.names)];
+    const read = names.flatMap((name) => whole.filter((s) => s.name === name));
+    const none = names.filter((name) => !byName.has(name)).map((name) => `There's no tool named ${name} here.`);
+    if (!read.length) return { content: none.join("\n"), isError: true, summary: "no such tool" };
+    return { content: [...read.map((s) => `${s.name}: ${s.description}\nIts arguments (JSON Schema): ${JSON.stringify(s.inputSchema)}`), ...none].join("\n\n"), summary: read.map((s) => s.name).join(", ") };
+  };
   // (A look of its coming back starts holding what the answer that set it held.)
   let held: LookHeld | null = opts.held ?? null;
   return {
-    specs: tools.map((t) => ({
-      name: t.name,
-      description: t.flow === "egress" || t.flow === "record" ? `${t.description} Refused once what a private connector of the user's holds is in the answer (their mail or Drive: that connector's own tools aside).` : t.description,
-      inputSchema: schemaOf(t),
-    })),
-    describe: (call: ToolCall) => {
+    specs,
+    ...(kept.length ? { resolve } : {}),
+    describe: (asked: ToolCall) => {
+      const call = resolve(asked);
+      if (kept.length && call.name === "find_tool") {
+        const names = (call.input as { names?: unknown } | null)?.names;
+        return { title: "Look at its own tools", input: Array.isArray(names) ? names.filter((n) => typeof n === "string").join(", ").slice(0, 160) : "" };
+      }
       const t = byName.get(call.name);
       const input = call.input && typeof call.input === "object" ? JSON.stringify(call.input) : String(call.input ?? "");
       return { title: t?.title ?? call.name, input: input === "{}" ? "" : input.length > 160 ? `${input.slice(0, 159)}…` : input };
     },
     // What it may run again if another model takes the answer over: only what's declared to change nothing.
-    readOnly: (call: ToolCall) => byName.get(call.name)?.annotations?.readOnlyHint === true,
-    async run(call) {
+    readOnly: (asked: ToolCall) => {
+      const call = resolve(asked);
+      return (kept.length > 0 && call.name === "find_tool") || byName.get(call.name)?.annotations?.readOnlyHint === true;
+    },
+    async run(asked) {
+      const call = resolve(asked);
+      if (kept.length && call.name === "find_tool") return found(call.input);
       const t = byName.get(call.name);
-      if (!t) return { content: `There's no tool named ${call.name} here.`, isError: true, summary: "no such tool" };
+      if (!t) return { content: call.name ? `There's no tool named ${call.name} here.` : "There's no tool of that name here: find_tool lists them.", isError: true, summary: "no such tool" };
       const into = (t.name === "connector_call" || t.name === "connector_tool") && call.input && typeof call.input === "object" ? (call.input as { connector?: unknown }).connector : undefined;
       if ((t.flow === "egress" || t.flow === "record") && held && !(held.what === "connector" && into === held.id)) {
         return held.what === "private"

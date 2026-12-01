@@ -7,6 +7,7 @@ import { foundFleet, LedgerStore } from "@invincible/ledger";
 import { startDaemon, type Daemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import type { Capabilities } from "../src/capabilities.ts";
+import { offeredIn } from "./offered.ts";
 import { freePort } from "./ports.ts";
 
 const root = mkdtempSync(join(tmpdir(), "invincible-team-e2e-"));
@@ -56,7 +57,7 @@ test("real API: agents converse autonomously under a shared bound and write to t
   expect(prompts.some((p) => JSON.stringify(p).includes("one of the owner's agents, with a lasting job of your own. The primary leads the work for the owner"))).toBe(true);
   expect(prompts.some((p) => JSON.stringify(p).includes("None of you is beneath another: the one best suited to a task takes it, and evidence decides"))).toBe(true);
   expect(prompts.some((p) => /hivemind|sub-agent of you|parts of you/i.test(JSON.stringify(p)))).toBe(false);
-  expect(prompts.flatMap((p) => p.tools ?? []).map((t: any) => t.function?.name)).not.toContain("bank_accounts");
+  expect(prompts.flatMap((p) => offeredIn(p))).not.toContain("bank_accounts");
 }, 10000);
 
 test("real API: your word to a room that names no agent is your agent's, and it answers it there as itself, with its own tools", async () => {
@@ -71,7 +72,7 @@ test("real API: your word to a room that names no agent is your agent's, and it 
   const asked = prompts.slice(before);
   expect(JSON.stringify(asked)).toContain("where you lead the agents for the owner");
   expect(JSON.stringify(asked)).toContain(JSON.stringify("The owner's message you answer:\nWhere does the project stand?").slice(1, -1));
-  expect(asked.flatMap((p) => p.tools ?? []).map((t: any) => t.function?.name)).toContain("team_message");
+  expect(asked.flatMap((p) => offeredIn(p))).toContain("team_message");
 }, 10000);
 
 test("team owner routes reject external arms, spoofed speakers and fake VM availability", async () => {

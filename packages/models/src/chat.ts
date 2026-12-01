@@ -174,6 +174,11 @@ export interface ChatTools {
    * it again). Absent, or false: it may change something, and is never run twice for one answer.
    */
   readOnly?(call: ToolCall): boolean;
+  /**
+   * The call this one stands for, where a tool calls another (use_tool): what is shown, counted and run is that tool's own
+   * call. Its provider is given its own back, as it made it. Absent: every call stands for itself.
+   */
+  resolve?(call: ToolCall): ToolCall;
 }
 
 /** What a context holds by part, with the messages before this one beside the history it already counts. */
@@ -526,10 +531,11 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
         if (round > MAX_TOOL_ROUNDS) throw new Error(`stopped after ${MAX_TOOL_ROUNDS} rounds of tools without an answer`);
         emitted = true;
         const outcomes = [];
-        for (const call of calls) {
+        for (const made of calls) {
+          const call = tools!.resolve?.(made) ?? made;
           const { title, input } = tools!.describe(call);
           yield { type: "tool", id: call.id, name: call.name, title, input };
-          const ran = req.meter?.tool(call.name, offered);
+          const ran = req.meter?.tool(call.name, made !== call || offered.some((s) => s.name === call.name));
           exchange += call.name.length + JSON.stringify(call.input ?? null).length;
           // A tool that is running always finishes and reports. One that hasn't started when a message
           // arrives isn't run: every call still gets its outcome, and this one's says why.

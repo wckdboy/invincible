@@ -15,6 +15,7 @@ import { type HelperRun, MacScreen, type ShellRun } from "../src/mac-screen.ts";
 import { chatTools, type PrimaryTool, TOOLS, toolsFor } from "../src/tools.ts";
 import { TeamStore } from "../src/team-store.ts";
 import { startWorld } from "./a2a-world.ts";
+import { offeredIn } from "./offered.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -112,7 +113,7 @@ async function ask(content: string, token = home.adminToken()): Promise<ChatStre
   expect(response.status).toBe(200);
   return (await response.text()).split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)) as ChatStreamEvent);
 }
-const offered = () => ((his[0]?.tools ?? []) as { function: { name: string } }[]).map((t) => t.function.name);
+const offered = () => offeredIn(his[0]);
 const results = (events: ChatStreamEvent[]) => events.flatMap((e) => (e.type === "tool_result" ? [{ name: e.name, ok: e.ok, summary: e.summary }] : []));
 /** What a tool told it, whole (the stream carries only a line of it). */
 const told = (name: string): string => String(his.flatMap((body) => body.messages as any[]).findLast((m) => m.role === "tool" && m.tool_call_id === `call_${name}`)?.content ?? "");
@@ -158,6 +159,7 @@ afterAll(async () => { await daemon?.stop(); model.stop(true); rmSync(root, { re
 test("asked in your conversation, it looks among the agents, makes the agent that's missing and briefs it; it answers where you can read it", async () => {
   script = [
     callTool("team", {}),
+    callTool("find_tool", { names: ["team_recruit"] }),
     callTool("team_recruit", { id: "scout", name: "Scout", job: "Watch the dependency updates and report what changed.", role: "planner" }),
     callTool("team_message", { to: "scout", text: "Start with this week's lockfile changes." }),
     say("I made Scout to watch the dependencies and asked for this week's changes."),
@@ -165,14 +167,15 @@ test("asked in your conversation, it looks among the agents, makes the agent tha
   const events = await ask("Get someone to keep an eye on our dependency updates.");
   // (All of its own but a look later, which comes back only in a kept chat: this one is kept nowhere.)
   expect(offered().filter((name) => OWN.includes(name)).sort()).toEqual(OWN.filter((name) => name !== "look_later"));
-  expect(results(events).map((r) => [r.name, r.ok])).toEqual([["team", true], ["team_recruit", true], ["team_message", true]]);
+  expect(results(events).map((r) => [r.name, r.ok])).toEqual([["team", true], ["find_tool", true], ["team_recruit", true], ["team_message", true]]);
   // What it was told: who exists (yours), how many it may make, and that nothing happens until it writes to the one it made.
   expect(told("team").split("\n")[0]).toBe(`1 agent and 0 rooms; you may make ${TEAM_LIMITS.recruitsPerDay} more now (${TEAM_LIMITS.recruitsPerDay} left of today's allowance, room for ${TEAM_LIMITS.agents - 1} on this node).`);
   expect(overview().workers).toEqual([{ id: "ada", name: "Ada", role: "engineer", harness: "native", job: "Implement small, verified changes.", madeBy: "owner", state: "ready", turnsToday: 0, dailyTurns: 40, repository: null, workspace: false }]);
   expect(told("team_recruit")).toContain("Made Scout (scout): planner, 40 turns a day");
   // A repository is cloned with your own GitHub access, and a harness is yours to install: neither is its to give.
-  const recruit = (his[0].tools as { function: { name: string; parameters: { properties: object } } }[]).find((tool) => tool.function.name === "team_recruit")!;
-  expect(Object.keys(recruit.function.parameters.properties).sort()).toEqual(["id", "job", "name", "role"]);
+  // (Its arguments as find_tool says them.)
+  const recruit = JSON.parse(/Its arguments \(JSON Schema\): (.*)$/m.exec(told("find_tool"))![1]!) as { properties: object };
+  expect(Object.keys(recruit.properties).sort()).toEqual(["id", "job", "name", "role"]);
   const state = await settled();
   const scout = state.agents.find((t) => t.id === "scout")!;
   expect(scout).toMatchObject({ name: "Scout", role: "planner", harness: "native", repository: null, enabled: true, dailyTurns: 40, instructions: "Watch the dependency updates and report what changed.", createdBy: "primary", instructionsBy: "primary", workspace: null });

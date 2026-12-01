@@ -10,6 +10,7 @@ import { Home } from "../src/home.ts";
 import { lookTime } from "../src/looks.ts";
 import { chatTools, type PrimaryTool, type ToolApi, TOOLS, toolsFor } from "../src/tools.ts";
 import { z } from "zod";
+import { offeredIn } from "./offered.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -87,7 +88,7 @@ async function ask(token: string, content: string, extra: object = {}): Promise<
     // What each call cost is usage.test.ts's to check: these read the answer's own flow.
     .filter((e) => e.type !== "usage");
 }
-const offered = () => ((bodies[0]?.tools ?? []) as { function: { name: string } }[]).map((t) => t.function.name);
+const offered = () => offeredIn(bodies[0]);
 
 beforeAll(async () => {
   const { identity, keystore } = await home.createIdentity("file");
@@ -397,7 +398,7 @@ describe("a look of its, later", () => {
     return (events.find((e) => e.type === "conversation") as { id: string }).id;
   }
   const underway = async (id: string) => (await (await call("underway", { id }, home.adminToken())).json()) as { tasks: unknown[]; looks: { id: string; note: string; at: number; zone: string; state: string }[] };
-  const tools = () => ((bodies.at(-1)?.tools ?? []) as { function: { name: string } }[]).map((t) => t.function.name);
+  const tools = () => offeredIn(bodies.at(-1));
   const cli = async (...args: string[]) => {
     const run = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli.ts"), ...args, "--home", home.dir], { env: { ...process.env, INVINCIBLE_KEYSTORE: "file" }, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
     const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);

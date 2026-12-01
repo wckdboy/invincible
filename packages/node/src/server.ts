@@ -2363,6 +2363,7 @@ export function createApp(ctx: AppContext) {
         // One set of tools for the whole turn: what the private-data rules refuse stays refused after a steer. Each call
         // runs in its own scope (tool-calls.ts): how it's going comes into this turn, and it may be stopped alone.
         const tools = chatTools(toolsIn(agent, kept), noting(inProcess(agent, signal), waits, { conversation: kept?.id ?? null, by: byOf(p), zone }), explain, {
+          few: true,
           ...(project ? { tag: `project:${project.id}` } : {}),
           ...(opts.held ? { held: opts.held } : {}),
           calls,
