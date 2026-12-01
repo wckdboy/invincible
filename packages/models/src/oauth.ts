@@ -142,6 +142,10 @@ export async function accessToken(ctx: OAuthContext, manifest: ConnectorManifest
   if (auth?.scheme !== "oauth" || !auth.oauth) throw new OAuthError(`${manifest.label} doesn't sign in`);
   const keep = ctx.vault.has(auth.secret) ? readKeep(ctx.vault.reveal(auth.secret)) : null;
   if (!keep) throw new OAuthError(`${manifest.label} ${auth.oauth.provider === "mcp" ? "isn't signed in yet: sign in from its card in Connectors" : "needs the app you registered: its client id"}`);
+  // (An MCP server's sign-in is one address's: at another of the same server's, it is none of this one's.)
+  if (auth.oauth.provider === "mcp" && (keep.refresh || keep.access) && !(keep.resource && URL.canParse(keep.resource) && new URL(keep.resource).href === new URL(`${manifest.origin}${manifest.mcp?.path ?? ""}`).href)) {
+    throw new OAuthError(`your sign-in to ${manifest.label} was made at another address than the one it is at now: sign in again from its card in Connectors`);
+  }
   const now = (ctx.now ?? Date.now)();
   // An MCP server that gave no lasting sign-in: its access token, while it's good.
   if (auth.oauth.provider === "mcp" && !keep.refresh && keep.access) {

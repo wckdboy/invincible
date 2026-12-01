@@ -69,3 +69,24 @@ describe("a server that wants more than you allowed", () => {
     expect(readKeep(v.reveal("issues"))).toMatchObject({ scope: "issues:read", wants: "issues:read issues:write", access: TOKEN });
   });
 });
+
+describe("a sign-in made at another of a server's addresses", () => {
+  test("is never used: no token of its is sent, nor asked for, and the call is refused saying to sign in again", async () => {
+    const origin = `http://127.0.0.1:${upstream.port}`;
+    const manifest = ConnectorManifest.parse({ id: "issues", label: "Issues", origin, auth: { secret: "issues", scheme: "oauth", oauth: { provider: "mcp", scopes: [] } }, mcp: { path: "/mcp" }, tools: { list: { remote: "list", description: "List.", params: {}, class: "read", schema: "x".repeat(43) } } });
+    for (const at of [`${origin}/other`, `${origin}/mcp/more`, `${origin}/`, "https://issues.example.test/mcp", undefined]) {
+      const v = vault();
+      const asked: string[] = [];
+      v.set("issues", writeKeep({ client: "client-123", token: `${origin}/token`, ...(at ? { resource: at } : {}), issuer: origin, refresh: "FAKE-refresh" }), { origin, provider: "issues" });
+      forgetAccess("issues");
+      const counting = (async (url: string | URL | Request, init?: RequestInit) => (asked.push(String(url)), fetch(url, init))) as typeof fetch;
+      const refused = await callMcpTool({ vault: v, fetch: counting }, manifest, call("list")).catch((e: Error) => e);
+      expect([at, String((refused as Error).message), asked]).toEqual([at, "your sign-in to Issues was made at another address than the one it is at now: sign in again from its card in Connectors", []]);
+    }
+    // (The same address, however it is written.)
+    const v = vault();
+    v.set("issues", writeKeep({ client: "client-123", token: `${origin}/token`, resource: `${origin.replace("http://", "HTTP://")}/mcp`, issuer: origin, access: TOKEN }), { origin, provider: "issues" });
+    forgetAccess("issues");
+    expect(await callMcpTool({ vault: v }, manifest, call("list"))).toMatchObject({ ok: true });
+  });
+});

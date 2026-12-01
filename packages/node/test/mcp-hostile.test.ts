@@ -387,7 +387,7 @@ describe("12. what a server wants beyond your sign-in", () => {
     let n = 0;
     const origin = modern(() => new Response("no", { status: 403, headers: { "www-authenticate": `Bearer error="insufficient_scope", scope="scope-${n++}"` } }));
     const w = world(origin, { auth: { secret: "srv", scheme: "oauth", oauth: { provider: "mcp", scopes: [] } } });
-    w.vault.set("srv", writeKeep({ client: "c", access: "tok", expires: Date.now() + 3_600_000, resource: origin, token: "https://as.example.test/t" } as never), { provider: "srv", origin });
+    w.vault.set("srv", writeKeep({ client: "c", access: "tok", expires: Date.now() + 3_600_000, resource: `${origin}/mcp`, token: "https://as.example.test/t" } as never), { provider: "srv", origin });
     for (let i = 0; i < 12; i++) await w.service.call({ connector: "srv", tool: "look", args: {} }, you).catch(() => {});
     // (However often it wants something else, it is said every ten minutes at most.)
     expect(w.events("notice.raised")).toBe(1);
