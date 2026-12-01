@@ -222,6 +222,26 @@ describe("M4: what is sorted is the owner's own words, whole", () => {
   });
 });
 
+describe("7, 9: how it is sorted", () => {
+  test("a question is the one word ASK and nothing more", async () => {
+    for (const said of ["ASK", "ask.", " ASK\n", "ASK!"]) expect([said, (await go("Is it?", [say("It is.")], [], { sort: said })).out.at(-1)]).toEqual([said, "done deepseek/quick"]);
+    for (const said of ["ASK ACT", "ASK, but ACT on it", "ASKING", "TASK", "ASK the owner", ""]) expect([said, (await go("Is it?", [say("Done."), say("Done!")], [say("No.")], { sort: said })).shown]).toEqual([said, "No."]);
+  });
+
+  test("a short reply to a question asks for what it answers, whatever it says; a question back, a long reply, or one to no question is sorted", async () => {
+    const replied = (reply: string, before: string, sort = "ASK") => go(reply, [say("Sent."), say("Sent!")], [say("I'll see to it.")], { sort, request: { messages: [{ role: "user", content: "Hi" }, { role: "assistant", content: before }, { role: "user", content: reply }] } });
+    for (const reply of ["yes", "The blue one, please", "tomorrow at nine", "nej tak", "👍"]) {
+      const { sorted, shown } = await replied(reply, "I can send it to Anna. **Shall I?**");
+      expect([reply, sorted, shown]).toEqual([reply, [], "I'll see to it."]);
+    }
+    expect((await replied("Which Anna do you mean?", "Shall I send it?")).sorted).toHaveLength(1);
+    expect((await replied("yes", "It was sent at nine.")).sorted).toHaveLength(1);
+    expect((await replied(`${"Well, it depends on what you found. ".repeat(6)}Tell me more.`, "Shall I send it?")).sorted).toHaveLength(1);
+    // The first words of a chat answer nothing.
+    expect((await go("yes", [say("Yes?")], [], { sort: "ASK" })).sorted).toHaveLength(1);
+  });
+});
+
 describe("M5: whose words go to a quick model", () => {
   /** Where the words of one answer went, by provider and model, in order. */
   async function went(o: { planner: string[]; swift?: string[]; chat?: string[]; local?: string[]; request?: Partial<ChatRequest> }): Promise<string[]> {

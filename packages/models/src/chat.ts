@@ -1,4 +1,4 @@
-import { canonical, type ChatMessage, type ChatStreamEvent, handoffPrices, type Json, type Price, priceFor, type Prices, pricesOf, randomId, redact, type Usage } from "@invincible/core";
+import { canonical, type ChatMessage, type ChatStreamEvent, endsWithQuestion, handoffPrices, type Json, type Price, priceFor, type Prices, pricesOf, randomId, redact, type Usage } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import { type Conversation, type ModelMessage, RefusalError, refusalWords, type ToolCall, type ToolImage, type ToolOutcome, type ToolSpec, ToolsUnsupportedError, type TurnEnd } from "./adapters.ts";
 import { conversationFor } from "./responses.ts";
@@ -288,6 +288,8 @@ const saidWith = (call: ToolCall): string => {
 export const MAX_FRONT_ROUNDS = 4;
 /** How long a quick model may send nothing before the strong one is asked instead. */
 const FRONT_QUIET_MS = 6_000;
+/** The longest reply to a question that counts as an answer to it (asksForDoing). */
+const REPLY_CHARS = 100;
 /** How long what a message asks for may take to be sorted, before it counts as asking for something done. */
 const SORT_MS = 3_000;
 /** The longest message that is sorted: a longer one counts as asking for something done (it is never sorted in part). */
@@ -299,8 +301,10 @@ const SORT_CHARS = 2_000;
  * strangers wrote (a file attached, what was said before, what is recalled) never says what the owner asked. It never
  * fails: whatever goes wrong, the words may ask for something done.
  */
-async function asksForDoing(words: string, start: (system: string, messages: ModelMessage[], signal: AbortSignal) => Conversation, signal: AbortSignal | undefined, spent: (usage: Usage | null) => void): Promise<boolean> {
+async function asksForDoing(words: string, before: string, start: (system: string, messages: ModelMessage[], signal: AbortSignal) => Conversation, signal: AbortSignal | undefined, spent: (usage: Usage | null) => void): Promise<boolean> {
   if (!words.trim() || words.length > SORT_CHARS) return true;
+  // A short reply to a question of its answers it: it asks for whatever was offered. (One that asks back is sorted.)
+  if (words.length <= REPLY_CHARS && endsWithQuestion(before) && !endsWithQuestion(words)) return true;
   let said = "";
   try {
     const conversation = start(SORT_GUIDE, [{ role: "user", content: JSON.stringify({ message: words }) }], AbortSignal.any([AbortSignal.timeout(SORT_MS), ...(signal ? [signal] : [])]));
@@ -315,7 +319,7 @@ async function asksForDoing(words: string, start: (system: string, messages: Mod
   } catch {
     /* (Its cost not counted, say: the words are sorted as they were.) */
   }
-  return !/^ask\b/i.test(said.trim());
+  return !/^ask\W*$/i.test(said.trim());
 }
 
 /** A call whose words were withheld, read to its end for what it costs. It never fails. */
@@ -585,7 +589,8 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
     if (first) quickAsked = true;
     // What the message asks for, sorted beside the answer (asksForDoing): of one that asks for something done, none of a
     // quick model's words are shown, whatever it ran. What a tool of its did, the node says, in that tool's own line.
-    const doing = first ? asksForDoing(front!.words, (guide, sorted, signal) => begin(guide, sorted, signal, undefined, "none"), req.signal, (usage) => ctx.spent?.({ role, ref, usage })) : null;
+    const said0 = levelled.at(-2);
+    const doing = first ? asksForDoing(front!.words, said0?.role === "assistant" ? said0.content : "", (guide, sorted, signal) => begin(guide, sorted, signal, undefined, "none"), req.signal, (usage) => ctx.spent?.({ role, ref, usage })) : null;
     const asksDoing = async (): Promise<boolean> => !!doing && (await (req.meter ? req.meter.waited("sort", () => doing) : doing));
     /** A quick model whose words were withheld is asked once more, a call required of it (Conversation.turn's `must`). */
     let must: "now" | "asked" | null = null;
