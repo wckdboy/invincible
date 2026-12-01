@@ -75,18 +75,22 @@ function keys(text: string): SecretFinding[] {
 const OVERLAP = 128;
 
 /**
- * The same in a text with marks, each up to the last of its characters. One may begin inside the one before: what that went
- * on over a mark into, or took the first characters of, as it begins at a mark, is a key of its own (`tp-…`, a mark, `tp-…`).
+ * The same in a text with marks, each up to the last of its characters. One may begin inside the one before, past a mark in
+ * it: what that went on over the mark into is a key of its own (`tp-…`, a mark, `tp-…`).
  */
 function keysThroughMarks(text: string): SecretFinding[] {
   const found: SecretFinding[] = [];
   for (const [kind, pattern] of THROUGH_MARKS) {
+    const mark = ahead(text, MARK);
     let reached = 0;
+    let past = 0;
     pattern.lastIndex = 0;
     for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
       const end = pattern.lastIndex;
-      if (end > reached) found.push({ kind, index: match.index, length: match[0].length - (match[0].endsWith(MARK) ? 1 : 0) });
-      reached = Math.max(reached, end);
+      if (end > reached && (match.index >= reached || match.index > past)) {
+        found.push({ kind, index: match.index, length: match[0].length - (match[0].endsWith(MARK) ? 1 : 0) });
+        [reached, past] = [end, mark(match.index)];
+      }
       pattern.lastIndex = Math.max(match.index + 1, end - OVERLAP);
     }
   }

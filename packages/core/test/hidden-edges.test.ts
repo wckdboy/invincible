@@ -84,6 +84,19 @@ describe("a key with something hidden in it, beside something else that hides an
     }
   });
 
+  test("one that begins inside another is one where something hid there, and only there: elsewhere it is as in a text that hides nothing", () => {
+    const refresh = KEYS.find(([kind]) => kind === "Google OAuth refresh token")![1];
+    // (Its run takes the next one's first character, after a dash of its own.)
+    const glued = `${refresh}-${refresh}`;
+    const plain = findSecrets(glued);
+    expect(plain).toHaveLength(1);
+    for (const text of [`${glued} \u200b`, `\u200b ${glued}`, `\r${glued}`]) expect([text, findSecrets(text).map((f) => [f.kind, f.length])]).toEqual([text, plain.map((f) => [f.kind, f.length])]);
+    expect(findSecrets(`${refresh}-\u200b${refresh}`)).toHaveLength(2);
+    // Between what hid and it, words of its own: the part after what hid holds it, whatever the one before goes on to.
+    const spelled = `${refresh.slice(0, 9)}\u200b${refresh.slice(9)}`;
+    expect(findSecrets(`${refresh}\u200bwords-${spelled}`).map((f) => f.index)).toEqual([0, refresh.length + "\u200bwords-".length]);
+  });
+
   test("one is found once, as long as it goes: not again from a place inside it where something hid", () => {
     const key = ["sk", "FAKE".repeat(8)].join("-");
     const text = `Key\u200b${key.slice(0, 9)}\u200b${key.slice(9)}\u200b${key.slice(0, 9)}\u200b${key.slice(9)}`;
