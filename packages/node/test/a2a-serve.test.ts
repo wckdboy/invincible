@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -16,7 +16,8 @@ import { type A2AApps, type A2AAuthority, type A2AGrant, A2AServer, type A2ATeam
  */
 
 const ends: (() => void)[] = [];
-afterEach(() => {
+// (Each test has a world of its own, with its own server and database, so that one's waits can pass beside another's.)
+afterAll(() => {
   for (const end of ends.splice(0)) end();
 });
 
@@ -481,7 +482,7 @@ describe("what a caller's message becomes", () => {
 
   test("what its agent said isn't given where it looks like it holds a key, though something hides in it; that it was done, and proven, is (L7)", async () => {
     const token = `ghp_${"a1B2".repeat(9)}`;
-    for (const key of [token, `${token.slice(0, 9)}\u200b${token.slice(9)}`, [...token].join("\u{e0100}"), `${"a ".repeat(9_990)}${token}`, `password = "${"Fake".repeat(3)}-9x2!"`]) {
+    await Promise.all(([token, `${token.slice(0, 9)}\u200b${token.slice(9)}`, [...token].join("\u{e0100}"), `${"a ".repeat(9_990)}${token}`, `password = "${"Fake".repeat(3)}-9x2!"`]).map(async (key) => {
       const w = world({ fetch: (async (_: string, init: RequestInit) => (told.push(String(init.body)), new Response(null, { status: 204 }))) as unknown as typeof fetch });
       const told: string[] = [];
       const task = await w.send("good", "Fix it", { configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook" } } });
@@ -495,7 +496,7 @@ describe("what a caller's message becomes", () => {
       // (It is said in this node's log that it was, and nothing of it.)
       expect([key, w.logged.some((l) => l.includes(task.id) && l.includes("withheld")), w.logged.some((l) => l.includes("ghp_"))]).toEqual([key, true, false]);
       expect([key, w.logged.filter((l) => l.includes("withheld")).length]).toEqual([key, 1]);
-    }
+    }));
     const w = world();
     const task = await w.send("good", "Fix it");
     w.move(w.last(), { ...done, output: "Read the key from ${API_KEY}, commit 3c5ec4b1f1.\n\nReview: PASS" });
@@ -503,7 +504,7 @@ describe("what a caller's message becomes", () => {
   }, 30_000);
 
   test("what its agent said is given only while that agent is one you may offer: taken back, given a key, or in sensitive mode, no artifact of it goes, read, listed, streamed or told (M2)", async () => {
-    for (const end of ["taken back", "keys", "sensitive", "gone"] as const) {
+    await Promise.all((["taken back", "keys", "sensitive", "gone"] as const).map(async (end) => {
       const w = world({ fetch: (async (_: string, init: RequestInit) => (told.push(String(init.body)), new Response(null, { status: 204 }))) as unknown as typeof fetch });
       const told: string[] = [];
       const task = await w.send("good", "Fix it", { configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook" } } });
@@ -523,7 +524,7 @@ describe("what a caller's message becomes", () => {
       await w.server.push();
       const said = `${await all}${told.join("")}`;
       expect([end, said.includes("TASK_STATE_COMPLETED"), said.includes("ISO dates")]).toEqual([end, true, false]);
-    }
+    }));
   }, 30_000);
 
   test("isn't started for an agent you no longer offer: why not is said, and nothing of any other task's (M2)", async () => {
@@ -687,7 +688,7 @@ describe("streams", () => {
     };
   };
 
-  test("say the task as it stands, then each change, and end with it", async () => {
+  test.concurrent("say the task as it stands, then each change, and end with it", async () => {
     const w = world();
     const task = await w.send("good", "Fix it");
     const s = await reading(await w.rpc("good", "SubscribeToTask", { id: task.id }));
@@ -702,7 +703,7 @@ describe("streams", () => {
     expect(events.at(-1).statusUpdate.status.state).toBe("TASK_STATE_COMPLETED");
   }, 20_000);
 
-  test("say nothing more once the grant ended while where this node is was looked for (L4)", async () => {
+  test.concurrent("say nothing more once the grant ended while where this node is was looked for (L4)", async () => {
     let skew = 0;
     let looks = 0;
     const w = world({ now: () => Date.now() + skew, onOrigin: () => {
@@ -717,8 +718,8 @@ describe("streams", () => {
     expect([ended, looks, text.includes("TASK_STATE_COMPLETED"), text.includes("ISO dates")]).toEqual([true, 2, false, false]);
   }, 20_000);
 
-  test("end with the grant, and as the node stops serving: revoked, nothing more is said", async () => {
-    for (const end of ["revoked", "off", "apps off"] as const) {
+  test.concurrent("end with the grant, and as the node stops serving: revoked, nothing more is said", async () => {
+    await Promise.all((["revoked", "off", "apps off"] as const).map(async (end) => {
       const w = world();
       const task = await w.send("good", "Fix it");
       const s = await reading(await w.rpc("good", "SubscribeToTask", { id: task.id }));
@@ -729,7 +730,7 @@ describe("streams", () => {
       w.move(w.last(), done);
       const { ended, text } = await s.until();
       expect([end, ended, text.includes("COMPLETED")]).toEqual([end, true, false]);
-    }
+    }));
   }, 30_000);
 
   test("one there is no room for has asked for nothing, however many ask at once: its place is kept before anything is asked (S4)", async () => {
@@ -818,12 +819,17 @@ describe("push notifications", () => {
     expect(w.logged.join("\n")).toContain("10.1.2.3");
   });
 
-  test("whose host isn't looked up in time is refused, and what came with it asks for nothing", async () => {
+  // (Asked as the file begins: its five seconds pass beside the tests before it.)
+  const notLookedUp = (async () => {
     const w = world({ resolve: () => new Promise(() => {}) });
     const began = performance.now();
     const answer = (await (await w.say("good", "Fix it", { configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook" } } })).json()) as any;
-    expect([answer.error?.code, w.asked.length]).toEqual([-32602, 0]);
-    expect(performance.now() - began).toBeLessThan(SERVE_LIMITS.lookupMs + 12_000);
+    return { code: answer.error?.code, asked: w.asked.length, ms: performance.now() - began };
+  })();
+  test("whose host isn't looked up in time is refused, and what came with it asks for nothing", async () => {
+    const { code, asked, ms } = await notLookedUp;
+    expect([code, asked]).toEqual([-32602, 0]);
+    expect(ms).toBeLessThan(SERVE_LIMITS.lookupMs + 12_000);
   }, 20_000);
 
   test("a task that moved is told where it asked, with its own credentials, at the address that was checked; its credentials are never said back", async () => {
