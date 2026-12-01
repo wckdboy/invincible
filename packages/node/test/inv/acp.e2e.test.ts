@@ -182,3 +182,35 @@ test("what it asks is shown whole and waits in Needs you: nothing is asked of th
   expect((await api<{ actions: { id: string; state: string }[] }>("actions")).actions.find((one) => one.id === id)!.state).toBe("waiting");
   expect(posts).toHaveLength(0);
 }, 60_000);
+
+test("an agent of yours answers a thread of its own: the one conversation you have with it, taken up again after the app has", async () => {
+  await api("saveAgent", { id: "ada", name: "Ada", instructions: "Keeps the importer.", role: "planner" });
+  const cli = CliHome.resolve(env("desk"));
+  const device = cli.pairing()!.device;
+  const before = acp("desk");
+  await before.start();
+  expect((await before.ask("session/new", { cwd: root, mcpServers: [] })).result.configOptions[0].options).toHaveLength(1);
+  expect(await before.end()).toBe(0);
+
+  await api("allowTeam", { device, allow: true });
+  const listed = Bun.spawn([process.execPath, MAIN, "who", "--json"], { env: env("desk"), stdout: "pipe" });
+  expect(JSON.parse(await new Response(listed.stdout).text()).who.map((one: { id: string }) => one.id)).toEqual(["primary", "ada"]);
+  const app = acp("desk");
+  await app.start();
+  const { sessionId } = (await app.ask("session/new", { cwd: root, mcpServers: [] })).result;
+  expect((await app.ask("session/set_config_option", { sessionId, configId: "who", value: "ada" })).result.configOptions[0].currentValue).toBe("ada");
+  expect((await app.prompt(sessionId, "The importer?")).result).toEqual({ stopReason: "end_turn" });
+  expect(app.said().length).toBeGreaterThan(0);
+  expect(await app.end()).toBe(0);
+
+  const again = acp("desk");
+  await again.start();
+  expect((await again.ask("session/resume", { sessionId, cwd: root, mcpServers: [] })).error).toBeUndefined();
+  expect((await again.ask("session/set_config_option", { sessionId, configId: "who", value: "ada" })).error).toBeUndefined();
+  expect((await again.prompt(sessionId, "And the notes?")).result).toEqual({ stopReason: "end_turn" });
+  expect(await again.end()).toBe(0);
+  const { room } = await api<{ room: { id: string } }>("directAgent", { id: "ada" });
+  const view = await api<{ messages: { speaker: string; text: string }[] }>("teamRoom", { id: room.id });
+  expect(view.messages.map((m) => m.speaker)).toEqual(["owner", "ada", "owner", "ada"]);
+  expect(view.messages[1]!.text).toBe(app.said());
+}, 30_000);

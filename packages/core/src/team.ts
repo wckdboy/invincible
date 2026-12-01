@@ -935,7 +935,7 @@ export interface TeamOverview {
  * itself is what was said. `done`: none is under way or waiting.
  */
 export type TeamReplyEvent =
-  | { type: "begins"; reply: string; agent: string; name: string }
+  | { type: "begins"; reply: string; agent: string; name: string; at: number }
   | { type: "text"; reply: string; text: string }
   | { type: "tool"; reply: string; id: string; name: string; title: string; input: string }
   | { type: "tool_result"; reply: string; id: string; ok: boolean; summary: string }

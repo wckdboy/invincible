@@ -7,10 +7,13 @@ import {
   type ChatStreamEvent,
   type ConversationSummary,
   type ConversationView,
+  holdsScope,
   newChangeKey,
   plainLine,
   randomId,
   redact,
+  TEAM_SCOPE,
+  type TeamReplyEvent,
   type TeamSnapshot,
   type TurnView,
 } from "@invincible/core";
@@ -31,6 +34,9 @@ import { UNNAMED, type Whoami } from "./view.ts";
  *
  *  - A turn is the node's. Closing the app, or losing the way there, stops nothing: what was missed is read again from
  *    the turn itself, and nothing is shown twice. Stop (session/cancel) stops it.
+ *  - An agent of yours is picked as who answers, before a thread's first words (its `who`), by a device that may talk to
+ *    your agents. Its thread is the one conversation you have with it, as in the apps: its answer is told as it writes it,
+ *    and a prompt while it answers is your next message to it.
  *  - A second prompt while one is answered steers: the first ends (end_turn) and the turn goes on under the second.
  *  - Nothing here answers an approval, and nothing is asked of the app: what waits is shown whole, and it waits in Needs
  *    you. An app may answer its own questions by itself (its mode says so), which is no word of yours.
@@ -45,6 +51,8 @@ const AGAIN_MS = [250, 1000, 3000, 8000];
 /** The chats session/list gives, the latest first. */
 const LISTED = 200;
 
+/** Why an answer ended, as the node says it of one you stopped. */
+const STOPPED = "Stopped by you.";
 const CONVERSATION = /^cv_[A-Za-z0-9_-]{22}$/;
 /** An action filed for your answer, as a tool's own line says it (tools.ts). */
 const FILED = /(?:Filed for the user's approval as action|It waits for the user in Needs you \(action) (a_[A-Za-z0-9_-]{22})/;
@@ -106,6 +114,8 @@ interface Active {
   told: number;
   tools: Set<string>;
   results: Set<string>;
+  /** In a conversation with an agent of yours: your messages this prompt waits on, each until its answers have ended. */
+  messages: string[];
   /** What this prompt asked, each once it has been shown. */
   asks: Map<string, Promise<void>>;
   ended: Promise<void>;
@@ -115,6 +125,11 @@ interface Session {
   id: string;
   /** The node keeps it (its first message began it, or it was there). */
   begun: boolean;
+  /** Who answers: your agent ("primary"), or an agent of yours, and the conversation you have with it. */
+  who: string;
+  room: string | null;
+  /** Taken up, and no chat of yours is called that: it is an agent's, or gone. */
+  unknown: boolean;
   active: Active | null;
   closed: AbortController;
 }
@@ -153,14 +168,13 @@ export function acpFront(o: AcpFrontOptions) {
   const codeOf = (error: unknown): number => (error instanceof CliError && error.exit === EXIT.refused ? -32000 : -32603);
   const who = (): Promise<Whoami> => (whoami ??= client.call<Whoami>("whoami").catch((error) => ((whoami = null), Promise.reject(error))));
 
-  /** Who answers a session: your agent, by the name you gave it. (A thread is one conversation, so it is chosen once.) */
-  async function configOptions(): Promise<Json[]> {
-    const name = plainLine((await who()).primaryName ?? "") || UNNAMED;
-    return [{ id: "who", name: "Who answers", category: "model", type: "select", currentValue: "primary", options: [{ value: "primary", name, description: "Your agent" }] }];
+  /** Who answers a session: your agent, or an agent of yours. (A thread is one conversation, so it is chosen once.) */
+  async function configOptions(session: Session | null): Promise<Json[]> {
+    return [{ id: "who", name: "Who answers", category: "model", type: "select", currentValue: session?.who ?? "primary", options: (await whom(client, await who())).map(({ id, name, about }) => ({ value: id, name, description: about })) }];
   }
 
   const made = (id: string, begun: boolean): Session => {
-    const session: Session = { id, begun, active: null, closed: new AbortController() };
+    const session: Session = { id, begun, who: "primary", room: null, unknown: false, active: null, closed: new AbortController() };
     sessions.set(id, session);
     return session;
   };
@@ -190,7 +204,7 @@ export function acpFront(o: AcpFrontOptions) {
         active.turn = event.id;
         active.said();
         session.begun = true;
-        if (active.cancelled) void stop(active);
+        if (active.cancelled) void stop(session, active);
         return { over: false };
       case "conversation":
         session.begun = true;
@@ -240,7 +254,7 @@ export function acpFront(o: AcpFrontOptions) {
   }
 
   const conversation = async (id: string): Promise<ConversationView> => (await client.call<{ conversation: ConversationView }>("conversation", { id })).conversation;
-  const stop = (active: Active): Promise<unknown> => (active.turn ? client.call("stopTurn", { turn: active.turn }).catch(() => {}) : Promise.resolve());
+  const stop = (session: Session, active: Active): Promise<unknown> => (session.room ? Promise.all(active.messages.map((message) => client.call("stopTeamReplies", { room: session.room, message }).catch(() => {}))) : active.turn ? client.call("stopTurn", { turn: active.turn }).catch(() => {}) : Promise.resolve());
   const runningIn = async (session: Session): Promise<string | null> => (await client.call<{ turns: TurnView[] }>("turns")).turns.find((turn) => turn.conversation === session.id && turn.state === "running")?.id ?? null;
 
   /**
@@ -307,14 +321,112 @@ export function acpFront(o: AcpFrontOptions) {
     }
   }
 
+  const uploaded = async (files: ReturnType<typeof promptParts>["files"]): Promise<AttachmentRef[]> => {
+    const kept: AttachmentRef[] = [];
+    for (const file of files) kept.push((await client.call<{ attachment: AttachmentRef }>("uploadAttachment", file)).attachment);
+    return kept;
+  };
+
+  /** Your words to an agent of yours, posted once however often the way there is lost. Its room is the one you have with it. */
+  async function tellAgent(session: Session, words: string, attachments: AttachmentRef[]): Promise<string> {
+    session.room ??= (await client.call<{ room: { id: string } }>("directAgent", { id: session.who })).room.id;
+    const key = newChangeKey();
+    for (let tries = 0; ; tries++) {
+      try {
+        const { message } = await client.call<{ message: { id: string } }>("postTeamMessage", { room: session.room, text: words, key, ...(attachments.length ? { attachments } : {}) });
+        session.begun = true;
+        return message.id;
+      } catch (error) {
+        if (!(error instanceof CliError) || error.exit !== EXIT.unreachable || tries >= againMs.length || session.closed.signal.aborted) throw error;
+        await pause(againMs[tries]!, session.closed.signal);
+      }
+    }
+  }
+
+  /** What an agent answers to a message, told to its end: watched again from its start when the way there is lost, and told once. */
+  async function followAgent(session: Session, message: string): Promise<{ stopped: boolean; error: string | null }> {
+    /** Of each reply, as it began: what was told of it. */
+    const replies = new Map<string, { said: string; at: number; n: number }>();
+    let stopped = false;
+    let error: string | null = null;
+    for (let tries = 0; ; ) {
+      const reading = new Map<string, { key: string; n: number }>();
+      try {
+        for await (const data of client.events("teamReplies", { room: session.room, message }, session.closed.signal)) {
+          const event = JSON.parse(data) as TeamReplyEvent;
+          tries = 0;
+          if (event.type === "done") return { stopped, error };
+          if (event.type === "begins") {
+            const key = `${event.reply}@${event.at}`;
+            reading.set(event.reply, { key, n: 0 });
+            if (!replies.has(key)) replies.set(key, { said: "", at: 0, n: 0 });
+            continue;
+          }
+          const read = reading.get(event.reply) ?? { key: event.reply, n: 0 };
+          reading.set(event.reply, read);
+          const reply = replies.get(read.key) ?? { said: "", at: 0, n: 0 };
+          replies.set(read.key, reply);
+          // (Told already, before the way was lost.)
+          if (++read.n <= reply.n) continue;
+          reply.n = read.n;
+          switch (event.type) {
+            case "text":
+              sayer(session, event.text, `${read.key}-${reply.at}`);
+              reply.said += event.text;
+              break;
+            case "tool":
+              reply.at = reply.said.length;
+              update(session, toolCall({ type: "tool", id: `${event.reply}-${event.id}`, name: event.name, title: event.title, input: event.input }));
+              break;
+            case "tool_result":
+              update(session, { sessionUpdate: "tool_call_update", toolCallId: `${event.reply}-${event.id}`, status: event.ok ? "completed" : "failed", content: [{ type: "content", content: { type: "text", text: event.summary } }] });
+              break;
+            case "said":
+              // The message itself: what is left of it, or, where what came by was another telling, all of it.
+              if (event.text.startsWith(reply.said)) {
+                if (event.text.length > reply.said.length) sayer(session, event.text.slice(reply.said.length), `${read.key}-${reply.at}`);
+              } else if (event.text !== reply.said.trim()) sayer(session, event.text, event.message);
+              break;
+            case "ended":
+              if (event.why === STOPPED) stopped = true;
+              else error = `${plainLine(event.name)} ${event.why}`;
+              break;
+          }
+        }
+      } catch (failed) {
+        if (session.closed.signal.aborted) return { stopped: true, error: null };
+        if (!(failed instanceof CliError) || failed.exit !== EXIT.unreachable) return { stopped, error: why(failed) };
+      }
+      if (session.closed.signal.aborted) return { stopped: true, error: null };
+      if (tries >= againMs.length) return { stopped, error: "the way to your node was lost" };
+      await pause(againMs[tries++]!, session.closed.signal);
+    }
+  }
+
   async function prompt(id: unknown, params: Json): Promise<void> {
     const session = sessions.get(text(params.sessionId));
     if (!session) return failed(id, -32602, "no such session");
     const { words, files } = promptParts(params.prompt);
     if (!words && !files.length) return failed(id, -32602, "the prompt has no words");
+    if (session.unknown && session.who === "primary") return failed(id, -32002, "that chat is gone: open a new one");
 
     const under = session.active;
-    if (under && !under.cancelled && !under.answering) under.left.abort();
+    if (session.who !== "primary" && under && !under.cancelled && under.answering) {
+      // Your next message to an agent that is answering: the first prompt ends, and both answers are told under this.
+      await Promise.race([under.turnKnown, under.ended]);
+      if (session.active === under && under.answering) {
+        try {
+          const attachments = await uploaded(files);
+          under.messages.push(await tellAgent(session, words, attachments));
+          const first = under.request;
+          under.request = id;
+          return reply(first, { stopReason: "end_turn" });
+        } catch (error) {
+          return failed(id, codeOf(error), why(error));
+        }
+      }
+      await under.ended;
+    } else if (under && !under.cancelled && !under.answering) under.left.abort();
     else if (under && !under.cancelled) {
       // It steers what is being answered, as Steer does in the apps. The first prompt ends, and the turn goes on under this.
       await Promise.race([under.turnKnown, under.ended]);
@@ -334,14 +446,20 @@ export function acpFront(o: AcpFrontOptions) {
 
     let said = () => {};
     let over = () => {};
-    const active: Active = { request: id, turn: null, turnKnown: new Promise((resolve) => (said = resolve)), said: () => said(), cancelled: false, answering: true, left: new AbortController(), told: 0, tools: new Set(), results: new Set(), asks: new Map(), ended: new Promise((resolve) => (over = resolve)) };
+    const active: Active = { request: id, turn: null, turnKnown: new Promise((resolve) => (said = resolve)), said: () => said(), cancelled: false, answering: true, left: new AbortController(), told: 0, tools: new Set(), results: new Set(), messages: [], asks: new Map(), ended: new Promise((resolve) => (over = resolve)) };
     session.active = active;
     let result: { stopped: boolean; error: string | null } = { stopped: false, error: null };
     let code = -32603;
     try {
-      const attachments: AttachmentRef[] = [];
-      for (const file of files) attachments.push((await client.call<{ attachment: AttachmentRef }>("uploadAttachment", file)).attachment);
-      if (!active.cancelled) result = await follow(session, active, { role: "user", content: words, ...(attachments.length ? { attachments } : {}) });
+      const attachments = await uploaded(files);
+      if (session.who !== "primary" && !active.cancelled) {
+        active.messages.push(await tellAgent(session, words, attachments));
+        active.said();
+        for (let i = 0; i < active.messages.length; i++) {
+          const ended = await followAgent(session, active.messages[i]!);
+          result = { stopped: result.stopped || ended.stopped, error: ended.error ?? result.error };
+        }
+      } else if (!active.cancelled) result = await follow(session, active, { role: "user", content: words, ...(attachments.length ? { attachments } : {}) });
       active.answering = false;
       // (What it asked is told under this prompt, whole: an app takes nothing for one that has ended.)
       await Promise.race([Promise.all(active.asks.values()), pause(SHOWN_MS, AbortSignal.any([active.left.signal, session.closed.signal]))]);
@@ -353,7 +471,7 @@ export function acpFront(o: AcpFrontOptions) {
       over();
     }
     if (active.cancelled || result.stopped) return reply(active.request, { stopReason: "cancelled" });
-    if (result.error !== null) return failed(active.request, code, `Your agent couldn't answer: ${why(result.error)}`);
+    if (result.error !== null) return failed(active.request, code, `${session.who === "primary" ? "Your agent couldn't answer: " : ""}${why(result.error)}`);
     reply(active.request, { stopReason: "end_turn" });
   }
 
@@ -388,10 +506,19 @@ export function acpFront(o: AcpFrontOptions) {
     const sessionId = text(params.sessionId);
     if (!CONVERSATION.test(sessionId)) return failed(id, -32002, "no such session");
     const known = sessions.get(sessionId);
-    if (known && !known.begun) return reply(id, { configOptions: await configOptions() });
-    const [view, options] = await Promise.all([conversation(sessionId), configOptions()]);
-    const session = known ?? made(sessionId, true);
-    if (tell) replay(session, view);
+    if (known && (!known.begun || known.room)) return reply(id, { configOptions: await configOptions(known) });
+    const [view, options] = await Promise.all([
+      conversation(sessionId).catch(async (error) => {
+        // (No chat is called that. Resumed by a device that may talk to your agents, it may be an agent's thread, whose the app
+        // says it is next; it is one you deleted, else, and stays so: its next prompt says it is gone.)
+        if (!tell && error instanceof CliError && error.exit === EXIT.error && holdsScope((await who()).scopes, TEAM_SCOPE)) return null;
+        throw error;
+      }),
+      configOptions(known ?? null),
+    ]);
+    const session = known ?? made(sessionId, view !== null);
+    session.unknown = view === null;
+    if (tell && view) replay(session, view);
     reply(id, { configOptions: options });
   }
 
@@ -414,7 +541,7 @@ export function acpFront(o: AcpFrontOptions) {
       case "authenticate":
         return reply(id, {});
       case "session/new": {
-        const options = await configOptions();
+        const options = await configOptions(null);
         const session = made(`cv_${randomId(16)}`, false);
         return reply(id, { sessionId: session.id, configOptions: options });
       }
@@ -434,9 +561,16 @@ export function acpFront(o: AcpFrontOptions) {
         return reply(id, {});
       }
       case "session/set_config_option": {
-        if (!sessions.has(text(params.sessionId))) return failed(id, -32602, "no such session");
-        if (params.configId !== "who" || params.value !== "primary") return failed(id, -32602, "a thread is one conversation, with whoever it began with: open a new one for another");
-        return reply(id, { configOptions: await configOptions() });
+        const session = sessions.get(text(params.sessionId));
+        if (!session) return failed(id, -32602, "no such session");
+        const chosen = text(params.value);
+        if (params.configId !== "who") return failed(id, -32602, "only who answers can be chosen");
+        if (chosen !== session.who) {
+          if (session.begun || session.active) return failed(id, -32602, "a thread is one conversation, with whoever it began with: open a new one for another");
+          if (!(await whom(client, await who())).some((one) => one.id === chosen)) return failed(id, -32602, "nobody of that name answers here");
+          session.who = chosen;
+        }
+        return reply(id, { configOptions: await configOptions(session) });
       }
       case "session/prompt":
         return prompt(id, params);
@@ -451,7 +585,7 @@ export function acpFront(o: AcpFrontOptions) {
     if (!active) return;
     active.cancelled = true;
     active.left.abort();
-    void stop(active);
+    void stop(session, active);
   }
 
   /** One line from the app. */
@@ -504,12 +638,20 @@ export const acpCommand: Command = async (conn, args, _flags, io) => {
   return EXIT.ok;
 };
 
+/** Whom this device can talk to: your agent, and the agents of yours if it may talk to them, by the names you gave them. */
+async function whom(client: NodeClient, me: Whoami): Promise<{ id: string; name: string; about: string }[]> {
+  const mine = [{ id: "primary", name: plainLine(me.primaryName ?? "") || UNNAMED, about: "Your agent" }];
+  if (!holdsScope(me.scopes, TEAM_SCOPE)) return mine;
+  const { agents } = await client.call<Pick<TeamSnapshot, "agents">>("team");
+  return [...mine, ...agents.filter((agent) => agent.enabled).map((agent) => ({ id: agent.id, name: plainLine(agent.name), about: plainLine(agent.instructions).slice(0, 120) || "An agent of yours" }))];
+}
+
 /** `inv who`: whom you can talk to here (an app that runs inv acp offers them), by the names you gave them. */
 export const whoCommand: Command = async (conn, args, flags, io) => {
   if (args.length) throw usageError("usage: inv who [--json]");
   const { client } = await conn();
   const me = await client.call<Whoami>("whoami");
-  const who = [{ id: "primary", name: plainLine(me.primaryName ?? "") || UNNAMED, about: "Your agent" }];
+  const who = await whom(client, me);
   if (flags.json) io.out(`${JSON.stringify({ node: me.nodeName, who })}\n`);
   else for (const one of who) io.out(`${one.name}: ${one.about}, on ${plainLine(me.nodeName)}\n`);
   return EXIT.ok;

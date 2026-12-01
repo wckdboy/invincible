@@ -1136,6 +1136,14 @@ It reaches you by Web Push, to your own paired devices only. No messaging gatewa
   encrypted, what the requests and answers hold could be read in passing. Q-AMP carries the links between nodes (the
   fabric, below); a client's, `inv`'s among them, is still HTTP.
 
+- **To talk to your agents and give them work, and no more** (`team`, core's `TEAM_SCOPE`). Five routes: an agent's
+  conversation, your words in it, its answer as it writes it, stopping that answer, and giving work. fleet:admin holds it.
+  It is your word about one device (`invincible grant <device> team`) or one agent you connect (its scopes), kept on this
+  node; no invite, scope change or sign-in carries it, and no device gives it to itself. It approves, pairs, configures and
+  reveals nothing and sets no budget; what it gives is held to what your agent may commit on its own, and its trail says
+  from where. What it tells of an answer is what the room's message would say: nothing of a credential, nor of what
+  follows one (`packages/node/test/team-scope.e2e.test.ts`, `team-replies.test.ts`). **Residual risk:** its words in an
+  agent's conversation are yours to that agent, so whatever can use that device can speak to your agents as you.
 - **An app's server in between** (`inv relay`, `inv acp`). An app whose server reaches the node for your devices is given a
   device of its own, which chats and reads and never answers for you: no `fleet:admin`. Whatever shares that server's
   account (the shells of the coding agents it runs) can speak to your agent as that device does, so it is given nothing

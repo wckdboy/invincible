@@ -56,11 +56,13 @@ export class TeamReplies {
   private readonly replies = new Map<string, Reply>();
   private readonly watching = new Set<() => void>();
 
+  constructor(private readonly now: () => number = Date.now) {}
+
   /** It begins (again): what it said before is said over. */
   begin(now: ReplyNow): void {
     const before = this.replies.get(now.id);
     if (before?.forget) clearTimeout(before.forget);
-    this.replies.set(now.id, { ...now, events: [{ type: "begins", reply: now.id, agent: now.agent, name: now.name }], text: "", told: "", over: false });
+    this.replies.set(now.id, { ...now, events: [{ type: "begins", reply: now.id, agent: now.agent, name: now.name, at: this.now() }], text: "", told: "", over: false });
     this.tell();
   }
 

@@ -4,7 +4,7 @@ import { acpFront, promptParts, whoCommand } from "../../src/inv/acp.ts";
 import type { NodeClient } from "../../src/inv/client.ts";
 import { CliError, EXIT } from "../../src/inv/exit.ts";
 import type { Flags } from "../../src/inv/io.ts";
-import { snapshot, testIo } from "./fixtures.ts";
+import { agent, snapshot, testIo } from "./fixtures.ts";
 
 /*
  * inv acp (docs/CLI.md): your agent for an app that speaks the Agent Client Protocol. A session is a chat kept on your
@@ -106,7 +106,7 @@ describe("a session is a conversation kept on your node", () => {
     const { result } = await a.ask("session/new", { cwd: "/", mcpServers: [] });
     expect(result.configOptions).toMatchObject([{ id: "who", category: "model", type: "select", currentValue: "primary", options: [{ value: "primary", name: "Sol" }] }]);
     expect((await a.ask("session/set_config_option", { sessionId: result.sessionId, configId: "who", value: "primary" })).result.configOptions).toHaveLength(1);
-    expect((await a.ask("session/set_config_option", { sessionId: result.sessionId, configId: "who", value: "agent:ada" })).error.message).toContain("a thread is one conversation");
+    expect((await a.ask("session/set_config_option", { sessionId: result.sessionId, configId: "who", value: "ada" })).error.message).toContain("nobody of that name answers here");
   });
 
   test("taken up again after a restart by its id, told again or not as the app asks; one that isn't there is refused", async () => {
@@ -319,6 +319,106 @@ describe("what waits for your answer", () => {
     const before = a.asked.length;
     a.front.receive(JSON.stringify({ jsonrpc: "2.0", id: "inv-1", result: { outcome: { outcome: "selected", optionId: "allow" } } }));
     expect(a.asked).toHaveLength(before);
+  });
+});
+
+describe("a thread with an agent of yours", () => {
+  const me = (scopes: string[]) => ({ device: "c_x", kind: "client", scopes, node: "n_keep", nodeName: "keep", fleet: null, fleetName: null, primaryName: "Sol" });
+  const begins = (at = 1) => ({ type: "begins", reply: "d1", agent: "ada", name: "Ada", at });
+  const text = (words: string) => ({ type: "text", reply: "d1", text: words });
+  const said = (words: string) => ({ type: "said", reply: "d1", agent: "ada", name: "Ada", message: "m2", text: words });
+  const over = { type: "done" };
+  let n = 0;
+  const withAda = (streams: Told[][], calls: Partial<Record<RouteName, (input: any) => unknown>> = {}, scopes = ["chat", "team"]) =>
+    app({ streams, calls: { whoami: () => me(scopes), team: () => snapshot([], [agent({ id: "ada", name: "Ada", instructions: "Keeps the importer." }), agent({ id: "off", name: "Off", enabled: false })]), directAgent: ({ id }) => ({ room: { id: `direct-${id}` } }), postTeamMessage: ({ room }) => ({ message: { id: `m${++n}`, room } }), ...calls } });
+  const open = async (a: ReturnType<typeof app>) => {
+    const id = await a.open();
+    expect((await a.ask("session/set_config_option", { sessionId: id, configId: "who", value: "ada" })).result.configOptions[0].currentValue).toBe("ada");
+    return id;
+  };
+
+  test("agents are offered to a device that may talk to them, and chosen before the first words", async () => {
+    const a = withAda([]);
+    const { result } = await a.ask("session/new", { cwd: "/", mcpServers: [] });
+    expect(result.configOptions[0].options).toEqual([{ value: "primary", name: "Sol", description: "Your agent" }, { value: "ada", name: "Ada", description: "Keeps the importer." }]);
+    const without = withAda([], {}, ["chat", "mind:read"]);
+    expect((await without.ask("session/new", { cwd: "/", mcpServers: [] })).result.configOptions[0].options).toHaveLength(1);
+    expect((await without.ask("session/set_config_option", { sessionId: without.out.at(-1).result.sessionId, configId: "who", value: "ada" })).error.message).toContain("nobody of that name");
+  });
+
+  test("its words go to the conversation you have with it, and its answer is told as it writes it, with its steps, once", async () => {
+    const a = withAda([[begins(), text("I looked at "), { type: "tool", reply: "d1", id: "t1", name: "recall", title: "Recall", input: "{}" }, { type: "tool_result", reply: "d1", id: "t1", ok: true, summary: "1 memory" }, text("the door: "), said("I looked at the door: it is blue."), over]]);
+    const id = await open(a);
+    expect((await a.prompt(id, "The door?").done).result).toEqual({ stopReason: "end_turn" });
+    expect(a.said()).toBe("I looked at the door: it is blue.");
+    expect(new Set(a.updates("agent_message_chunk").map((u) => u.messageId)).size).toBe(2);
+    expect(a.updates("tool_call").map((u) => u.title)).toEqual(["Recall"]);
+    expect(a.asked.find((one) => one.name === "postTeamMessage")!.input).toMatchObject({ room: "direct-ada", text: "The door?", key: expect.any(String) });
+    expect(a.asked.some((one) => one.name === "chat")).toBe(false);
+    expect((await a.ask("session/set_config_option", { sessionId: id, configId: "who", value: "primary" })).error.message).toContain("a thread is one conversation");
+  });
+
+  test("a way lost is found again and nothing is told twice; begun again after a restart, it is told as it is said then", async () => {
+    const again = withAda([[begins(), text("It is "), lost()], [lost()], [begins(), text("It is "), text("blue, "), said("It is blue, all of it."), over]]);
+    expect((await again.prompt(await open(again), "The door?").done).result).toEqual({ stopReason: "end_turn" });
+    expect(again.said()).toBe("It is blue, all of it.");
+    const anew = withAda([[begins(1), text("It is "), lost()], [begins(2), text("The door "), said("The door is blue."), over]]);
+    expect((await anew.prompt(await open(anew), "The door?").done).result).toEqual({ stopReason: "end_turn" });
+    expect(anew.updates("agent_message_chunk").map((u) => [u.content.text, u.messageId])).toEqual([["It is ", "d1@1-0"], ["The door ", "d1@2-0"], ["is blue.", "d1@2-0"]]);
+    const unheard = withAda([[said("It is blue."), over]]);
+    expect((await unheard.prompt(await open(unheard), "The door?").done).result).toEqual({ stopReason: "end_turn" });
+    expect(unheard.said()).toBe("It is blue.");
+  });
+
+  test("a prompt while it answers is your next message: the first ends, and both answers are told under the second", async () => {
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    const a = withAda([[begins(), text("First "), held, said("First answer."), over], [{ ...begins(), reply: "d2" }, { ...said("Second answer."), reply: "d2" }, over]]);
+    const id = await open(a);
+    const first = a.prompt(id, "One.");
+    await a.until(() => a.said() === "First ");
+    const second = a.prompt(id, "Two.");
+    expect((await a.until(() => a.out.some((m) => m.id === first.id)), a.out.find((m) => m.id === first.id).result)).toEqual({ stopReason: "end_turn" });
+    letGo();
+    await a.until(() => a.out.some((m) => m.id === second.id));
+    expect(a.out.find((m) => m.id === second.id).result).toEqual({ stopReason: "end_turn" });
+    expect(a.said()).toBe("First answer.Second answer.");
+    expect(a.asked.filter((one) => one.name === "postTeamMessage").map((one) => one.input.text)).toEqual(["One.", "Two."]);
+  });
+
+  test("Stop stops what it answers to you and nothing else of its; one that failed says why; with nothing to add it just ends", async () => {
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    const a = withAda([[begins(), text("Beginning "), held, { type: "ended", reply: "d1", agent: "ada", name: "Ada", why: "Stopped by you." }, over]], { stopTeamReplies: () => (letGo(), { stopped: 1 }) });
+    const id = await open(a);
+    const prompted = a.prompt(id, "Go.");
+    await a.until(() => a.said() === "Beginning ");
+    a.front.receive(JSON.stringify({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: id } }));
+    expect((await prompted.done).result).toEqual({ stopReason: "cancelled" });
+    const message = a.asked.find((one) => one.name === "stopTeamReplies")!.input;
+    expect(message).toEqual({ room: "direct-ada", message: expect.any(String) });
+    expect(a.asked.some((one) => one.name === "controlTeam")).toBe(false);
+    const failing = withAda([[begins(), { type: "ended", reply: "d1", agent: "ada", name: "Ada", why: `all models failed: 401 sk-ant-${"a".repeat(40)}` }, over]]);
+    const { error } = await failing.prompt(await open(failing), "Go.").done;
+    expect(error.message).toStartWith("Ada all models failed");
+    expect(error.message).not.toContain("sk-ant-aaaa");
+    const silent = withAda([[begins(), { type: "silent", reply: "d1" }, over]]);
+    expect((await silent.prompt(await open(silent), "Thanks.").done).result).toEqual({ stopReason: "end_turn" });
+  });
+
+  test("taken up after a restart by its thread's name, once the app says whose it is; a chat that is gone is not begun over", async () => {
+    const gone = () => Promise.reject(new CliError("no such conversation"));
+    const id = `cv_${"t".repeat(22)}`;
+    const a = withAda([[begins(), said("Still blue."), over]], { conversation: gone });
+    expect((await a.ask("session/resume", { sessionId: id, cwd: "/", mcpServers: [] })).result.configOptions).toHaveLength(1);
+    expect((await a.ask("session/set_config_option", { sessionId: id, configId: "who", value: "ada" })).error).toBeUndefined();
+    expect((await a.prompt(id, "And now?").done).result).toEqual({ stopReason: "end_turn" });
+    expect(a.said()).toBe("Still blue.");
+    const b = withAda([], { conversation: gone });
+    await b.ask("session/resume", { sessionId: id, cwd: "/", mcpServers: [] });
+    expect((await b.prompt(id, "Hello?").done).error.message).toContain("that chat is gone");
+    expect(b.asked.some((one) => one.name === "chat")).toBe(false);
+    expect((await b.ask("session/load", { sessionId: `cv_${"u".repeat(22)}`, cwd: "/", mcpServers: [] })).error).toBeDefined();
   });
 });
 
