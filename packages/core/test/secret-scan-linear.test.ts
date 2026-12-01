@@ -75,8 +75,19 @@ const url = (c: Chance): string => `${c.pick(["https://", "postgres://", "git+ss
 const line = (c: Chance): string => c.pick([() => `Authorization: Bearer ${shape(c)}`, () => `{"${name(c)}":"${value(c)}","n":${c.below(99)}}`, () => `${name(c)}: ${value(c)}`, () => `curl -H '${name(c)}: ${value(c)}' ${url(c)}`, () => `-----BEGIN ${c.pick(["", "RSA ", "OPENSSH ", "X Y Z ", "a "])}PRIVATE KEY${c.pick(["-----", "----", " -----"])}`, () => `<script integrity="sha${c.pick([256, 384, 512])}-${runOf(c)}">`, () => `${c.pick(["n_", "c_", "x_"])}${runOf(c)}`])();
 const text = (c: Chance): string => Array.from({ length: 1 + c.below(9) }, () => c.pick([shape, runOf, pair, pair, pair, url, line, name, value])(c) + c.pick(GLUE)).join("");
 
+/** What is said of a character, worked out once for each there is. */
+function ofEach(say: (char: string) => boolean): (char: string) => boolean {
+  const known = new Map<string, boolean>();
+  return (char) => {
+    const said = known.get(char) ?? say(char);
+    known.set(char, said);
+    return said;
+  };
+}
+const control = ofEach((char) => /\p{Cc}/u.test(char));
+const endsLine = ofEach((char) => /[\r\u0085\u2028\u2029]/.test(char));
 /** Whether a character is never drawn, as Unicode says what it is (plain.test.ts): the tab, and what ends a line, apart. */
-const undrawn = (char: string): boolean => !/[\t\n\r\u0085]/.test(char) && !/[\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u{110bd}\u{110cd}]/u.test(char) && /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Cf}\p{Cc}\u2800\u{1d159}]/u.test(char);
+const undrawn = ofEach((char) => !/[\t\n\r\u0085]/.test(char) && !/[\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u{110bd}\u{110cd}]/u.test(char) && /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Cf}\p{Cc}\u2800\u{1d159}]/u.test(char));
 const hides = (text: string): boolean => [...text].some((char) => undrawn(char) || char === "\u0085");
 /** A text as it is shown (or but for its controls, which are left; or with no carriage return), and where each of its characters is, worked out one character at a time. */
 function shownAs(text: string, controls = false, returns = true): { text: string; from: number[] } {
@@ -84,8 +95,8 @@ function shownAs(text: string, controls = false, returns = true): { text: string
   const from: number[] = [];
   let at = 0;
   for (const char of text) {
-    if ((controls && /\p{Cc}/u.test(char)) || (!undrawn(char) && !(char === "\r" && (!returns || text[at + 1] === "\n")))) {
-      shown += /[\r\u0085\u2028\u2029]/.test(char) ? "\n" : char;
+    if ((controls && control(char)) || (!undrawn(char) && !(char === "\r" && (!returns || text[at + 1] === "\n")))) {
+      shown += endsLine(char) ? "\n" : char;
       for (let unit = 0; unit < char.length; unit++) from.push(at + unit);
     }
     at += char.length;
@@ -141,7 +152,7 @@ function atEdges(text: string): SecretFinding[] {
   for (const char of text) {
     if (undrawn(char) || (char === "\r" && text[at + 1] !== "\n")) edges.add(shown.length);
     else {
-      shown += /[\r\u0085\u2028\u2029]/.test(char) ? "\n" : char;
+      shown += endsLine(char) ? "\n" : char;
       for (let unit = 0; unit < char.length; unit++) from.push(at + unit);
     }
     at += char.length;
@@ -300,26 +311,25 @@ describe("the scan finds what it found before", () => {
 });
 
 describe("past its bounds it finds more, never less", () => {
-  test("a text over the limit is scanned by whole lines up to it; the rest is one finding, and is never shown", () => {
+  test("a text over the limit is scanned by whole lines up to it; the rest is one finding, and is never shown", async () => {
     const c = chance(SEED + 1);
     const key = `sk-ant-${"FAKE".repeat(8)}`;
     const ends = [key, `token=${key}`, `"token": "${key}"`, "password = 'two words here, quoted'", "secret:\n\n  hunter2hunter2", "api_key\n=\nhunter2hunter2", "token\n", "x-access-token: \n\n\n\nhunter2hunter2\n", made(c, ALNUM, 64), "token=[redacted x]hunter2hunter2", "token=process.env.X || 'aFallbackOf16ch'", "token:\ntoken:\ntoken:\nhunter2hunter2", '"api_key"\n:\n hunter2hunter2', "'x-access-key'\n\n=\n\n'hunter2hunter2 and more'", "passwd'\n  : hunter2hunter2"];
-    for (const end of ends) {
-      for (const back of [0, 1, Math.floor(end.length / 2), end.length, end.length + 1]) {
-        const it = `${"ordinary words here\n".repeat(Math.ceil(SCAN_LIMIT / 20)).slice(0, SCAN_LIMIT - back - 1)}\n${end}\nand after it ${key}\n`;
-        const old = before.findSecrets(it);
-        const got = findSecrets(it);
-        expect({ end, back, missed: within(old, got) }).toEqual({ end, back, missed: [] });
-        const rest = got.at(-1)!;
-        expect({ kind: rest.kind, to: rest.index + rest.length }).toEqual({ kind: "text too long to scan", to: it.length });
-        expect(rest.index).toBeGreaterThan(SCAN_LIMIT - 200);
-        expect(rest.index).toBeLessThanOrEqual(SCAN_LIMIT);
-        expect(rest.index === 0 || it[rest.index - 1] === "\n").toBe(true);
-        // What comes before the cut is said as a scan of the whole text says it.
-        expect(got.slice(0, -1)).toEqual(old.filter((f) => f.index < rest.index));
-        expect(redact(it)).not.toContain(key);
-        expect(redact(it).endsWith("[redacted text too long to scan]")).toBe(true);
-      }
+    for (const { end, back, limit, scan } of await atTheLimits(ends, (end) => [0, 1, Math.floor(end.length / 2), end.length, end.length + 1])) {
+      const it = `${"ordinary words here\n".repeat(Math.ceil(limit / 20)).slice(0, limit - back - 1)}\n${end}\nand after it ${key}\n`;
+      const old = before.findSecrets(it);
+      const got = scan.findSecrets(it);
+      expect({ end, back, missed: within(old, got) }).toEqual({ end, back, missed: [] });
+      const rest = got.at(-1)!;
+      expect({ kind: rest.kind, to: rest.index + rest.length }).toEqual({ kind: "text too long to scan", to: it.length });
+      expect(rest.index).toBeGreaterThan(limit - 200);
+      expect(rest.index).toBeLessThanOrEqual(limit);
+      expect(rest.index === 0 || it[rest.index - 1] === "\n").toBe(true);
+      // What comes before the cut is said as a scan of the whole text says it.
+      expect(got.slice(0, -1)).toEqual(old.filter((f) => f.index < rest.index));
+      const left = scan.redact(it);
+      expect(left).not.toContain(key);
+      expect(left.endsWith("[redacted text too long to scan]")).toBe(true);
     }
   }, 120_000);
 
@@ -398,6 +408,17 @@ async function boundedAt(limit: number, each: number, besides: number): Promise<
   }
 }
 
+/** A limit that a text of a few lines reaches. */
+const SMALL = 4_096;
+/**
+ * Each text at each place across the limit's cut, with the scan and its limit: at every place with the limit brought down
+ * to a few lines, where each takes a millisecond, and at one with the limit as it is.
+ */
+async function atTheLimits(ends: readonly string[], backs: (end: string) => number[]): Promise<{ end: string; back: number; limit: number; scan: typeof now }[]> {
+  const small = await boundedAt(SMALL, 4, 64 * 1024);
+  return ends.flatMap((end) => [...backs(end).map((back) => ({ end, back, limit: SMALL, scan: small })), { end, back: Math.ceil(end.length / 2), limit: SCAN_LIMIT, scan: now }]);
+}
+
 describe("a literal may go on past its line's end (a backslash before the newline)", () => {
   /** What the review of 30 November 2026 found shown, each a text and what it must not leave. */
   const REVIEWED: readonly (readonly [string, string])[] = [
@@ -412,31 +433,29 @@ describe("a literal may go on past its line's end (a backslash before the newlin
     expect(within(before.findSecrets(it), findSecrets(it))).toEqual([]);
   });
 
-  test("across the limit's cut: none of it is left before it", () => {
-    for (const end of ['token=process.env.X || "FAKEfirstline\\\nhunter2hunter2"\n', 'password=$DB_PASS || "FAKEfirstline\\\n\\\nhunter2\\\nhunter2"\n', "token=a.get('x', 'FAKEfirstline\\\n\\\\\\\nhunter2')\n"]) {
-      for (let back = 0; back <= end.length; back += 3) {
-        const it = `${"\n".repeat(SCAN_LIMIT - back)}${end}and after it\n`;
-        expect({ end, back, missed: within(before.findSecrets(it), findSecrets(it)) }).toEqual({ end, back, missed: [] });
-        expect(redact(it)).not.toContain("FAKEfirstline");
-      }
+  test("across the limit's cut: none of it is left before it", async () => {
+    const ends = ['token=process.env.X || "FAKEfirstline\\\nhunter2hunter2"\n', 'password=$DB_PASS || "FAKEfirstline\\\n\\\nhunter2\\\nhunter2"\n', "token=a.get('x', 'FAKEfirstline\\\n\\\\\\\nhunter2')\n"];
+    for (const { end, back, limit, scan } of await atTheLimits(ends, (end) => Array.from({ length: end.length + 1 }, (_, back) => back))) {
+      const it = `${"\n".repeat(limit - back)}${end}and after it\n`;
+      expect({ end, back, limit, missed: within(before.findSecrets(it), scan.findSecrets(it)) }).toEqual({ end, back, limit, missed: [] });
+      expect(scan.redact(it)).not.toContain("FAKEfirstline");
     }
   }, 120_000);
 
-  test("across the limit's cut, as it is shown: what is never drawn before a line's end leaves nothing half read", () => {
+  test("across the limit's cut, as it is shown: what is never drawn before a line's end leaves nothing half read", async () => {
     const key = `sk-ant-${"FAKE".repeat(8)}`;
-    for (const end of ['token=process.env.X || "FAKEfirstline\\\u200b\nhunter2hunter2"\n', "token=process.env.X || \"FAKEfirstline\\\r\nhunter2hunter2\"\u200b\n", "token=process.env.X || \"FAKEfirstline\\\r\n\\\r\nhunter2\\\r\nhunter2\"\u200b\n", "to\u200bken:\u200b\n\u200b\nhunter2hunter2\n", "\"x-access\u200b-key\"\u200b\n:\n 'hunter2 and more'\n", `${[...key].join("\u200b")}\n`, `words of it ${key} token=process.env.X || "FAKEfirstline\\\u200b\nhunter2hunter2"\n`]) {
-      for (let back = 1; back <= end.length; back += 7) {
-        const it = `${"\n".repeat(SCAN_LIMIT - back)}${end}and after it\n`;
-        const [got, left] = [findSecrets(it), redact(it)];
-        const old = foundShown(it.slice(SCAN_LIMIT - back)).map((f) => ({ ...f, index: f.index + SCAN_LIMIT - back }));
-        expect({ end, back, missed: within(old, got) }).toEqual({ end, back, missed: [] });
-        for (const part of ["FAKEfirstline", "hunter2", "F\u200bA\u200bK\u200bE"]) expect({ end, back, shown: left.includes(part) }).toEqual({ end, back, shown: false });
-        const rest = got.find((f) => f.kind === "text too long to scan")!;
-        expect({ end, back, to: rest.index + rest.length, at: it[rest.index - 1] }).toEqual({ end, back, to: it.length, at: "\n" });
-        // (In order of where they are, what comes after the cut as it is shown is taken out from there, with what was found in it.)
-        expect({ end, back, order: got.map((f) => f.index) }).toEqual({ end, back, order: got.map((f) => f.index).sort((a, b) => a - b) });
-        expect({ end, back, tail: left.slice(-64).includes("words of it") && it.indexOf("words of it") >= rest.index }).toEqual({ end, back, tail: false });
-      }
+    const ends = ['token=process.env.X || "FAKEfirstline\\\u200b\nhunter2hunter2"\n', "token=process.env.X || \"FAKEfirstline\\\r\nhunter2hunter2\"\u200b\n", "token=process.env.X || \"FAKEfirstline\\\r\n\\\r\nhunter2\\\r\nhunter2\"\u200b\n", "to\u200bken:\u200b\n\u200b\nhunter2hunter2\n", "\"x-access\u200b-key\"\u200b\n:\n 'hunter2 and more'\n", `${[...key].join("\u200b")}\n`, `words of it ${key} token=process.env.X || "FAKEfirstline\\\u200b\nhunter2hunter2"\n`];
+    for (const { end, back, limit, scan } of await atTheLimits(ends, (end) => Array.from({ length: end.length }, (_, at) => at + 1))) {
+      const it = `${"\n".repeat(limit - back)}${end}and after it\n`;
+      const [got, left] = [scan.findSecrets(it), scan.redact(it)];
+      const old = foundShown(it.slice(limit - back)).map((f) => ({ ...f, index: f.index + limit - back }));
+      expect({ end, back, limit, missed: within(old, got) }).toEqual({ end, back, limit, missed: [] });
+      for (const part of ["FAKEfirstline", "hunter2", "F\u200bA\u200bK\u200bE"]) expect({ end, back, limit, shown: left.includes(part) }).toEqual({ end, back, limit, shown: false });
+      const rest = got.find((f) => f.kind === "text too long to scan")!;
+      expect({ end, back, limit, to: rest.index + rest.length, at: it[rest.index - 1] }).toEqual({ end, back, limit, to: it.length, at: "\n" });
+      // (In order of where they are, what comes after the cut as it is shown is taken out from there, with what was found in it.)
+      expect({ end, back, limit, order: got.map((f) => f.index) }).toEqual({ end, back, limit, order: got.map((f) => f.index).sort((a, b) => a - b) });
+      expect({ end, back, limit, tail: left.slice(-64).includes("words of it") && it.indexOf("words of it") >= rest.index }).toEqual({ end, back, limit, tail: false });
     }
   }, 120_000);
 
@@ -473,12 +492,17 @@ describe("a literal may go on past its line's end (a backslash before the newlin
 
 describe("the scan takes time in step with the text's length", () => {
   test("half a megabyte of each text made to make it slow, and as long as one may be of the slowest", async () => {
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "secret-scan-worst.ts")], { stdout: "pipe", stderr: "inherit", stdin: "ignore" });
-    // (A scan that backtracks can't be interrupted from inside: its process is ended, and the first text it didn't end is the one.)
-    const end = setTimeout(() => child.kill("SIGKILL"), 90_000);
-    const lines = (await new Response(child.stdout).text()).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { name: string; ms: number });
-    clearTimeout(end);
-    await child.exited;
+    // (A scan that backtracks can't be interrupted from inside: its process is ended, and the first text it didn't end is the one.
+    // Four processes, a quarter of the texts each: what one cost is its process's own time.)
+    const parts = [0, 1, 2, 3].map(async (part) => {
+      const child = Bun.spawn([process.execPath, join(import.meta.dir, "secret-scan-worst.ts"), String(part), "4"], { stdout: "pipe", stderr: "inherit", stdin: "ignore" });
+      const end = setTimeout(() => child.kill("SIGKILL"), 90_000);
+      const said = await new Response(child.stdout).text();
+      clearTimeout(end);
+      await child.exited;
+      return said.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { name: string; ms: number });
+    });
+    const lines = (await Promise.all(parts)).flat();
     const ended = new Set(lines.map((l) => l.name));
     expect([...Object.keys(WORST), ...Object.keys(LONGEST)].find((n) => !ended.has(n))).toBeUndefined();
     // Of the processor's time, whatever else the machine does: each scans twice, in some tenths of a second at the most

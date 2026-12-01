@@ -2,7 +2,8 @@ import { findSecrets, redact, redactAnswer, SCAN_LIMIT, signedTokens } from "../
 
 /*
  * Run by secret-scan-linear.test.ts, in a process of its own that can be ended (a pattern that backtracks can't be): the
- * scan over half a megabyte of each text made to make it slow, one after another, saying what each cost as it ends.
+ * scan over half a megabyte of each text made to make it slow, one after another, saying what each cost as it ends (of
+ * them all, or the part it is told of so many).
  */
 
 const SIZE = 512 * 1024;
@@ -91,7 +92,9 @@ export const LONGEST: Record<string, string> = {
 };
 
 if (import.meta.main) {
-  for (const [name, text] of [...Object.entries(WORST), ...Object.entries(LONGEST)]) {
+  // (The longest are last: each part has its share of them.)
+  const [part, of] = [Number(process.argv[2] ?? 0), Number(process.argv[3] ?? 1)];
+  for (const [name, text] of [...Object.entries(WORST), ...Object.entries(LONGEST)].filter((_, at) => at % of === part)) {
     const started = process.cpuUsage();
     findSecrets(text);
     redact(text, ["FAKE-known-value"]);
