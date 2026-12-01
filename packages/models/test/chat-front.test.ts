@@ -19,12 +19,12 @@ const down = () => new Response("over capacity", { status: 500 });
 
 type Reply = () => Response;
 /** One answer: the quick model's replies, then the strong one's; what each was sent, what ran, what you saw. */
-async function answered(replies: { quick?: Reply[]; strong?: Reply[] }, opts: { request?: Partial<ChatRequest>; swift?: string[]; quietMs?: number; sort?: (signal?: AbortSignal) => Response | Promise<Response>; quickSpecs?: ChatTools["specs"]; came?: (call: ToolCall) => { content: string; summary: string; isError?: boolean } } = {}) {
+async function answered(replies: { quick?: Reply[]; strong?: Reply[] }, opts: { request?: Partial<ChatRequest>; swift?: string[]; quietMs?: number; sort?: (signal?: AbortSignal) => Response | Promise<Response>; quickSpecs?: ChatTools["specs"]; planner?: string[]; came?: (call: ToolCall) => Awaited<ReturnType<ChatTools["run"]>> } = {}) {
   const identity = newNodeIdentity();
   const store = new LedgerStore(":memory:");
   foundFleet(store, identity, { fleetName: "homelab", nodeName: "n" });
-  for (const id of ["deepseek", "opencode-go"]) store.emit(identity, "provider.set", { id, kind: "openai", baseUrl: "http://127.0.0.1:9/v1" });
-  store.emit(identity, "roster.set", { role: "planner", models: ["deepseek/strong"] });
+  for (const id of ["deepseek", "opencode-go", "ollama"]) store.emit(identity, "provider.set", { id, kind: "openai", baseUrl: "http://127.0.0.1:9/v1" });
+  store.emit(identity, "roster.set", { role: "planner", models: opts.planner ?? ["deepseek/strong"] });
   store.emit(identity, "roster.set", { role: "swift", models: opts.swift ?? ["deepseek/quick"] });
   const sent: { model: string; body: any }[] = [];
   const sorted: any[] = [];
@@ -37,7 +37,7 @@ async function answered(replies: { quick?: Reply[]; strong?: Reply[] }, opts: { 
       return (opts.sort ?? say("ASK"))(init?.signal ?? undefined);
     }
     sent.push({ model: body.model, body });
-    return ((left[body.model as "quick" | "strong"] ?? []).shift() ?? (() => new Response("no more", { status: 500 })))();
+    return ((left[body.model as "quick" | "strong"] ?? left.strong).shift() ?? (() => new Response("no more", { status: 500 })))();
   }) as unknown as typeof globalThis.fetch;
   const ran: string[] = [];
   const tools: ChatTools = {
@@ -265,6 +265,17 @@ describe("a quick model answers first", () => {
     expect(told.split("\n").filter((line) => line.startsWith("(From your node"))).toHaveLength(1);
     expect(told.match(/[<>]/g)).toHaveLength(4);
     expect(told).not.toContain("<owner>");
+  });
+
+  test("a picture a tool of its gave goes with what it came to: to a model that sees, the picture; to one that can't, in words", async () => {
+    const picture = { mediaType: "image/png" as const, data: "iVBORw0KGgo=", alt: "a lighthouse at dusk" };
+    const came = () => ({ content: "Here is the screen.", summary: "a picture", images: [picture] });
+    const blind = await answered({ quick: [toCall(["recall", {}]), toCall(["hand_over", {}])], strong: [say("A lighthouse.")] }, { came });
+    expect(words(blind.sent.at(-1)!.body)).toContain("a lighthouse at dusk");
+    const seen = await answered({ quick: [toCall(["recall", {}]), toCall(["hand_over", {}])], strong: [say("A lighthouse.")] }, { came, planner: ["ollama/llava:7b"] });
+    const last = seen.sent.at(-1)!.body.messages.at(-1);
+    expect(last.content.at(-1)).toEqual({ type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } });
+    expect(last.content[0].text).toContain("Here is the screen.");
   });
 
   test("one that fails on the way is gone on from: what it said and did is told, none of it done again; stopped by you, it is stopped", async () => {
