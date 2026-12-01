@@ -173,6 +173,9 @@ const ISOLATION = z
   .optional();
 const ISO_DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
+/** What `connectors` comes to, in characters, past which it tells each service in short: every later call of an answer carries it. */
+export const CONNECTORS_WHOLE = 6_000;
+
 /** How much of a long memory a recall tells unless it's asked for whole (the context it's given shortens them the same way). */
 export const RECALL_SHORT = 600;
 
@@ -467,11 +470,11 @@ export const TOOLS: PrimaryTool[] = [
     name: "connectors",
     title: "List Invincible's connectors",
     description:
-      "The user's services Invincible can reach (installed connectors and their tools), and the ones it ships that aren't installed. Tools marked 'asks' are filed for the user's approval instead of running, except calls a listed standing order covers.",
-    input: {},
+      "The user's services Invincible can reach (installed connectors and their tools), and the ones it ships that aren't installed. Tools marked 'asks' are filed for the user's approval instead of running, except calls a listed standing order covers. With many, each is told in short, by its tools' names: name one (connector) to read its tools whole.",
+    input: { connector: z.string().max(40).describe("One connector's id, to read its tools whole").optional() },
     routes: ["connectors"],
     annotations: { readOnlyHint: true },
-    async run(api) {
+    async run(api, { connector: named }) {
       const [{ connectors }, { orders }] = await Promise.all([
         api.call<{ connectors: ConnectorView[] }>("connectors"),
         api.call<{ orders: OrderView[] }>("orders").catch(() => ({ orders: [] as OrderView[] })),
@@ -480,24 +483,30 @@ export const TOOLS: PrimaryTool[] = [
       const shipped = connectors.filter((c) => !c.installed);
       const more = shipped.length ? `\n\nInvincible also ships, not installed: ${shipped.map((c) => `${c.id} (${c.label})`).join(", ")}. Ask the user for one you need with connector_request.` : "";
       if (!installed.length) return `No connectors are installed.${more}`;
-      return `${installed
-        .map((c) => {
-          const tools = c.tools.map((t) => {
-            const params = Object.entries(t.params).map(([k, v]) => `${k}${v.required ? "" : "?"}: ${v.type}${v.enum ? ` (${v.enum.join("|")})` : ""}`);
-            const standing = orders
-              .filter((o) => o.state === "active" && o.connector === c.id && o.tool === t.name)
-              .map((o) => `\n      standing order "${o.label}" (no need to ask): ${describeOrder(o)}, until ${new Date(o.until).toISOString().slice(0, 10)}`);
-            return `  - ${t.name}(${params.join(", ")})${t.asks ? ` [${t.class}: asks the user]` : ` [${t.class}]`}: ${t.description}${standing.join("")}`;
-          });
-          const key = c.key === "ready" || c.key === "none-needed" ? "" : ` (key: ${c.key})`;
-          const rules = [
-            c.kind === "mcp" ? "an MCP server: its tools here in short; read one whole with connector_tool before you call it" : null,
-            c.access ? "Invincible's alone, and the agents the owner allowed: refused, ask to use it with connector_request" : null,
-            c.private ? "private: once you've read it, nothing else that could carry it out runs in this answer, its own tools aside" : null,
-          ].filter(Boolean);
-          return `${c.id}: ${c.label}, ${c.origin}${key}${rules.length ? `\n  (${rules.join("; ")})` : ""}\n${tools.join("\n")}`;
-        })
-        .join("\n\n")}${more}`;
+      if (named !== undefined && !installed.some((c) => c.id === named)) return `No connector named ${named} is installed. Installed: ${installed.map((c) => c.id).join(", ")}.${more}`;
+      const covered = (c: ConnectorView, tool: string) => orders.some((o) => o.state === "active" && o.connector === c.id && o.tool === tool);
+      const tell = (c: ConnectorView, whole: boolean): string => {
+        const tools = !whole ? [] : c.tools.map((t) => {
+          const params = Object.entries(t.params).map(([k, v]) => `${k}${v.required ? "" : "?"}: ${v.type}${v.enum ? ` (${v.enum.join("|")})` : ""}`);
+          const standing = orders
+            .filter((o) => o.state === "active" && o.connector === c.id && o.tool === t.name)
+            .map((o) => `\n      standing order "${o.label}" (no need to ask): ${describeOrder(o)}, until ${new Date(o.until).toISOString().slice(0, 10)}`);
+          return `  - ${t.name}(${params.join(", ")})${t.asks ? ` [${t.class}: asks the user]` : ` [${t.class}]`}: ${t.description}${standing.join("")}`;
+        });
+        const key = c.key === "ready" || c.key === "none-needed" ? "" : ` (key: ${c.key})`;
+        const rules = [
+          c.kind === "mcp" ? "an MCP server: its tools here in short; read one whole with connector_tool before you call it" : null,
+          c.access ? "Invincible's alone, and the agents the owner allowed: refused, ask to use it with connector_request" : null,
+          c.private ? "private: once you've read it, nothing else that could carry it out runs in this answer, its own tools aside" : null,
+        ].filter(Boolean);
+        const names = c.tools.map((t) => `${t.name}${covered(c, t.name) ? " (asks, but for calls a standing order covers)" : t.asks ? " (asks)" : ""}`);
+        const body = whole ? tools.join("\n") : `  ${names.length} tool${names.length === 1 ? "" : "s"}: ${names.join(", ")}`;
+        return `${c.id}: ${c.label}, ${c.origin}${key}${rules.length ? `\n  (${rules.join("; ")})` : ""}\n${body}`;
+      };
+      const told = installed.filter((c) => named === undefined || c.id === named);
+      const whole = `${told.map((c) => tell(c, true)).join("\n\n")}${named === undefined ? more : ""}`;
+      if (named !== undefined || whole.length <= CONNECTORS_WHOLE) return whole;
+      return `${told.map((c) => tell(c, false)).join("\n\n")}\n\nThese are in short: read one's tools whole (connectors with connector: "<id>") before you call it.${more}`;
     },
   }),
 
