@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawned } from "../../../bench/spawned.ts";
 import { readShare, SHARE_PARAMS } from "../../../apps/web/src/lib/share.ts";
 import { fence, fenceMemories } from "../src/archive/retrieval.ts";
 import { pullOf } from "../src/forge-accounts.ts";
@@ -58,8 +57,10 @@ describe("cleaned by core's plain text", () => {
 });
 
 test("no other list of what text hides is kept in the sources", async () => {
-  const { stdout } = await spawned(["git", "ls-files", "packages/*/src/*.ts", "apps/web/src/*.ts"], { cwd: join(import.meta.dir, "../../..") });
-  const files = stdout.toString().split("\n").filter((file) => file && !file.endsWith(".test.ts"));
+  // (Read from the folders, not from git: the tree a node is deployed as has none.)
+  const root = join(import.meta.dir, "../../..");
+  const files: string[] = [];
+  for (const pattern of ["packages/*/src/**/*.ts", "apps/web/src/**/*.ts"]) for await (const file of new Bun.Glob(pattern).scan({ cwd: root, onlyFiles: true })) if (!file.endsWith(".test.ts")) files.push(file);
   expect(files.length).toBeGreaterThan(300);
   /** Each other that names the zero-width characters, and why it isn't that set. */
   const OTHERS: Record<string, string> = {
