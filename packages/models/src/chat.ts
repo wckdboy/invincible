@@ -18,6 +18,9 @@ export interface ModelsContext {
   fetch?: typeof fetch;
   /** How long a model's call may send nothing before it is ended as failed (providers.ts QUIET_MS; tests pass less). */
   quietMs?: number;
+  /** How long a quick model may take before something of its is shown (FRONT_MS), and words read on only for their cost (DRAIN_MS); tests pass less. */
+  frontMs?: number;
+  drainMs?: number;
   /** Waits out a burst before a model's call is asked again (bursts.ts; tests count the waits instead). */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** The node's one pacer (bursts.ts Pacer): a provider with a pace is called within it by every caller. Absent: no pace kept. */
@@ -288,6 +291,10 @@ const saidWith = (call: ToolCall): string => {
 export const MAX_FRONT_ROUNDS = 4;
 /** How long a quick model may send nothing before the strong one is asked instead. */
 const FRONT_QUIET_MS = 6_000;
+/** How long a quick model may take in all until something of its is shown (a word, a tool), before the strong one is asked instead. */
+const FRONT_MS = 4_000;
+/** How long words withheld are read on, only for what they cost. */
+const DRAIN_MS = 15_000;
 /** The longest reply to a question that counts as an answer to it (asksForDoing). */
 const REPLY_CHARS = 100;
 /** How long what a message asks for may take to be sorted, before it counts as asking for something done. */
@@ -322,12 +329,16 @@ async function asksForDoing(words: string, before: string, start: (system: strin
   return !/^ask\W*$/i.test(said.trim());
 }
 
-/** A call whose words were withheld, read to its end for what it costs. It never fails. */
-async function drained(turn: AsyncGenerator<string, TurnEnd>, conversation: Conversation, spent: (usage: Usage | null) => void): Promise<void> {
+/** A call whose words were withheld, read to its end for what it costs, for so long (`stop` ends it then). It never fails. */
+async function drained(turn: AsyncGenerator<string, TurnEnd>, conversation: Conversation, stop: () => void, ms: number, spent: (usage: Usage | null) => void): Promise<void> {
+  const timer = setTimeout(stop, ms);
+  (timer as { unref?: () => void }).unref?.();
   try {
     while (!(await turn.next()).done);
   } catch {
     /* it ended as it did: what it cost is what is known */
+  } finally {
+    clearTimeout(timer);
   }
   try {
     const usage = conversation.spent?.();
@@ -341,6 +352,8 @@ async function drained(turn: AsyncGenerator<string, TurnEnd>, conversation: Conv
 class HandOver extends Error {}
 /** A quick model's words, of a message that asks for something done, with nothing done: withheld. */
 class Withheld extends Error {}
+/** A quick model's time is up, with nothing of its shown. */
+const TOO_SLOW = Symbol("too slow");
 
 /** What a tool's run came to. */
 type Outcome = Awaited<ReturnType<ChatTools["run"]>>;
@@ -594,6 +607,12 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
     const asksDoing = async (): Promise<boolean> => !!doing && (await (req.meter ? req.meter.waited("sort", () => doing) : doing));
     /** A quick model whose words were withheld is asked once more, a call required of it (Conversation.turn's `must`). */
     let must: "now" | "asked" | null = null;
+    // A quick model has so long in all until something of its is shown: then it is let go on only for what it costs.
+    let hurry: ReturnType<typeof setTimeout> | undefined;
+    const tooSlow = new Promise<typeof TOO_SLOW>((resolve) => {
+      if (first) hurry = setTimeout(() => resolve(TOO_SLOW), ctx.frontMs ?? FRONT_MS);
+    });
+    const shown = (): void => clearTimeout(hurry);
     try {
       yield { type: "model", ref };
       let spoke = false;
@@ -649,13 +668,24 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
         try {
           const turn = conversation.turn(offered, steering || first ? (req.signal ? AbortSignal.any([req.signal, cut.signal]) : cut.signal) : undefined, must === "now");
           if (must === "now") must = "asked";
-          let next = await turn.next();
-          for (; !next.done; next = await turn.next()) {
-            if (!said && (await asksDoing())) {
-              // Read to its end for what it costs, by itself: its provider says that last.
-              void drained(turn, conversation, (usage) => ctx.spent?.({ role, ref, usage }));
+          /** It goes on by itself, read only for what it costs: its provider says that last. */
+          const letGo = () => void drained(turn, conversation, () => cut.abort(), ctx.drainMs ?? DRAIN_MS, (usage) => ctx.spent?.({ role, ref, usage }));
+          /** What it is waited for with, a quick model within its time. */
+          const inTime = async <T>(what: Promise<T>): Promise<T> => {
+            if (!first) return what;
+            what.catch(() => {});
+            const got = await Promise.race([what, tooSlow]);
+            if (got !== TOO_SLOW) return got as T;
+            letGo();
+            throw new HandOver();
+          };
+          let next = await inTime(turn.next());
+          for (; !next.done; next = await inTime(turn.next())) {
+            if (!said && (await inTime(asksDoing()))) {
+              letGo();
               throw new Withheld();
             }
+            shown();
             // Text after a round of tools starts a new paragraph.
             if (resumed || apart) yield { type: "text", text: "\n\n" };
             resumed = apart = false;
@@ -672,6 +702,11 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
           refusedKeysOf(ctx.store).forget(parsed.provider);
         } catch (error) {
           // Its words withheld: asked once more where it has run nothing, a call required of it; else the strong one answers.
+          // (Let go, what it cost is counted as it ends.)
+          if (error instanceof HandOver) {
+            metered?.ended("failed", undefined);
+            throw error;
+          }
           if (error instanceof Withheld) {
             metered?.ended("failed", undefined);
             if (must !== null || begun.did.length) throw new HandOver();
@@ -757,6 +792,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
             // something to be done, anything.
             const say = wrote ? "" : calls.map(saidWith).find(Boolean);
             if (say && !(await asksDoing())) {
+              shown();
               metered?.said();
               emitted = wrote = true;
               begun.said += say;
@@ -788,6 +824,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
           const running = new Map<number, Promise<{ at: number; call: ToolCall; outcome: Outcome }>>();
           for (const { at, call, known, asked } of batch) {
             const { title, input } = tools!.describe(call);
+            shown();
             yield { type: "tool", id: call.id, name: call.name, title, input };
             const ran = req.meter?.tool(call.name, known);
             exchange += call.name.length + JSON.stringify(call.input ?? null).length;
@@ -858,6 +895,7 @@ export async function* chat(ctx: ModelsContext, req: ChatRequest): AsyncGenerato
       yield { type: "done", ref };
       return;
     } catch (error) {
+      clearTimeout(hurry);
       // Some providers echo the credential in error text; never let it reach a client.
       const message = redact(String((error as Error).message ?? error), [provider.apiKey]).slice(0, 500);
       // Declined for good, and all it had done was look: the next model takes the answer over from your message.

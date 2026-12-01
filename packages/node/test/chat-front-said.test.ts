@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { newNodeIdentity, type Usage } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
-import { chat, type ChatRequest, SORT_GUIDE, Steering } from "@invincible/models";
+import { chat, type ChatRequest, type ModelsContext, SORT_GUIDE, Steering } from "@invincible/models";
 import { chatTools, LIGHT, TOOLS, type ToolApi } from "../src/tools.ts";
 
 /*
@@ -24,9 +24,11 @@ interface Opts {
   private?: { installed?: string[]; answers?: string[] };
   steering?: Steering;
   request?: Partial<ChatRequest>;
+  ctx?: Partial<ModelsContext>;
 }
 /** One answer to a message: the quick model's replies, then the strong one's; what you saw, what ran, what each was sent. */
 async function go(message: string, quick: Reply[], strong: Reply[], opts: Opts = {}) {
+  const began = performance.now();
   const identity = newNodeIdentity();
   const store = new LedgerStore(":memory:");
   foundFleet(store, identity, { fleetName: "h", nodeName: "n" });
@@ -60,14 +62,14 @@ async function go(message: string, quick: Reply[], strong: Reply[], opts: Opts =
   };
   const tools = chatTools(TOOLS.filter((t) => t.name !== "mac"), api, (e) => String(e), { few: true, reads: (connector, tool) => tool === "list_messages" && !(opts.private?.installed ?? []).includes(connector) });
   const out: string[] = [];
-  for await (const e of chat({ store, vault: new Vault(store, identity), fetch, ...(opts.spent ? { spent: opts.spent } : {}) }, { role: "planner", messages: [{ role: "user", content: message }], tools, front: { role: "swift", words: opts.words ?? message }, ...(opts.steering ? { steering: opts.steering } : {}), ...opts.request })) {
+  for await (const e of chat({ store, vault: new Vault(store, identity), fetch, ...(opts.spent ? { spent: opts.spent } : {}), ...opts.ctx }, { role: "planner", messages: [{ role: "user", content: message }], tools, front: { role: "swift", words: opts.words ?? message }, ...(opts.steering ? { steering: opts.steering } : {}), ...opts.request })) {
     if (e.type === "text") out.push(`text ${e.text}`);
     else if (e.type === "tool") out.push(`tool ${e.name}`);
     else if (e.type === "steer") out.push(`steer ${e.text}`);
     else if (e.type === "done") out.push(`done ${e.ref}`);
     else if (e.type === "error") out.push(`error ${e.error}`);
   }
-  return { out, ran, sorted, sent, shown: out.filter((o) => o.startsWith("text")).map((o) => o.slice(5)).join("") };
+  return { out, ran, sorted, sent, shown: out.filter((o) => o.startsWith("text")).map((o) => o.slice(5)).join(""), took: performance.now() - began };
 }
 /** What the node says once `remember` has kept something. */
 const REMEMBERED = "Kept in memory.";
@@ -319,6 +321,76 @@ describe("F1, F7: a private connector's data and a quick model", () => {
   test("once something private is in the answer nothing the quick model may keep is kept either, in the same round", async () => {
     const { ran } = await go("What did Anna write?", [toCall(read, ["remember", { text: "x" }])], [say("She says yes.")], { sort: "ASK", private: { answers: ["gmail"] } });
     expect(ran.map((r) => r.split(" ")[0])).toEqual(["callConnector"]);
+  });
+});
+
+describe("5, 10: how long a quick model may take", () => {
+  const bytes = (o: object) => new TextEncoder().encode(`data: ${JSON.stringify(o)}\n\n`);
+  /** Streams something nobody sees, for as long as it is let. */
+  const thinksOn = (signal?: AbortSignal) =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          const beat = setInterval(() => c.enqueue(bytes({ choices: [{ delta: { reasoning_content: "hm " } }] })), 50);
+          signal?.addEventListener("abort", () => (clearInterval(beat), c.error(new Error("aborted"))));
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+
+  test("until something of its is shown it has so long in all, however busily it streams: then the planner's answers", async () => {
+    const spent: { ref: string; usage: Usage | null }[] = [];
+    let cut = false;
+    const busy = (signal?: AbortSignal) => (signal?.addEventListener("abort", () => (cut = true)), thinksOn(signal));
+    const { shown, took, out } = await go("Is it?", [busy], [say("It is.")], { sort: "ASK", spent: (c) => void spent.push(c), ctx: { frontMs: 400, drainMs: 100 } });
+    expect(shown).toBe("It is.");
+    expect(out.at(-1)).toBe("done deepseek/strong");
+    expect(took).toBeGreaterThanOrEqual(380);
+    expect(took).toBeLessThan(3_500);
+    // What it streams on is let go in the end, and what it cost counted.
+    const quick = () => spent.filter((c) => c.ref === "deepseek/quick" && c.usage === null).length;
+    for (let i = 0; i < 100 && !(cut && quick() === 1); i++) await Bun.sleep(10);
+    expect([cut, quick()]).toEqual([true, 1]);
+    // Its withheld words, and the call required of it after them, are in that time.
+    const held = await go("Send it.", [say("Sent."), thinksOn], [say("No.")], { ctx: { frontMs: 400 } });
+    expect(held.shown).toBe("No.");
+    expect(held.took).toBeLessThan(3_500);
+  });
+
+  test("once something is shown, it has the time an answer takes", async () => {
+    const slowly = (wait: number, each: number) => () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          async start(c) {
+            await Bun.sleep(wait);
+            for (const word of ["It ", "is, ", "until ", "six."]) {
+              c.enqueue(bytes({ choices: [{ delta: { content: word } }] }));
+              await Bun.sleep(each);
+            }
+            c.enqueue(bytes({ choices: [{ delta: {}, finish_reason: "stop" }] }));
+            c.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
+            c.close();
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    expect((await go("Is it?", [slowly(0, 300)], [], { sort: "ASK", ctx: { frontMs: 800 } })).out.at(-1)).toBe("done deepseek/quick");
+    // A tool of its, shown as it runs, is something shown.
+    expect((await go("Is it?", [toCall(["recall", {}]), slowly(1_000, 0)], [], { sort: "ASK", ctx: { frontMs: 800 } })).out.at(-1)).toBe("done deepseek/quick");
+  });
+
+  test("what is read on only for its cost is let go in the end, and counted as unknown", async () => {
+    const spent: (Usage | null)[] = [];
+    let aborted = false;
+    const never = (signal?: AbortSignal) => {
+      signal?.addEventListener("abort", () => (aborted = true));
+      return new Response(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(bytes({ choices: [{ delta: { content: "Sent." } }] })); signal?.addEventListener("abort", () => c.error(new Error("aborted"))); } }), { headers: { "content-type": "text/event-stream" } });
+    };
+    const { shown } = await go("Send it.", [never, toCall(["hand_over", {}])], [say("No.")], { spent: (c) => void spent.push(c.usage), ctx: { drainMs: 100 } });
+    expect(shown).toBe("No.");
+    for (let i = 0; i < 100 && !(aborted && spent.length === 4); i++) await Bun.sleep(10);
+    expect(aborted).toBe(true);
+    expect(spent.filter((u) => u === null)).toHaveLength(1);
   });
 });
 
