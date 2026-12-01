@@ -1,10 +1,61 @@
 # Connected apps: your node as a connector
 
-You add your node to claude.ai, ChatGPT, Grok, Cursor or VS Code as a remote MCP server, and ask from there: read the
+You add your node to Claude, ChatGPT, Grok, Cursor or VS Code as a remote MCP server, and ask from there: read the
 ledger and your memory, see what needs you, ask your agents for work. Invincible's own permissions and asks stay as they
 are: an app is one more agent of yours, with less than an agent has, and what is yours to decide still waits for you.
 
-This is the design. The boundary in full, and what was tested, is in [SECURITY.md](SECURITY.md), under Connected apps.
+How to connect one is first; the design is after it. The boundary in full, and what was tested, is in
+[SECURITY.md](SECURITY.md), under Connected apps.
+
+## Connect one
+
+On the node (its proxied port is its port and one more: 7401 for 7400):
+
+```sh
+invincible expose                                      # 1. https on your tailnet: enough for Claude Code, Cursor and VS Code on your machines
+tailscale funnel --bg --https=443 http://127.0.0.1:7401  #    or on the internet, for claude.ai, ChatGPT and Grok (read "What that opens" first)
+invincible connect origin https://node.example.test  # 2. that address (your own in its place): every app is told it
+invincible apps on                                     # 3. off until now; prints the address to add: …/mcp
+invincible invite --client                             # 4. open this link in your browser, at that address, unless it is a device of yours there
+claude mcp add --transport http invincible https://node.example.test/mcp   # 5. Claude Code; the others, in the table
+claude mcp login invincible                            # 6. your browser opens the node's page: choose what it may do, then Allow
+invincible apps                                        # 7. what is connected, what it holds, waits for, and spends
+invincible apps revoke <id>                            # 8. ends one now; claude mcp logout invincible does too
+invincible apps off                                    # 9. closes the apps' door, keeping what you allowed for when you open it again
+tailscale funnel reset && invincible expose            # 10. takes the node off the internet, and puts it back on your tailnet
+```
+
+| App | Where it is added | What it needs |
+|---|---|---|
+| Claude Code | `claude mcp add`, `claude mcp login` (above) | to reach the address from that machine, and a browser there (`--no-browser` over SSH: paste the return address back) |
+| claude.ai, Claude Desktop and mobile | Customize → Connectors → Add → Add custom connector; on Team and Enterprise an owner does, in Organization settings → Connectors | the address on the internet, at port 443; the Free plan has one custom connector |
+| ChatGPT | Settings → Apps & Connectors → Advanced settings → Developer mode, then add the server | the address on the internet; which plans have it, and the menu's names, change: follow OpenAI's page |
+| Grok | grok.com/connectors → New Connector → Custom; on a business plan an admin first | the address on the internet |
+
+None of them is given a client id, a secret or a key: leave those fields empty. Claude's and Grok's menus are as
+their own pages said on 1 December 2026, ChatGPT's as other people's guides did. The node itself must reach the internet: it reads each app's public document of who it is.
+
+**What that opens.** On the tailnet, nothing new: your devices reach the node there already. On the internet, anyone can
+reach what your phone reaches, and is let in no further than this (each asked of a dev node with no credential):
+
+| Anyone on the internet gets | |
+|---|---|
+| the web app's page and files | there is nothing of yours in them |
+| `/api/*`, `/link/sync` | 401: only a request signed by a device or node of your fleet |
+| pairing, and Easy Connect's sign-in where you set it up | only with an invite of yours and your approval, or as an account you named |
+| a loop's webhook, a Google sign-in's return | 401 without the loop's secret, 400 without a sign-in you started |
+| with apps on: OAuth's metadata, `/oauth/authorize`, `/token`, `/register`, `/revoke`, and `/mcp` | rate limited; nothing is granted until you allow it on the node's page, and `/mcp` is 401 without a grant's token |
+| with apps off: those | 404 |
+
+Never there: your admin token and your agents' own (401 there, whoever holds one), the model gateway and the sandboxes' (404),
+the node's loopback and tailnet ports, its sandboxes, its vault. `invincible apps off` closes the apps' door alone: the rest is
+open as long as the address is, which step 10 closes. Where a proxy of yours is in front on the same machine, `INVINCIBLE_TRUSTED_PROXIES=127.0.0.1`
+in the node's environment counts each caller's limits by its own address; else all of them share one.
+
+**Less of it.** A tunnel that can tell paths apart (Cloudflare's, with Access) needs to let in without your login only what an
+app's own servers ask for: `/mcp`, `/oauth/token`, `/oauth/register`, `/oauth/revoke` and `/.well-known/oauth-*`. Everything else
+is your browser's, `/oauth/authorize` and the page you allow it on among it, and can stay behind your login. A hostname of its
+own is another address: pair your browser there.
 
 ## Who can connect
 

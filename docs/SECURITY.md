@@ -1827,7 +1827,8 @@ internet, so it is off until you open it, and small.
   query, fetched with no redirects, in 5 s, 16 KB at most, never where any address its host resolves to isn't a public
   one (`privateAddress`: IPv4's loopback, private, link-local, shared, benchmarking and reserved ranges; of IPv6, anything
   but global unicast, and none of it that carries an IPv4 address), and at the very address checked: the connection is to
-  that address while TLS verifies the host's own name, so a name whose answer changes in between changes nothing; taken
+  that address while TLS verifies the host's own name, so a name whose answer changes in between changes nothing (the first
+  address, and where it doesn't answer the first of the other kind, or the second: two at the most, each half of the 5 s); taken
   only if its `client_id` is that URL exactly, it gives a `client_name`, it names no shared secret, and its
   `redirect_uris` hold the one asked, and kept at most an hour (its `Cache-Control`). Registration
   is the fallback, rate limited, and a registered client's id (`dcr_…`) is never an https URL. **A redirect is https, or
