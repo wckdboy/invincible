@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { codeTokenShaped, ConnectorManifest, credentialsIn, findSecrets, GENERIC_NOTIFICATION, notifyClean, notifyLine, readNotifyPayload, redact, redactedJson, SeatLabel, type SecretFinding, type SkillDoc, skillSecret, tokenShaped } from "../src/index.ts";
+import { codeTokenShaped, ConnectorManifest, credentialsIn, findSecrets, GENERIC_NOTIFICATION, notifyClean, notifyLine, readNotifyPayload, redact, redactedJson, SeatLabel, shownPairs, type SecretFinding, type SkillDoc, skillSecret, tokenShaped } from "../src/index.ts";
 import { holdsSecret } from "../src/a2a-words.ts";
 import { marked } from "../src/secret-scan.ts";
 
@@ -182,6 +182,19 @@ describe("at core's doors", () => {
     }
     // (And what the JSON says by its names, as ever; and what is no JSON is null.)
     expect([redactedJson({ password: "hunter2hunter2" }), redactedJson(undefined), redactedJson("plain")]).toEqual([redact(JSON.stringify({ password: "hunter2hunter2" })), "null", "\"plain\""]);
+  });
+
+  test("a name in a value that is shown as a credential's says what its value is, whatever hides in the name (9)", () => {
+    for (const [name, hidden] of [...UNDRAWN, ["a return", "\r"]] as const) {
+      const spelled = `pass${hidden}word`;
+      for (const [held, left] of [["hunter2hunter2", "[redacted password assignment]"], [1234567890123, "[redacted password assignment]"], [["hunter2hunter2"], "[redacted password assignment]"], ["short", "short"]] as const) {
+        expect([name, held, JSON.parse(redactedJson({ a: [{ [spelled]: held, n: 1 }] }))]).toEqual([name, held, { a: [{ [spelled]: left, n: 1 }] }] as never);
+      }
+      expect([name, shownPairs({ a: [{ [spelled]: "x", plain: "y" }], [`to${hidden}ken`]: 5 })]).toEqual([name, ['"password":"x"', '"token":5']]);
+    }
+    // (Beside the name it is shown as, neither is lost; and a name that hides nothing is its JSON's alone.)
+    expect(JSON.parse(redactedJson({ "pass\u0007word": "hunter2hunter2", password: "short" }))).toEqual({ "pass\u0007word": "[redacted password assignment]", password: "short" });
+    expect([shownPairs({ password: "x" }), shownPairs("words"), shownPairs(null)]).toEqual([[], [], []]);
   });
 
   test("a notification that holds anything hidden is never ours as it stands, and its words are cleaned with a space for each", () => {

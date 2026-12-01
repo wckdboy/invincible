@@ -617,6 +617,26 @@ function stringsOf(json: string, clean: (said: string) => string): string {
   return parts.join("") + json.slice(at);
 }
 
+/** A name in a value and what it names, as JSON of the name as it is shown: where something hides in the name, and what it names is one thing or a list of them. */
+function shownPair(name: string, of: unknown): string | null {
+  const one = (held: unknown): boolean => held === null || typeof held !== "object";
+  if (!holdsRuns(name) || of === undefined || !(one(of) || (Array.isArray(of) && of.every(one)))) return null;
+  return `${JSON.stringify(withoutRuns(name).text)}:${JSON.stringify(of)}`;
+}
+
+/** Each of those in a value, however deep: what JSON spells a control of hides a credential's name there. */
+export function shownPairs(value: unknown, out: string[] = []): string[] {
+  if (Array.isArray(value)) for (const item of value) shownPairs(item, out);
+  else if (value && typeof value === "object") {
+    for (const [name, of] of Object.entries(value)) {
+      const pair = shownPair(name, of);
+      if (pair !== null) out.push(pair);
+      shownPairs(of, out);
+    }
+  }
+  return out;
+}
+
 /**
  * A value as JSON, with whatever is secret-shaped in its texts and its names, and in the JSON they come to, replaced with a marker. (JSON
  * spells a control character out, and a line's end as two characters, the second a letter: a key with one between its
@@ -626,7 +646,13 @@ export function redactedJson(value: unknown): string {
   const clean = (held: unknown): unknown => {
     if (typeof held === "string") return redactAnswer(held);
     if (held === null || typeof held !== "object" || Array.isArray(held)) return held;
-    return Object.fromEntries(Object.entries(held).map(([name, of]) => [redact(name), of]));
+    return Object.fromEntries(
+      Object.entries(held).map(([name, of]) => {
+        const pair = shownPair(name, of);
+        const credential = pair === null ? undefined : findSecrets(pair).find((f) => f.index <= 1);
+        return [redact(name), credential ? `[redacted ${credential.kind}]` : of];
+      }),
+    );
   };
   return redact(JSON.stringify(value ?? null, (_, held: unknown) => clean(held)));
 }

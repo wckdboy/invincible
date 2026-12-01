@@ -91,6 +91,7 @@ import {
   type DeviceView,
   equalBytes,
   argStrings,
+  shownPairs,
   findSecrets,
   SECRET_REDIRECT,
   type FleetView,
@@ -1520,8 +1521,8 @@ export function createApp(ctx: AppContext) {
   /** The agents a seat here may serve: this node's team's, each as it made them (none here when this node has no team). */
   const seatRoster = (id: string) => ctx.team?.store.agent(id) ?? null;
 
-  /** What is scanned of what isn't text: its JSON, and each text in it as it is (JSON spells a control character out, and a line's end as a letter after a backslash, where a key doesn't begin). */
-  const wordsOf = (value: unknown): string[] => [JSON.stringify(value), ...argStrings(value)];
+  /** What is scanned of what isn't text: its JSON, each text in it as it is (JSON spells a control character out, and a line's end as a letter after a backslash, where a key doesn't begin), and each name in it as it is shown, with what it names. */
+  const wordsOf = (value: unknown): string[] => [JSON.stringify(value), ...argStrings(value), ...shownPairs(value)];
   function guardAgainstSecrets(...texts: string[]): void {
     for (const text of texts) {
       const finding = findSecrets(text, scanOptions)[0];

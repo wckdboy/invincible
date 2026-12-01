@@ -121,6 +121,13 @@ describe("a key with what is never drawn between its characters, at the routes",
     expect([name, said.status === 422 || said.status === 400]).toEqual([name, true]);
   }, 30_000);
 
+  test("a name that is shown as a credential's, in what is scanned as JSON: a control in it hides it from nobody", async () => {
+    for (const name of ["pass\u0007word", "pass\u200bword", "api\u00ad_key"]) {
+      const said = await call("chat", { messages: [{ role: "user", content: "go on" }, { role: "assistant", content: "", calls: [{ id: "c1", name: "look", input: { at: [{ [name]: "hunter2hunter2" }] } }] }, { role: "user", content: "", results: [{ id: "c1", content: "ok" }] }] });
+      expect([name, said.status]).toEqual([name, 422]);
+    }
+  });
+
   test("an approval's edit", async () => {
     const arm = (await call<{ token: string }>("mintArm", { label: "test-arm" })).body.token;
     const asked = await call<{ action: string }>("callConnector", { connector: "forge", tool: "post", args: { text: "Hello" } }, arm);
