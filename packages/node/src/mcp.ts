@@ -85,12 +85,28 @@ export interface McpOptions {
   thread?: string;
 }
 
+/**
+ * What the server says of itself to the model, of the tools it offers and no others: of a line that speaks of several, the
+ * sentences that name one that isn't offered go, and a line whose first does goes whole.
+ */
+export function instructionsFor(offered: ReadonlySet<string>): string {
+  const speaks = (words: string): boolean => [...words.matchAll(/`([a-z_]+)`/g)].every(([, name]) => offered.has(name!));
+  return INSTRUCTIONS.split("\n")
+    .flatMap((line) => {
+      const sentences = line.split(/(?<=\.) (?=[A-Z`])/);
+      return speaks(sentences[0]!) ? [sentences.filter(speaks).join(" ")] : [];
+    })
+    .join("\n");
+}
+
 export function createMcpServer(opts: McpOptions): McpServer {
   const thread = threadNamed(opts.thread);
   const api = new ArmClient(opts.base, opts.token, undefined, thread);
-  const server = new McpServer({ name: "invincible", title: "Invincible", version: opts.version }, { instructions: INSTRUCTIONS });
+  const offered = toolsFor(opts.scopes ?? ARM_DEFAULT_SCOPES).filter((t) => !opts.only || opts.only.includes(t.name));
+  const instructions = opts.only ? instructionsFor(new Set(offered.map((t) => t.name))) : INSTRUCTIONS;
+  const server = new McpServer({ name: "invincible", title: "Invincible", version: opts.version }, { instructions });
 
-  for (const t of toolsFor(opts.scopes ?? ARM_DEFAULT_SCOPES).filter((t) => !opts.only || opts.only.includes(t.name))) {
+  for (const t of offered) {
     server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: t.input, ...(t.annotations ? { annotations: t.annotations } : {}) }, async (args: unknown, extra: { signal?: AbortSignal }) => {
       try {
         // Its requests to the node go with the call's signal, so a caller's cancel stops them there.
