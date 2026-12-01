@@ -24,6 +24,10 @@ interface World {
   documents: Map<string, { body: unknown; status?: number; headers?: Record<string, string> }>;
   addresses: Map<string, string[]>;
   fetched: string[];
+  /** The addresses that don't answer: refused at once, or (the value) held until they are let go of. */
+  down: Map<string, "refused" | "held">;
+  /** The addresses each document was asked at, in order. */
+  at: string[];
   on: { value: boolean };
 }
 
@@ -33,6 +37,8 @@ function world(): World {
   const documents = new Map<string, { body: unknown; status?: number; headers?: Record<string, string> }>();
   const addresses = new Map<string, string[]>([["app.example.test", ["203.0.113.7"]]]);
   const fetched: string[] = [];
+  const down = new Map<string, "refused" | "held">();
+  const tried: string[] = [];
   const on = { value: true };
   documents.set(CIMD, { body: { client_id: CIMD, client_name: "Example App", redirect_uris: [REDIRECT] } });
   const auth = new AuthServer({
@@ -49,6 +55,10 @@ function world(): World {
     // (It is fetched at its checked address, its own name in the Host: told apart here by that name.)
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
       const at = new URL(String(input));
+      tried.push(at.hostname);
+      const how = down.get(at.hostname);
+      if (how === "refused") throw new Error("ECONNREFUSED");
+      if (how === "held") await new Promise((_, gone) => init?.signal?.addEventListener("abort", () => gone(new Error("timed out")), { once: true }));
       const url = `https://${new Headers(init?.headers).get("host")}${at.pathname}`;
       fetched.push(url);
       const doc = documents.get(url);
@@ -58,7 +68,7 @@ function world(): World {
   });
   // An A2A endpoint registers itself as the A2A thread does: its path, its scopes, none of them waiting.
   auth.register({ path: "/a2a", scopes: ["chat"], waiting: [] });
-  return { auth, clock, events, documents, addresses, fetched, on };
+  return { auth, clock, events, documents, addresses, fetched, down, at: tried, on };
 }
 
 const get = (w: World, path: string) => w.auth.handle(new Request(`${ORIGIN}${path}`), new URL(`${ORIGIN}${path}`).pathname, "198.51.100.1");
@@ -200,6 +210,34 @@ describe("authorization", () => {
     for (const address of ["127.0.0.1", "169.254.169.254", "192.168.1.1", "172.20.0.1", "::1", "fd7a:115c:a1e0::1", "fe80::1", "::ffff:10.0.0.1"]) expect(privateAddress(address)).toBe(true);
     for (const address of ["203.0.113.7", "8.8.8.8", "2606:4700::1"]) expect(privateAddress(address)).toBe(false);
   });
+
+  // (A node whose IPv6 goes nowhere resolves it first all the same: Claude Code against a dev node, 1 December 2026.)
+  test("a metadata document whose host's first address doesn't answer is asked at one of the other kind, in the same five seconds", async () => {
+    for (const how of ["refused", "held"] as const) {
+      const w = world();
+      w.addresses.set("app.example.test", ["2606:4700::7", "2606:4700::8", "203.0.113.7", "203.0.113.8"]);
+      w.down.set("[2606:4700::7]", how);
+      const started = performance.now();
+      expect([how, await asked(w)]).toEqual([how, expect.stringMatching(/^ar_/)]);
+      expect([how, w.at, performance.now() - started < 4_000]).toEqual([how, ["[2606:4700::7]", "203.0.113.7"], true]);
+    }
+    // One that answers, whatever it says, is the answer; two of one kind are both asked; and where neither answers, the page says which host.
+    const w = world();
+    w.addresses.set("app.example.test", ["2606:4700::7", "203.0.113.7"]);
+    w.documents.delete(CIMD);
+    expect(await (await get(w, authorizeUrl()))!.text()).toContain("answered 404");
+    expect(w.at).toEqual(["[2606:4700::7]"]);
+    w.at.length = 0;
+    w.addresses.set("app.example.test", ["203.0.113.7", "203.0.113.8", "203.0.113.9"]);
+    for (const address of ["203.0.113.7", "203.0.113.8"]) w.down.set(address, "refused");
+    const page = (await get(w, authorizeUrl()))!;
+    expect([page.status, page.headers.get("location"), w.at]).toEqual([400, null, ["203.0.113.7", "203.0.113.8"]]);
+    expect(await page.text()).toContain("this node couldn&#39;t reach app.example.test, which says who the app is");
+    // (Nor is any asked where one of them is private.)
+    w.at.length = 0;
+    w.addresses.set("app.example.test", ["203.0.113.7", "10.0.0.5"]);
+    expect([(await get(w, authorizeUrl()))!.status, w.at]).toEqual([400, []]);
+  }, 20_000);
 
   test("RFC 6598's shared range, Tailscale's, is private from its first address to its last, and no further", () => {
     // (Its ends, and what is just outside them, from the range the code itself holds; core's own reading of the tailnet's

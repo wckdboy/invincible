@@ -453,9 +453,7 @@ export class AuthServer {
       const addresses = isIP(host) ? [host] : await Promise.race([this.lookup(host), Bun.sleep(OAUTH_LIMITS.metadataTimeoutMs).then(() => [] as string[])]).catch(() => [] as string[]);
       if (!addresses.length) throw new Error(`its metadata document's host (${host}) doesn't resolve`);
       if (addresses.some(privateAddress)) throw new Error(`its metadata document's host (${host}) is a private or local address, which this node never fetches`);
-      response = await this.fetchAt(url, host, addresses[0]!).catch((error: Error) => {
-        throw new Error(error.message === COMPRESSED ? COMPRESSED : "its metadata document couldn't be fetched");
-      });
+      response = await this.fetchAtOne(url, host, addresses);
     } finally {
       this.fetching--;
     }
@@ -486,16 +484,35 @@ export class AuthServer {
   }
 
   /**
+   * A metadata document, asked at two of its host's addresses at the most, all of them checked: the first, and where that
+   * doesn't answer, the first of the other kind (a node whose IPv6 goes nowhere resolves it all the same), or the second.
+   * Each has its half of the time one has.
+   */
+  private async fetchAtOne(url: string, host: string, addresses: readonly string[]): Promise<Response> {
+    const first = addresses[0]!;
+    const other = addresses.find((address) => isIP(address) !== isIP(first)) ?? addresses[1];
+    const tried = other === undefined ? [first] : [first, other];
+    for (const address of tried) {
+      try {
+        return await this.fetchAt(url, host, address, OAUTH_LIMITS.metadataTimeoutMs / tried.length);
+      } catch (error) {
+        if ((error as Error).message === COMPRESSED) throw error;
+      }
+    }
+    throw new Error(`this node couldn't reach ${host}, which says who the app is (its metadata document)`);
+  }
+
+  /**
    * A metadata document, fetched at the very address that was checked: the connection is to that address, while TLS
    * still verifies the host's own name, so a name whose answer changes between the check and the fetch changes nothing.
    */
-  private fetchAt(url: string, host: string, address: string): Promise<Response> {
+  private fetchAt(url: string, host: string, address: string, within: number): Promise<Response> {
     const at = new URL(url);
     const named = at.host;
     at.hostname = isIP(address) === 6 ? `[${address}]` : address;
     const init: RequestInit & { tls?: { serverName: string } } = {
       redirect: "manual",
-      signal: AbortSignal.timeout(OAUTH_LIMITS.metadataTimeoutMs),
+      signal: AbortSignal.timeout(within),
       headers: { accept: "application/json", host: named },
       ...(isIP(host) ? {} : { tls: { serverName: host } }),
     };
