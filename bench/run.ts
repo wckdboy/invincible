@@ -23,6 +23,7 @@ const SUITES: Record<string, () => Promise<{ suite: Suite }>> = {
   notify: () => import("./suites/notify.ts"),
   seats: () => import("./suites/seats.ts"),
   routing: () => import("./suites/routing.ts"),
+  "chat-feel": () => import("./suites/chat-feel.ts"),
   web: () => import("./suites/web.ts"),
   // Need Docker with Kata microVMs (a sandbox host): skipped, and said to be, anywhere else.
   desktop: () => import("./suites/desktop.ts"),

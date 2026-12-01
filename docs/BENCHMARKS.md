@@ -50,9 +50,21 @@ and exits non-zero when something got worse.
 | context | what a run sends its engineer over a whole run |
 | notify | a seeded week of asks and news on two devices: are asks answered in time, and how often does it buzz? |
 | routing | an agent's seeded tasks through the real team runtime with stand-in models: which model does the work, what is verified, and at what cost (below) |
+| chat-feel | your chat on a node of the owner's shape with stand-in models of a set speed: what a call is given by part, what the provider's cache keeps, what is waited for before the model is asked, and our own share of the time (below) |
 | web | the PWA's places on a laptop and a phone: how far what's on screen moves once it is there |
 | desktop | an agent's desktop in a Kata microVM, as the node makes one (below) |
 | hardware | the hardware image: KiCad and FreeCAD in an agent's Kata microVM, by script and through the screen (below) |
+
+### chat-feel: our own share of a chat
+
+A real node answers over its own HTTP (`bench/chat/node.ts`), in the shape of the owner's as counted on 1 December 2026
+(34 memories of its lengths, 5 agents, 11 connectors, 44 archived entries), every word drawn from the seed, with stand-in
+models of a set speed. What is counted is the same on every machine, and CI holds it: the characters a call is given, by
+part, and the tokens they come to at the rate DeepSeek counted the real prompt; the share of a turn's call that the next
+one begins with (what a provider's cache serves, in DeepSeek's order: the system message, then the tools, then the rest);
+the calls waited for before the model is asked; what a client is sent for each character. What is timed is ours alone:
+from your message to the first word and to the end, the stand-ins' time taken off. How a real model's chats feel on a node
+is `invincible doctor --chat`.
 
 ### routing: who does the work, and what it comes to
 
