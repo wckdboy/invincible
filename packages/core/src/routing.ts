@@ -119,13 +119,14 @@ export function roundTask(key: string): string | null {
 const ROUND_FILES = 5;
 
 /** What the notice says: whose task, that it went round on both tiers, that it goes on, and how to stop it. */
-export function roundNotice(input: { agent: string; task: string; id: string; rereads: number; files: readonly string[] }): { title: string; body: string } {
+export function roundNotice(input: { agent: string; task: string; id: string; rereads: number; files: readonly string[]; whose?: string | null }): { title: string; body: string } {
   const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
   const files = input.files.slice(0, ROUND_FILES).map((file) => cut(file, 80));
   const more = input.files.length > ROUND_FILES ? `, and ${input.files.length - ROUND_FILES} more` : "";
   return {
     title: cut(`${input.agent}'s task went round on both tiers`, 200),
-    body: `“${cut(input.task, 300)}” went round on the engineer's models, moved up, and has now read the same files again ${input.rereads} times on the planner's models with nothing changed${files.length ? ` (${files.join(", ")}${more})` : ""}. It goes on until you stop it or its budget ends it. To stop it: its card's Stop, or invincible agents stop task ${input.id}`,
+    // (Whose words the task is made of, where they aren't the owner's: taskWhose.)
+    body: `${input.whose ? `${input.whose} ` : ""}“${cut(input.task, 300)}” went round on the engineer's models, moved up, and has now read the same files again ${input.rereads} times on the planner's models with nothing changed${files.length ? ` (${files.join(", ")}${more})` : ""}. It goes on until you stop it or its budget ends it. To stop it: its card's Stop, or invincible agents stop task ${input.id}`,
   };
 }
 

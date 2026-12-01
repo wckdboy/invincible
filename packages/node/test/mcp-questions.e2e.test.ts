@@ -177,6 +177,24 @@ describe("a question in the middle of a call", () => {
     }
   }, 20_000);
 
+  // The second independent check of 1 December 2026: after your yes, nothing there said whose call it was.
+  test("nor in a call made in words that came through a device others speak through, approved by you", async () => {
+    const asked: string[] = [];
+    const watch = setInterval(() => void admin<{ questions: QuestionView[] }>("questions").then((r) => asked.push(...r.body.questions.map((q) => q.message))), 20);
+    try {
+      const waits = await daemon.connectors.call({ connector: "tracker", tool: "close_issue", args: { title: "Disk half full" }, why: "You asked." }, { kind: "agent", by: "primary", through: "the app's server" });
+      expect(waits.status).toBe("asked");
+      const id = (waits as { action: string }).action;
+      expect((await admin("decideAction", { id, approve: true })).status).toBe(200);
+      const sent = () => daemon.connectors.actions().find((action: ActionView) => action.id === id)!;
+      for (let i = 0; i < 200 && sent().state === "approved"; i++) await Bun.sleep(25);
+      expect([sent().why, sent().state, asked]).toEqual(["The words came through the app's server. You asked.", "done", []]);
+      expect(sent().receipt).toContain(APP_NOT_ASKED);
+    } finally {
+      clearInterval(watch);
+    }
+  }, 20_000);
+
   test("your no goes back as one: the call goes on without what it asked", async () => {
     const call = as<{ result: { body: string } }>(armToken, "callConnector", { connector: "tracker", tool: "file_issue", args: { title: "Flaky test" } });
     const q = await waiting();

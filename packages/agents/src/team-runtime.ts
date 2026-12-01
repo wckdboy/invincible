@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { desktopArgv, desktopBriefing, hardwareBriefing, LOOKING } from "./desktop-command.ts";
-import { addUsage, type AttachmentRef, type ClientCall, goesBack, type OutsideWords, outsideWords, shownIn, TEAM_OUTSIDE, costOf, mergeSpend, OWN_SIGN_IN_TALLY, type NamedRule, type RunEvidence, type Prices, type ChatMessage, type ExecResult, TEAM_PRIMARY, TEAM_LIMITS, TEAM_OWNER, type Agent, type TeamMessage, type TeamOverview, TeamRecruitInput, type TeamRoom, type TeamTask, type TeamTaskChanges, TeamTaskInput, type TeamTaskRecord, type TeamTaskPlan, type TeamTaskRouting, type TeamTrailEntry, type TeamCheckpoint, type TeamHarness, type TeamKeyGrant, type Usage, type UsageLine, beginFor, briefCarriesCommand, roundKey, roundNotice, heldModels, looksToNeedAScreen, randomId, redact, redactedJson, SENSITIVE_WORK, taskKindOf, type SeatKind, seatKindOf, seatVendor, type TaskAccount, LEASE_FILE, VM_GATE_UID_FIRST, VM_GATE_UIDS, VM_GATES, VM_WORK, ownWorkOnly, ownWorkRefusal } from "@invincible/core";
+import { addUsage, type AttachmentRef, type ClientCall, goesBack, type OutsideWords, outsideWords, shownIn, taskWhose, TEAM_OUTSIDE, costOf, mergeSpend, OWN_SIGN_IN_TALLY, type NamedRule, type RunEvidence, type Prices, type ChatMessage, type ExecResult, TEAM_PRIMARY, TEAM_LIMITS, TEAM_OWNER, type Agent, type TeamMessage, type TeamOverview, TeamRecruitInput, type TeamRoom, type TeamTask, type TeamTaskChanges, TeamTaskInput, type TeamTaskRecord, type TeamTaskPlan, type TeamTaskRouting, type TeamTrailEntry, type TeamCheckpoint, type TeamHarness, type TeamKeyGrant, type Usage, type UsageLine, beginFor, briefCarriesCommand, roundKey, roundNotice, heldModels, looksToNeedAScreen, randomId, redact, redactedJson, SENSITIVE_WORK, taskKindOf, type SeatKind, seatKindOf, seatVendor, type TaskAccount, LEASE_FILE, VM_GATE_UID_FIRST, VM_GATE_UIDS, VM_GATES, VM_WORK, ownWorkOnly, ownWorkRefusal } from "@invincible/core";
 import { driverFor, OWN_SIGN_IN, agentModelName, type AgentDriver, type AgentModel, type FollowedRun } from "./harnesses.ts";
 import { HANDED_MARGIN_SECONDS, handedCommand, handedEndCommand } from "./handed-process.ts";
 import { seatVmClearCommand } from "./agent-process.ts";
@@ -1963,7 +1963,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
             roundRaised = true;
             // (Its record keeps it: the notice goes as the task ends, and the routing report reads it after.)
             routing = { ...routing, round: true };
-            deps.roundNotice?.raise({ key: roundKey(task.id), ...roundNotice({ agent: agent.name, task: task.title, id: task.id, rereads: event.rereads, files: event.files }) });
+            deps.roundNotice?.raise({ key: roundKey(task.id), ...roundNotice({ agent: agent.name, task: task.title, id: task.id, rereads: event.rereads, files: event.files, whose: taskWhose(task) }) });
           }
           // What proves it, kept for its record: each gate before the work and in the last round, and the last verdict.
           if (event.type === "baseline") proof.before = event.results.map((g) => g.exitCode);

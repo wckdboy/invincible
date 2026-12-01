@@ -108,6 +108,13 @@ describe("what a notification may say: fixed words only", () => {
     // A connected app's is never said as your agent's, and is approved only in the app, where it is named.
     const apps = actionItem({ ...waiting, class: "outward", by: `arm:app.ag_${"A".repeat(22)}` }, now)!;
     expect(apps).toMatchObject({ title: "A connected app asks your approval", action: { approvable: false } });
+    // Nor is one made in words that came through a device others speak through, whichever agent made it.
+    for (const why of ["The words came through the app's server. You asked.", "One like it may have gone through. The words came through the agent threads."]) {
+      const through = actionItem({ ...waiting, class: "outward", by: "arm:primary", why }, now)!;
+      expect(through).toMatchObject({ title: "Others' words ask your approval", action: { approvable: false } });
+      expect(JSON.stringify(through)).not.toContain("server");
+    }
+    expect(actionItem({ ...waiting, class: "outward", by: "arm:primary", why: "You asked." }, now)).toMatchObject({ title: "Your agent asks your approval", action: { approvable: true } });
     expect(actionItem({ ...waiting, class: "outward", by: "arm:claude-code" }, now)).toMatchObject({ title: "Your agent asks your approval", action: { approvable: true } });
     // One that a standing order answers in the same moment is never told.
     expect(actionItem({ ...waiting, requestedMs: now - 1000 }, now)).toBeNull();

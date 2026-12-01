@@ -1,4 +1,4 @@
-import { beforeLine, boundWord, moneyLabel, plainLine, plainText, visibleText, whyShown } from "@invincible/core";
+import { beforeLine, boundWord, cameThrough, moneyLabel, plainLine, plainText, visibleText, whyShown } from "@invincible/core";
 import type { StateLook } from "../../../../apps/web/src/lib/agent-state.ts";
 import { type StepGroup, workedFor } from "../../../../apps/web/src/lib/steps.ts";
 import type { WorkRow } from "../../../../apps/web/src/lib/work.ts";
@@ -263,6 +263,8 @@ export interface AskView {
   by: string;
   /** The connected app that asks, by its grant and name; absent: none does. */
   app?: { id: string; name: string };
+  /** What a proposal's words came through, by its name, where they aren't yours (an approval's reason says it): absent: they are. */
+  through?: string;
   task: string | null;
   title: string | null;
   why: string | null;
@@ -290,6 +292,7 @@ export function askBody(ask: AskView, style: Style): string[] {
   const label = (char: string) => visibleText(char).text;
   const body: string[] = [];
   if (ask.app) body.push(paint(style, "needs", "from an app you connected, not your agent"));
+  if (ask.through !== undefined) body.push(paint(style, "needs", plainLine(cameThrough(ask.through))));
   if (ask.kind === "proposal") body.push(ask.app ? "to have a task started" : "to start a task it proposed");
   else body.push(`${visibleText(ask.op).text} (${ask.class})`);
   for (const [key, value] of Object.entries(ask.inputs)) {

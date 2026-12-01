@@ -61,6 +61,7 @@ const ALONE: Record<string, Record<string, [number, string]>> = {
     anew: [4, "both, of work going on in one"],
     madeOf: [7, "both, of a new task"],
     createTask: [6, "both, written with it"],
+    taskOf: [2, "a device's name as it is said, beside its id"],
     resume: [1, "an app's answered work is taken up by its id alone, its app named; a device's is yours to take up as any"],
   },
   "team.ts": {
@@ -72,7 +73,7 @@ const ALONE: Record<string, Record<string, [number, string]>> = {
     mayStart: [1, "an answered app's work starts only while the app's access stands; a device's is stopped as its word is taken back"],
   },
   "team-cli.ts": {
-    teamCommand: [9, "an app's work is named as the app's, and its yes says it back"],
+    teamCommand: [11, "an app's work is named as the app's, and its yes says it back; a device's says whose words it is, where it is listed and as it is approved"],
   },
   "server.ts": {
     whoseWords: [1, "the notion"],
@@ -104,7 +105,7 @@ const ALONE: Record<string, Record<string, [number, string]>> = {
     mayHaveGone: [1, "a notice names the app"],
     send: [1, "an approved call's, where its caller is all that is kept of it: an app's"],
     namesItsApp: [1, "a yes to an app's call says it back"],
-    sendApproved: [1, "an app's call is approved on its own node"],
+    sendApproved: [2, "an app's call is approved on its own node; and a call whose reason says its words came through a device (saysCameThrough, beside it) has no question of a server's reach you, as an app's hasn't"],
     covering: [1, "an order that names an app is one signed here"],
     sign: [1, "the same, as it is signed"],
   },

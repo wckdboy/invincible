@@ -1,4 +1,4 @@
-import { taskAppAsk } from "./app-asks.ts";
+import { taskAppAsk, taskCameThrough } from "./app-asks.ts";
 import { avatarExpression, type AvatarExpression } from "@invincible/core/avatar";
 import type { TeamDelivery, TeamMessage, TeamRoom, TeamSnapshot, TeamTask, Agent } from "@invincible/core/team";
 import type { AgentState } from "./agent-state.ts";
@@ -130,7 +130,8 @@ function proposing(proposed: TeamTask[], by: (id: string) => string | null, node
   const app = taskAppAsk(latest, nameOf);
   if (app) return `${app.line}: ${titled(latest)}${proposed.length > 1 ? `, and ${proposed.length - 1} more` : ""}`;
   const who = latest.proposedBy ? by(latest.proposedBy) : null;
-  return `${handing(latest, nodes) ?? `${who ? `${who} proposes` : "Proposes"} ${titled(latest)}`}${proposed.length > 1 ? `, and ${proposed.length - 1} more` : ""}`;
+  const whose = taskCameThrough(latest);
+  return `${whose ? `${whose} ` : ""}${handing(latest, nodes) ?? `${who ? `${who} proposes` : "Proposes"} ${titled(latest)}`}${proposed.length > 1 ? `, and ${proposed.length - 1} more` : ""}`;
 }
 
 /** The same as it would ask it (RosterRow.plain): its own, a question; another's, who suggests it. */
@@ -139,7 +140,8 @@ function proposingPlain(proposed: TeamTask[], by: (id: string) => string | null,
   const app = taskAppAsk(latest, nameOf);
   if (app) return `${app.line}: ${titled(latest)}`;
   const who = latest.proposedBy ? by(latest.proposedBy) : null;
-  return handing(latest, nodes) ?? (who ? `${who} suggests ${titled(latest)}` : `Shall I start ${titled(latest)}?`);
+  const whose = taskCameThrough(latest);
+  return `${whose ? `${whose} ` : ""}${handing(latest, nodes) ?? (who ? `${who} suggests ${titled(latest)}` : `Shall I start ${titled(latest)}?`)}`;
 }
 
 /** How a task ended, when that is the latest thing to say: its verdict as its proof allows (verdictOf, from its record),

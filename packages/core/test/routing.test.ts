@@ -147,6 +147,7 @@ describe("work going round on both tiers: a notice, so you are told at once", ()
     const raised = Bodies["notice.raised"].safeParse({ key: roundKey("task-a1b2c3d4e5f6"), severity: "warn", source: ROUND_SOURCE, at: 1, ...n });
     expect(raised.success).toBe(true);
     // A long title or many files stay within what a notice holds.
+    expect(roundNotice({ agent: "Ada", task: "Sync", id: "task-a1b2c3d4e5f6", rereads: 8, files: [], whose: "The words came through the app's server." }).body).toStartWith("The words came through the app's server. “Sync” went round");
     const long = roundNotice({ agent: "Ada", task: "x".repeat(5000), id: "task-a1b2c3d4e5f6", rereads: 8, files: Array.from({ length: 40 }, (_, i) => `src/${"d".repeat(60)}/f${i}.ts`) });
     expect(Bodies["notice.raised"].safeParse({ key: roundKey("task-a1b2c3d4e5f6"), severity: "warn", source: ROUND_SOURCE, at: 1, ...long }).success).toBe(true);
   });

@@ -1,6 +1,6 @@
 import { handedAsk, handedDispatch, handedFrom, handedLine, handedProposal, type HandedTask, handedState } from "@invincible/core/handoff-words";
 import type { AppAsk } from "@invincible/core/app-ask";
-import { askedByApp, taskAppAsk } from "./app-asks.ts";
+import { askedByApp, taskAppAsk, taskCameThrough } from "./app-asks.ts";
 import { interventionWords } from "@invincible/core/interventions";
 import type { TeamTask } from "@invincible/core/team";
 import { factsOfRecord, verdictOf } from "./steps.ts";
@@ -132,18 +132,21 @@ export const gatesLine = (gates: readonly string[]): string | null => (gates.len
 export const latestLine = (task: Pick<TeamTask, "progress">): string => (task.progress ?? "").trim().split("\n")[0]?.trim() ?? "";
 
 /** Who gave a task to the agents rather than to an agent by name (null: it was given by name, another node handed it over, or a connected app asked: proposedLine says whose). */
-export const givenLine = (task: Pick<TeamTask, "givenBy"> & Partial<Pick<TeamTask, "app">>): string | null =>
-  task.app ? null : task.givenBy === "owner" ? "Given to the agents by you" : task.givenBy === "primary" ? "Given to the agents by your agent" : null;
+export const givenLine = (task: Pick<TeamTask, "givenBy"> & Partial<Pick<TeamTask, "app" | "through" | "throughName">>): string | null =>
+  task.app ? null : task.through !== undefined && task.givenBy === "primary" ? `Given through ${task.throughName ?? "a device others speak through"}` : task.givenBy === "owner" ? "Given to the agents by you" : task.givenBy === "primary" ? "Given to the agents by your agent" : null;
 
 /** Who wrote a task, when an agent did (null: you or the primary gave it): `proposer` is that agent's name. */
-export const proposedLine = (task: Pick<TeamTask, "proposedBy" | "status"> & Partial<Pick<TeamTask, "app" | "assignee">>, proposer: string | null, nameOf: (id: string) => string = (id) => id): string | null => {
+export const proposedLine = (task: Pick<TeamTask, "proposedBy" | "status"> & Partial<Pick<TeamTask, "app" | "assignee" | "through" | "throughName">>, proposer: string | null, nameOf: (id: string) => string = (id) => id): string | null => {
+  // (Whose words it is made of first: what an agent wrote on them isn't its own idea.)
+  const through = taskCameThrough(task);
+  const whose = through ? `${through} ` : "";
   // A connected app's, its own or one an agent passed on: the app first, never the agent's own proposal.
   if (task.app) {
     const ask = taskAppAsk({ app: task.app, assignee: task.assignee ?? "", proposedBy: task.proposedBy }, nameOf)!;
-    return task.status === "proposed" ? `${ask.line}: it starts when you approve it` : askedByApp(task)!;
+    return `${whose}${task.status === "proposed" ? `${ask.line}: it starts when you approve it` : askedByApp(task)!}`;
   }
   if (!task.proposedBy) return null;
-  return task.status === "proposed" ? `${proposer ?? task.proposedBy} proposes this: it starts when you approve it` : `Proposed by ${proposer ?? task.proposedBy}`;
+  return `${whose}${task.status === "proposed" ? `${proposer ?? task.proposedBy} proposes this: it starts when you approve it` : `Proposed by ${proposer ?? task.proposedBy}`}`;
 };
 
 /** Who a task came by: the node that handed it over, by its name (null: your fleet names none), and the agent that wrote it, by its. */
@@ -154,7 +157,7 @@ interface Came {
   nameOf?: (id: string) => string;
 }
 /** What is read of a task, a connected app's among them. */
-type AskedTask = HandedTask & Partial<Pick<TeamTask, "app" | "assignee">>;
+type AskedTask = HandedTask & Partial<Pick<TeamTask, "app" | "assignee" | "through" | "throughName">>;
 /** A connected app's ask (core's app-ask.ts): said first wherever it shows, never as an agent's or a node's. Null: no app's. */
 const appsAsk = (task: AskedTask, nameOf: (id: string) => string = (id) => id) => taskAppAsk({ app: task.app, assignee: task.assignee ?? "", proposedBy: task.proposedBy }, nameOf);
 
@@ -172,10 +175,13 @@ export const whoLine = (task: AskedTask, by: Came): string | null =>
  * agent's proposal, or by name. No full stop: its time follows it after a dot ("Given to Ada by name · just now"). */
 export function dispatchWords(task: AskedTask, agent: string, by: Came): string {
   const app = appsAsk(task, by.nameOf);
-  if (app) return task.status === "proposed" ? `${app.line}: it starts when you approve it` : `${askedByApp(task)}${task.app?.approved ? ", and you approved it" : ""}`;
+  const through = taskCameThrough(task);
+  const whose = through ? `${through} ` : "";
+  if (app) return `${whose}${task.status === "proposed" ? `${app.line}: it starts when you approve it` : `${askedByApp(task)}${task.app?.approved ? ", and you approved it" : ""}`}`;
   const handed = handedDispatch(task, agent, by.node);
   if (handed) return handed;
-  if (task.proposedBy) return task.status === "proposed" ? `${by.proposer ?? task.proposedBy} proposes it: it starts when you approve it` : `${by.proposer ?? task.proposedBy} proposed it, and it was approved`;
+  if (task.proposedBy) return `${whose}${task.status === "proposed" ? `${by.proposer ?? task.proposedBy} proposes it: it starts when you approve it` : `${by.proposer ?? task.proposedBy} proposed it, and it was approved`}`;
+  if (through) return `Given through ${task.throughName ?? "a device others speak through"}, and ${agent} took it`;
   if (task.givenBy === "primary") return `Your agent gave it to the agents, and ${agent} took it as best suited`;
   if (task.givenBy === "owner") return `You gave it to the agents, and ${agent} took it as best suited`;
   return `Given to ${agent} by name`;

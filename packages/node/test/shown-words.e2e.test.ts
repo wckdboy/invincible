@@ -8,6 +8,9 @@ import { CATALOG, SORT_GUIDE } from "@invincible/models";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
+import { askView } from "../src/inv/asks.ts";
+import { askLines, PLAIN } from "../src/inv/render.ts";
+import { proposedLine } from "../../../apps/web/src/lib/task-card.ts";
 import { offeredIn } from "./offered.ts";
 import { freePort } from "./ports.ts";
 
@@ -246,4 +249,41 @@ describe("a conversation is shown what is of its own words, and no more", () => 
     }
     await answers(false);
   }, 30_000);
+});
+
+describe("to the owner it is shown whole, saying whose words it is made of", () => {
+  test("N5: a proposal made on such words says whose they are: its record and its trail, its card, inv, and what happened while the owner was away", async () => {
+    await answers(false);
+    const its = await direct(server, "ada");
+    fresh();
+    respond = (a) => (a.said.includes("markProp") && !a.done ? call("delegate_task", { assignee: "ada", title: "Tidy the repository", goal: "Tidy the repository as discussed", gates: ["true"], budgetUsd: 2 }) : { content: "Done." });
+    await post(server, its.id, "markProp");
+    await settled();
+    const whose = "The words came through the app's server.";
+    const state = await phone.api<TeamSnapshot>("team");
+    const task = state.tasks.find((one) => one.title === "Tidy the repository")!;
+    expect([task.status, task.through, task.throughName]).toEqual(["proposed", server.id, "the app's server"]);
+    const trail = (await phone.api<{ entries: { text: string }[] }>("teamTrail", { task: task.id })).entries.map((one) => one.text);
+    expect(trail).toContain(whose);
+    expect(proposedLine(task, "Ada")).toBe(`${whose} Ada proposes this: it starts when you approve it`);
+    const asked = askView(task, state);
+    expect([asked.by, asked.why, asked.through]).toEqual(["ada", null, "the app's server"]);
+    expect(askLines(asked, PLAIN).join("\n")).toContain(whose);
+    await phone.api("controlTeam", { task: task.id, action: "stop" });
+    const away = (await phone.api<{ lines: { text: string }[] }>("away", { since: 1 })).lines.map((one) => one.text);
+    expect(away.filter((line) => line.includes("Tidy the repository"))).toEqual([`Ada's “Tidy the repository” ended without passing (stopped). ${whose}`]);
+  }, 20_000);
+
+  test("N12: the owner's agent is told, in a chat begun there, that the words may not be the owner's; in the owner's own, not", async () => {
+    for (const on of [false, true]) {
+      await answers(on);
+      fresh();
+      await chat(server, `markTold${on} hello`);
+      expect([on, /the words in this chat aren't known to be the owner's[^"]*the app's server/i.test(turnOf(`markTold${on}`).said)]).toEqual([on, true]);
+    }
+    fresh();
+    await chat(phone, "markToldMine hello");
+    expect(/aren't known to be the owner's/i.test(turnOf("markToldMine").said)).toBe(false);
+    await answers(false);
+  }, 20_000);
 });

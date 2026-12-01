@@ -56,6 +56,8 @@ import {
   toolDigest,
   UNKNOWN_ASKS_MS,
   utf8,
+  cameThrough,
+  saysCameThrough,
 } from "@invincible/core";
 import {
   callMcpTool,
@@ -720,7 +722,7 @@ export class ConnectorService {
       const own = before ? null : judged;
       const order = before ? undefined : covering;
       // (Kept in an agent's, where apps from before its view's `before` read it; an app's is its own words alone.)
-      const why = [app ? "" : (before?.said ?? ""), caller.through === undefined ? "" : `The words came through ${caller.through}.`, input.why ? redact(input.why) : ""].filter(Boolean).join(" ").slice(0, 500);
+      const why = [app ? "" : (before?.said ?? ""), caller.through === undefined ? "" : cameThrough(caller.through), input.why ? redact(input.why) : ""].filter(Boolean).join(" ").slice(0, 500);
       if (manifest.package) this.o.local.query("INSERT INTO action_packages (id, digest) VALUES (?, ?)").run(id, digest);
       this.o.store.emit(this.o.identity, "action.requested", {
         id,
@@ -916,7 +918,7 @@ export class ConnectorService {
   private mayHaveGone(action: ActionView, why: string): void {
     // (A connected app's is named as the app's: never taken for your agent's.)
     const grant = appOfCaller(action.by);
-    const asked = grant === null ? "" : `asked by ${connectedApp(this.appNamed(grant) ?? "an app")}`;
+    const asked = grant === null ? (saysCameThrough(action.why) ? "asked in words that came through a device others speak through, or an agent you connected" : "") : `asked by ${connectedApp(this.appNamed(grant) ?? "an app")}`;
     const label = installedConnector(this.o.store, action.connector)?.label ?? action.connector;
     const under = action.order ? "under your standing order" : action.self ? "on your agent's own approval" : "after your approval";
     try {
@@ -1558,7 +1560,7 @@ export class ConnectorService {
       this.asFiled(manifest, action);
       sending = true;
       // A native is told whether the approval was its own, and what it stood on when that was just now.
-      result = await this.send(manifest, request, action.by, context ?? { own: action.self });
+      result = await this.send(manifest, request, action.by, context ?? { own: action.self }, undefined, appOfCaller(action.by) !== null || saysCameThrough(action.why));
       ok = result.ok;
       status = result.status;
       receipt = secret ? sized(result) : excerpt(result, 1500);

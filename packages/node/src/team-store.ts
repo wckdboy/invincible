@@ -10,7 +10,7 @@ import {
   type Agent, type TeamRoom, type TeamMessage, type TeamTask, type TeamDelivery, type TeamSnapshot, type TeamRoomView, type TeamWorkStatus, type TeamOverview,
   mergingOf, TeamMergeInput, TeamOutcomeInput, TeamOwnDailyInput, type TeamOutcomeStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamCheckpoint, type TeamSteer, heldModels, SENSITIVE_WORK,
 } from "../../core/src/team.ts";
-import { appName } from "../../core/src/app-ask.ts";
+import { cameThrough } from "../../core/src/app-ask.ts";
 import { appGiver } from "../../core/src/apps.ts";
 import { type InterventionKind, type NorthStar, northStar } from "../../core/src/interventions.ts";
 import { TaskAccount } from "../../core/src/seats.ts";
@@ -281,6 +281,8 @@ export class TeamStore {
   }
 
   close(): void { this.db.close(); }
+  /** What a device others speak through, or an agent you connected, is called, by its id: the server's, which knows them. */
+  names: (id: string) => string = (id) => (id.startsWith("arm:") ? "an agent you connected" : "a device others speak through");
   private day(): string { return new Date(this.now()).toISOString().slice(0, 10); }
   private turns(agent: string): number { return this.db.query<{ turns: number }, [string, string]>("SELECT turns FROM team_usage WHERE agent = ? AND day = ?").get(agent, this.day())?.turns ?? 0; }
   /** The primary's own computer: its persistent VM, bound as an agent's workspace is (null: it has none yet). */
@@ -920,6 +922,8 @@ export class TeamStore {
       // is the work the primary offers an idle agent from your backlog (backlog.ts): a proposal isn't a give.
       const proposed = propose ? { proposedBy: agent ?? givenBy ?? TEAM_PRIMARY } : {};
       const key = this.insertJob("task", room.id, input.assignee, chain, { title: input.title, goal: input.goal, dependsOn: input.dependsOn ?? [], gates: input.gates ?? [], ...(input.budgetUsd !== undefined ? { budgetUsd: input.budgetUsd } : {}), verified: false, progress: "", output: "", ...(givenBy ? { givenBy } : {}), ...(input.outcome ? { outcome: input.outcome } : {}), ...(models ? { models: [...models] } : {}), ...(from ? { from } : {}), ...(by.fix ? { fix: by.fix } : {}), ...(app ? { app } : {}), ...(through ? { through } : {}), ...(before ? { since: before.since ?? before.createdAt } : {}), ...proposed }, propose ? "proposed" : "queued");
+      // (Whose words it is made of, on its trail from the first.)
+      if (through !== undefined) this.noteTask(key, cameThrough(this.names(through)));
       if (by.own) this.db.query("INSERT INTO team_own(task,usd,at) VALUES(?,?,?)").run(key, input.budgetUsd ?? 0, this.now());
       return this.task(key)!;
     })();
@@ -1005,7 +1009,7 @@ export class TeamStore {
   job(id: string): TeamJob | null { const row = this.jobRow(id); return row ? jobOf(row) : null; }
   private taskOf(row: JobRow): TeamTask {
     const data = JSON.parse(row.data) as Pick<TeamTask, "title" | "goal" | "dependsOn" | "gates" | "budgetUsd" | "verified" | "progress" | "output" | "record" | "changes" | "givenBy" | "proposedBy" | "interventions" | "outcome" | "models" | "from" | "fix" | "app" | "since" | "shipped" | "steers" | "through">;
-    return { ...data, id: row.id, room: row.room, assignee: row.agent, chainId: row.chain_id, status: row.status, error: row.error, createdAt: row.created_at, updatedAt: row.updated_at };
+    return { ...data, ...(data.through === undefined ? {} : { throughName: this.names(data.through) }), id: row.id, room: row.room, assignee: row.agent, chainId: row.chain_id, status: row.status, error: row.error, createdAt: row.created_at, updatedAt: row.updated_at };
   }
   task(id: string): TeamTask | null { const row = this.jobRow(id); return row?.kind === "task" ? this.taskOf(row) : null; }
   /** Keep current work visible however much history accumulated while it ran. The active query

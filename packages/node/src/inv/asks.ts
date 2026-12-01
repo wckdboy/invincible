@@ -27,7 +27,7 @@ function askerOf(by: string, primary: string): string {
 export function askView(item: ActionView | TeamTask, snapshot: Pick<TeamSnapshot, "tasks">, whoami: Pick<Whoami, "primaryName"> | null = null): AskView {
   if ("assignee" in item) {
     const inputs = { title: item.title, goal: item.goal, ...(item.gates.length ? { gates: item.gates } : {}), ...(item.budgetUsd !== undefined ? { budgetUsd: item.budgetUsd } : {}) };
-    const view: AskView = { id: item.id, kind: "proposal", op: "task.start", inputs, class: "proposal", by: item.app ? connectedApp(item.app.name) : (item.proposedBy ?? item.assignee), ...(item.app ? { app: item.app } : {}), task: item.id, title: plainLine(item.title), why: null, expires: null, hidden: 0 };
+    const view: AskView = { id: item.id, kind: "proposal", op: "task.start", inputs, class: "proposal", by: item.app ? connectedApp(item.app.name) : (item.proposedBy ?? item.assignee), ...(item.app ? { app: item.app } : {}), ...(item.through === undefined ? {} : { through: item.throughName ?? "a device others speak through" }), task: item.id, title: plainLine(item.title), why: null, expires: null, hidden: 0 };
     return { ...view, hidden: hiddenIn(view).length };
   }
   const agent = askingAgent(item);

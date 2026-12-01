@@ -1,7 +1,7 @@
 import type { ActionView, NoticeView, TeamTask } from "@invincible/core";
 import { againStays, answerGoesBack, appName, CONNECTED_APP, connectedApp } from "@invincible/core/app-ask";
 
-export { actionAppAsk, answerGoesBack, taskAppAsk } from "@invincible/core/app-ask";
+export { actionAppAsk, answerGoesBack, taskAppAsk, taskCameThrough } from "@invincible/core/app-ask";
 
 /*
  * A connected app's asks as the web says them (core's app-ask.ts): the app first and marked, never as your agent's. A

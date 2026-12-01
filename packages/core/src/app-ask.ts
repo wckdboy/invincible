@@ -76,5 +76,15 @@ export function taskAppAsk(task: { app?: AskingApp; assignee: string; proposedBy
 /** A task for an outside agent in a connected app's words, as it asks you, or null (no app's). `agent`: the outside agent, called so in a sentence. */
 export const outsideAppAsk = (task: { app?: AskingApp }, agent: string): AppAsk | null => (task.app ? appAsk(task.app, { kind: "task", agent, passedOn: "your agent" }) : null);
 
+/** Whose words something is made of, where they came through a device others speak through, or an agent you connected, by its name: said beside it wherever it is shown to you. */
+export const cameThrough = (name: string): string => `The words came through ${name}.`;
+/** The same, of a task; null: none's. */
+export const taskCameThrough = (task: { through?: string; throughName?: string }): string | null => (task.through === undefined ? null : cameThrough(task.throughName ?? "a device others speak through"));
+/** Whether an approval's reason says they did (Invincible says it first: a reason that says so itself only holds it closer). */
+export const saysCameThrough = (why: string | null | undefined): boolean => /(?:^|[.!?)] )The words came through /.test(why ?? "");
+/** Whose a task is, in a sentence, where its words aren't yours: an app's, and what they came through; null: they are yours. */
+export const taskWhose = (task: { app?: AskingApp; through?: string; throughName?: string }): string | null =>
+  [task.app && `Asked by ${connectedApp(task.app.name)}.`, taskCameThrough(task)].filter(Boolean).join(" ") || null;
+
 /** An approval a connected app asked for, or null (no app's). `service`: the connector as it is shown. */
 export const actionAppAsk = (action: { app?: AskingApp }, service: string): AppAsk | null => (action.app ? appAsk(action.app, { kind: "call", service }) : null);

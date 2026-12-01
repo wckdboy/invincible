@@ -658,6 +658,8 @@ export interface TeamTask {
   app?: TeamTaskApp;
   /** The device others speak through, or the agent you connected, whose words it is made of (TEAM_SCOPE), by its id (outsideWords). Absent: none's. */
   through?: string;
+  /** Its name, as it is said (taskCameThrough): its node's as the task is read, kept in no record. Absent with `through`. */
+  throughName?: string;
   /** When the work it gives again or fixes was first made; absent: it is neither. */
   since?: number;
   /** Each time you stepped in on it, by how (absent: never). */

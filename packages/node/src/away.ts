@@ -1,4 +1,4 @@
-import type { AwayLine, LoopRunView, NoticeView, TeamTask } from "@invincible/core";
+import { type AwayLine, type LoopRunView, type NoticeView, taskWhose, type TeamTask } from "@invincible/core";
 
 /*
  * While you were away (PLAN #37): what happened since you last looked, in a few lines, from what the node holds and no
@@ -38,8 +38,11 @@ export function awayLines(input: AwayInput): AwayLine[] {
   }
   for (const t of ended.slice(0, AWAY_TASKS)) {
     const who = input.name(t.assignee);
-    if (t.status === "done" && t.verified) lines.push({ text: `${who} finished ${quoted(t.title)}, verified.`, tone: "ok" });
-    else lines.push({ text: `${who}'s ${quoted(t.title)} ended without passing${t.status === "stopped" || t.error === "stopped" ? " (stopped)" : ""}.`, tone: "danger" });
+    // (Whose words it was made of, where they aren't yours.)
+    const whose = taskWhose(t);
+    const said = whose ? ` ${whose}` : "";
+    if (t.status === "done" && t.verified) lines.push({ text: `${who} finished ${quoted(t.title)}, verified.${said}`, tone: "ok" });
+    else lines.push({ text: `${who}'s ${quoted(t.title)} ended without passing${t.status === "stopped" || t.error === "stopped" ? " (stopped)" : ""}.${said}`, tone: "danger" });
   }
   // Its outcomes: a question waits on you; a report is news. (Other notices are the Inbox's, and counted below.)
   for (const n of input.notices.filter((n) => !n.dismissed && n.at > input.since && n.source.startsWith("outcome:")).sort((a, b) => b.at - a.at)) {
