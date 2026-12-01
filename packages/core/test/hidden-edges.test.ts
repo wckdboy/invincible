@@ -98,6 +98,28 @@ describe("a key with something hidden in it, beside something else that hides an
     for (const words of [`Key\u200b${key.slice(0, 18)}\u200bword`, `Key\u200b${key}1`, `Key\u200b${key}1x`, "AK\u200bIA of \u200bwords", "sk-\u200bwords and\u200b more"]) expect([words, findSecrets(words).filter((f) => KINDS.has(f.kind))]).toEqual([words, []]);
   });
 
+  // (Said in SECURITY.md: what is found where it needn't be, and what isn't found.)
+  test("a name that begins as a key does is one with the field after it, where a control is all that parts them; a line's end parts them (1)", () => {
+    const hash = "0f6a77a3c9e1b2d4f5a6b7c8d9e0f1a2b3c4d5e6";
+    for (const [name, kind] of [["sk-login-fix", "API key (sk-…)"], ["tp-link", "Xiaomi MiMo Token Plan key"], ["hf_models", "Hugging Face token"]] as const) {
+      for (const control of ["\u0000", "\u001f", "\r"]) expect([name, control, redact(`${name}${control}${hash} main`)]).toEqual([name, control, `[redacted ${kind}] main`]);
+      for (const parted of ["\n", "\t", " "]) expect([name, parted, findSecrets(`${name}${parted}${hash} main`)]).toEqual([name, parted, []]);
+      expect([name, findSecrets(`${name}\u0000Ada Example\u0000`)]).toEqual([name, []]);
+    }
+  });
+
+  test("a key glued to a word's letters, another kind's prefix among them, isn't one, as ever: what hides between them is an edge, and nothing is none (8)", () => {
+    const [aws, github] = [KEYS.find(([kind]) => kind === "AWS access key")![1], KEYS.find(([kind]) => kind === "GitHub token")![1]];
+    for (const [prefix, key] of [["gw_", aws], ["hf_", github], ["ghp_", github], ["AIza", aws]] as const) {
+      for (const spelled of [key, `${key.slice(0, 6)}\u200b${key.slice(6)}`]) {
+        expect([prefix, spelled, findSecrets(`${prefix}${spelled} x`)]).toEqual([prefix, spelled, []]);
+        expect([prefix, spelled, redact(`${prefix}\u200b${spelled} x`)]).toEqual([prefix, spelled, `${prefix}\u200b[redacted ${key === aws ? "AWS access key" : "GitHub token"}] x`]);
+      }
+    }
+    // (After a prefix that ends in a dash, a word begins.)
+    expect(findSecrets(`sk-${aws}`).map((f) => f.kind)).toEqual(["API key (sk-…)", "AWS access key"]);
+  });
+
   test("a signed token after a word and what hides, split: a seat's door", () => {
     const signed = ["eyJ0eXAiOiJK", "eyJmYWtlIjox", "FAKEFAKEFAKE"].join(".");
     for (const hidden of HIDDEN) {

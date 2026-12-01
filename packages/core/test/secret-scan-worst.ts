@@ -1,4 +1,4 @@
-import { findSecrets, redact, SCAN_LIMIT, signedTokens } from "../src/secret-scan.ts";
+import { findSecrets, redact, redactAnswer, SCAN_LIMIT, signedTokens } from "../src/secret-scan.ts";
 
 /*
  * Run by secret-scan-linear.test.ts, in a process of its own that can be ended (a pattern that backtracks can't be): the
@@ -59,6 +59,15 @@ export const WORST: Record<string, string> = {
     ),
   ),
   ...Object.fromEntries(["eyJ-", "eyJ.", "eyJabcdefgh.", "eyJabcdefgh.abcdefgh.", "-eyJabcdefgh", "a."].map((unit) => [`${JSON.stringify(unit)}, as signed tokens`, run(unit)])),
+  // JSON, read string by string: backslashes, strings of one escape, JSON in JSON, and what is never closed.
+  "JSON of backslashes": `["${run("\\\\")}"]`,
+  "JSON of strings of one escape each": `[${run('"\\n",')}1]`,
+  "JSON whose strings hold a key each, after a line's end": `[${run(`"\\nAKIA${"FAKE".repeat(4)}",`)}1]`,
+  "JSON in JSON, twelve deep": Array.from({ length: 12 }).reduce<string>((text) => JSON.stringify([text]), `x\n${"FAKE ".repeat(200)}`),
+  "JSON of quotes escaped, never closed": `["${run('\\"')}`,
+  "escapes, again and again": run("\\n"),
+  "escapes, and a key's beginning": run("\\nsk-"),
+  "escapes, and something hidden": run("\\nsk-\u200b"),
   "signed tokens, and what hides at the end alone": `${run("eyJabcdefgh.a.")}\u200b`,
 };
 
@@ -86,6 +95,7 @@ if (import.meta.main) {
     const started = process.cpuUsage();
     findSecrets(text);
     redact(text, ["FAKE-known-value"]);
+    if (name.startsWith("JSON")) redactAnswer(text, ["FAKE-known-value"]);
     signedTokens(text, 8);
     const spent = process.cpuUsage(started);
     console.log(JSON.stringify({ name, ms: Math.round((spent.user + spent.system) / 1000) }));
