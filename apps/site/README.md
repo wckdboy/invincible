@@ -1,6 +1,7 @@
 # invincible.sh
 
-The project's site: what Invincible is, the one line that installs it, and the apps. Astro's static pages and one small
+The project's site: what Invincible is now (Invincible Wrangler, the orchestrator, and Invincible-Agent, the harness),
+what each can be had as today, and the pages the apps' store listings link to. Astro's static pages and one small
 Cloudflare Worker. It is its own project with its own lockfile, so an install of Invincible never brings its tools.
 
 ```sh
@@ -14,39 +15,37 @@ bun scripts/measure.ts --shots <dir>   # against the preview: first load, weight
 
 | Path | What |
 |---|---|
-| `/` | The page, to a browser. To `curl` and `wget` (`curl -fsSL https://invincible.sh \| bash`), the installer: `src/worker.ts`, the one path besides `/install` that runs the Worker |
-| `/install`, `/install.sh` | `scripts/install.sh`, exactly as the repository has it (the page shows its SHA-256, and the check fails if they differ) |
-| `/mac/appcast.xml` | The Mac app's update feed, written by `apps/apple/scripts/mac-release.sh` with each release: an empty channel until the first |
-| `/android/latest.json` | The Android app's newest build, written by `apps/android/scripts/publish.sh`, read by the app for updates: `{}` until the first |
-| `/orbs/*.svg` | The agents' orbs, named by their content |
+| `/` | The page, to a browser: Wrangler, Invincible-Agent, its Terminal-Bench results, and the downloads that exist. To `curl` and `wget`, `/install.sh` (`src/worker.ts`, the one path besides `/install` that runs the Worker) |
+| `/privacy` | The iPhone and iPad app's privacy policy, from `src/content/privacy.md`: static HTML with no script, as the app's in-app viewer runs none. A draft for the owner while its front matter says `draft: true` |
+| `/support` | Where to get help, from `src/content/support.md` |
+| `/install`, `/install.sh` | The notice that the one-line installer of the first Invincible is retired (`src/install-retired.sh`): it installs nothing, says where Invincible went, and exits 1 |
+| `/mac/appcast.xml` | The first Invincible's Mac app's update feed, as its release script last wrote it |
+| `/android/latest.json` | The first Invincible's Android app's newest build, read by that app for updates |
+| `/orbs/*.svg` | The agents' glass, as the faces of a team run's roles, named by their content |
 | `/favicon.svg`, `/icon-64.png`, `/apple-touch-icon.png`, `/og.png` | The mark, as a tab, a Home Screen and a link's preview show it |
 
 ## Where what it says comes from
 
-Every fact on the page is read from this repository when the site is built (`src/lib/facts.ts`, through the readers in
-`src/lib/read.ts`), never typed out again: the install line, the installer's steps (its own section headings; the page's
-line for each is in `src/lib/install-steps.ts`, and a section added or renamed fails the build until it has one), its
-options, where it puts things and its SHA-256, the Bun it pins, the apps' versions and requirements (`apps/apple/project.yml`,
-Android's `build.gradle.kts`, the feeds), the plan's phases (`docs/PLAN.md`), the README's own line, the licence and the
-commit. A file that doesn't say what the page needs fails the build, rather than a page that says something else.
-
-The iPhone and iPad app is in TestFlight by invitation. When Apple has reviewed a build for testers outside the team, its
-public link (`https://testflight.apple.com/join/…`) goes in `IPHONE.testflight` in `src/lib/facts.ts`, and the card
-becomes a button to it.
+Invincible's two projects live in repositories of their own (github.com/amiriteorg/invincible and
+github.com/amiriteorg/invincible-agent), which this one doesn't hold, so what the pages say of them is written once, in
+`src/lib/facts.ts`, each fact beside the public file it was read from: the fork's README and FORK.md, its workflows'
+TEAM.md and pr-loop.ts, Invincible-Agent's README and its `bench/results`, and the releases. A fact that changes there (a
+new Android build, a public TestFlight link in `IPHONE.testflight`, a Mac release in `MAC.download`, a new benchmark run)
+changes there, with its source. The privacy policy and support page are Markdown in `src/content/`, so their words can be
+swapped whole; a `<mark class="todo">` in them is a part the owner has yet to fill in, and shows as one.
 
 ## The look
 
-Invincible's, by the owner's word of 26 November 2026: monochrome, black, white and greys, bold type, calm. Your agent is
-the I-beam in one ink; the agents' orbs are the only colour, each its own, so they are told apart at a glance; red is
-kept for a real failure. Nothing moves.
+Invincible's, by the owner's word of 26 November 2026: monochrome, black, white and greys, bold type, calm. The I-beam in
+one ink; the agents' glass is the only colour, each its own, so they are told apart at a glance; red is kept for a real
+failure. Nothing moves at rest.
 
 - **The mark** is in one place, `src/lib/mark.ts`: `Mark.astro` draws it in the ink of the words around it, and the
-  icons are rasterized from it when the site is built (`src/lib/icons.ts`). A test holds it there. When the mark comes to
-  `scripts/brand.ts`, `mark.ts` reads it from there, and nothing else changes.
-- **The agents' orbs** are the app's own drawing: `apps/web/src/ui/orb.ts`' `paintField`, run when the site is built
-  onto a 2D context that writes SVG (`src/lib/field-svg.ts`), as light for a dark page and as ink for a light one. A page
-  fetches only its theme's (`<picture>`).
-- **Type** is Geist, the app's own file (`apps/web/src/fonts/geist.woff2`), `font-display: optional`, preloaded.
+  icons are rasterized from it when the site is built (`src/lib/icons.ts`). A test holds it there.
+- **The agents' glass** is core's (`packages/core/src/glass.ts`), drawn when the site is built as SVG
+  (`src/lib/mark-svg.ts`), as light for a dark page and as ink for a light one. A page fetches only its theme's
+  (`<picture>`).
+- **Type** is Geist, the web app's own file (`apps/web/src/fonts/geist.woff2`), `font-display: optional`, preloaded.
 - **Its weight** is held to a budget by the check: what a first visit fetches, as brotli (`BUDGET` in
   `scripts/check.ts`).
 
@@ -55,9 +54,10 @@ kept for a real failure. Nothing moves.
 A strict Content-Security-Policy (`public/_headers`): no inline script or style, nothing from elsewhere. The orbs are
 the one exception, and a narrow one: a dark page's orb adds its light with one inline style (`mix-blend-mode`, which SVG
 has no attribute for), so `/orbs/*` is served with a policy that allows inline style and nothing else; the check fails
-on an orb that could run or fetch anything. It also fails on anything private in what the site serves (a tailnet's name
-or address, a private address, an email address, a path on the machine that built it); the owner's own list is the
-forge's secret sweep, in CI.
+on an orb that could run or fetch anything. It fails on an `/install.sh` that does more than say the installer is retired
+and exit 1, and on a missing `/privacy` or `/support`. It also fails on anything private in what the site serves (a
+tailnet's name or address, a private address, an email address, a path on the machine that built it); the owner's own
+list is the forge's secret sweep, in CI.
 
 ## Deploying
 
