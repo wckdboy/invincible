@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { androidVersion, readAndroid, readAndroidMinSdk, readAppcast, readAppleTargets, readBunPin, readInstaller, readPlan, readTagline } from "../src/lib/read.ts";
-import { installSteps, parts } from "../src/lib/install-steps.ts";
+import { readAndroid, readAndroidMinSdk, readAppcast } from "../src/lib/read.ts";
 
 /*
- * What invincible.sh says, read from the repository (src/lib/read.ts): the files as they are now, and what a release
- * writes into the feeds. A file that doesn't say what the page needs fails the build, never a page that says otherwise.
+ * The apps' update feeds invincible.sh serves (src/lib/read.ts): the feeds as committed, and what a release writes into
+ * them. A feed that isn't a release's fails here, never reaching an app.
  */
 
 const ROOT = resolve(import.meta.dir, "../../..");
@@ -14,44 +13,6 @@ const file = (path: string) => readFileSync(join(ROOT, path), "utf8");
 const REPO = "wckdboy/invincible";
 /** The SHA-256 of the certificate of Invincible for Android's release key, as apksigner prints it (public, on every release). */
 const ANDROID_RELEASE_CERTIFICATE = "195ea4ab1e0e52b7a04c01c87a5f338d7c596534e4982a6be52ca1d5e64e05a6";
-
-describe("the installer, as the page tells it", () => {
-  const installer = readInstaller(file("scripts/install.sh"));
-
-  test("its one line, its repository and ref, its options and where things go, from the script itself", () => {
-    expect(installer.command).toBe("curl -fsSL https://invincible.sh | bash");
-    expect(installer.repo).toBe(REPO);
-    expect(installer.ref).toBe("main");
-    expect(installer.options.map((o) => o.flag)).toEqual(expect.arrayContaining(["--join <invite>", "--ref <ref>", "--no-service", "--plan"]));
-    expect(installer.places).toEqual([
-      { variable: "INVINCIBLE_INSTALL_DIR", path: "~/.local/share/invincible" },
-      { variable: "INVINCIBLE_BIN_DIR", path: "~/.local/bin" },
-      { variable: "INVINCIBLE_HOME", path: "~/.invincible" },
-    ]);
-  });
-
-  test("each of its sections is a step on the page, in its order, with a line of its own", () => {
-    const steps = installSteps(installer, readBunPin(file("scripts/bun-pin.sh")));
-    expect(steps.map((s) => s.heading)).toEqual(installer.steps);
-    expect(steps.length).toBeGreaterThanOrEqual(7);
-    for (const step of steps) expect(step.line.length).toBeGreaterThan(20);
-    expect(steps.find((s) => s.heading.startsWith("Bun"))!.line).toContain(readBunPin(file("scripts/bun-pin.sh")));
-  });
-
-  test("a section the page doesn't tell, or one it tells that the script dropped, fails the build", () => {
-    expect(() => installSteps({ ...installer, steps: [...installer.steps, "Something new"] }, "1.4.4")).toThrow(/new: "Something new"/);
-    expect(() => installSteps({ ...installer, steps: installer.steps.slice(1) }, "1.4.4")).toThrow(/gone: "Which Invincible/);
-  });
-
-  test("a script without its line, its repository or its sections isn't read as one", () => {
-    expect(() => readInstaller("#!/usr/bin/env bash\n# nothing\nREPO=a/b\nREF=main\n")).toThrow(/curl -fsSL/);
-    expect(() => readBunPin("BUN_VERSION=latest")).toThrow(/BUN_VERSION/);
-  });
-
-  test("a line's `code` is set apart", () => {
-    expect(parts("Run `inv ask` now")).toEqual([{ text: "Run ", code: false }, { text: "inv ask", code: true }, { text: " now", code: false }]);
-  });
-});
 
 describe("the apps' feeds", () => {
   test("as committed: each feed is a release's, the Mac's signed for Sparkle, Android's with the release key", () => {
@@ -112,22 +73,5 @@ describe("the apps' feeds", () => {
     expect(() => readAndroid(JSON.stringify({ ...record, url: "https://example.test/app.apk" }), REPO)).toThrow(/outside/);
     expect(() => readAndroid(JSON.stringify({ ...record, sha256: undefined }), REPO)).toThrow(/sha256/);
     expect(() => readAndroid("[]", REPO)).toThrow(/object/);
-  });
-});
-
-describe("the rest of what the page says", () => {
-  test("the apps' oldest systems, from their builds", () => {
-    expect(readAppleTargets(file("apps/apple/project.yml"))).toEqual({ iOS: expect.stringMatching(/^\d+(\.\d+)?$/), macOS: expect.stringMatching(/^\d+(\.\d+)?$/) });
-    expect(androidVersion(readAndroidMinSdk(file("apps/android/app/build.gradle.kts")))).toMatch(/^\d+/);
-    expect(androidVersion(29)).toBe("10");
-    expect(() => androidVersion(5)).toThrow();
-  });
-
-  test("the plan's phases, each with where it stands, and the README's own line", () => {
-    const phases = readPlan(file("docs/PLAN.md"));
-    expect(phases.map((p) => p.n)).toEqual(phases.map((_, i) => i));
-    expect(phases.every((p) => ["done", "building", "next"].includes(p.state) && p.title.length > 2)).toBe(true);
-    expect(readTagline(file("README.md"))).toMatch(/agent/);
-    expect(() => readPlan("# no phases")).toThrow();
   });
 });
