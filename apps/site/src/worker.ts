@@ -1,8 +1,10 @@
 /*
  * invincible.sh's one piece of code. `curl -fsSL https://invincible.sh | bash` asks for the page itself, so the root
- * answers a command-line fetch (curl, wget) with the installer and a browser with the page; /install is the installer
- * for anyone, as text. The installer is the site's own static file (/install.sh, built from scripts/install.sh), so the
- * Worker holds no copy of it. Every other path never reaches this: Cloudflare serves it from dist/ (wrangler.jsonc).
+ * answers a command-line fetch (curl, wget) with /install.sh and a browser with the page; /install is /install.sh for
+ * anyone, as text. /install.sh was the installer of the first Invincible; it is now the notice that the installer is
+ * retired (src/install-retired.sh), which installs nothing and exits 1, so a shell that runs the old line is told where
+ * Invincible went and stops, never handed a page to run. Every other path never reaches this: Cloudflare serves it from
+ * dist/ (wrangler.jsonc).
  */
 
 export interface Env {
@@ -27,7 +29,7 @@ export default {
     const script = await env.ASSETS.fetch(new Request(new URL("/install.sh", url), { method: "GET" }));
     if (!script.ok) {
       // `bash` would run whatever came back, so say so in words it shows and stops at.
-      return new Response("echo 'invincible.sh: the installer is not available just now; try again in a minute.' >&2; exit 1\n", { status: 503, headers: { ...TEXT, "cache-control": "no-store" } });
+      return new Response("echo 'invincible.sh: this one-line installer is retired, and nothing was installed. See https://invincible.sh' >&2; exit 1\n", { status: 503, headers: { ...TEXT, "cache-control": "no-store" } });
     }
     const headers = new Headers(TEXT);
     if (url.pathname === "/") headers.set("vary", "user-agent");

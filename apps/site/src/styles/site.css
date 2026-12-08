@@ -1,8 +1,8 @@
 /*
  * invincible.sh, in Invincible's look (the owner's word, 26 November 2026): monochrome, black, white and greys, bold type,
- * calm. Your agent is the I-beam, in one ink; the agents' orbs are the only colour, each its own, so they are told apart
- * at a glance; red is kept for a real failure. The app's tokens (docs/DESIGN.md) and its typeface, Geist. Nothing moves:
- * a press and a hover change only colour, at once.
+ * calm. The I-beam in one ink; the agents' glass is the only colour, each its own, so they are told apart at a glance; red
+ * is kept for a real failure. The app's tokens and its typeface, Geist. Nothing moves at rest: a press and a hover
+ * change only colour, at once.
  */
 
 @font-face {
@@ -277,16 +277,16 @@ p {
 
 .hero {
   position: relative;
-  padding: 40px 0 64px;
+  padding: 48px 0 64px;
   overflow: hidden;
 }
 
-/* The one flourish, barely there: a faint light behind your agent and its agents (the app's starlight). */
+/* The one flourish, barely there: a faint light behind the map. */
 .hero::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(42rem 26rem at 78% 34%, var(--glow), transparent 70%);
+  background: radial-gradient(40rem 28rem at 76% 40%, var(--glow), transparent 70%);
   pointer-events: none;
 }
 
@@ -294,149 +294,115 @@ p {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 56px;
+  gap: 48px;
   align-items: center;
 }
 
-@media (min-width: 960px) {
+@media (min-width: 1000px) {
   .hero {
-    padding: 96px 0 112px;
-  }
-
-  .hero::before {
-    background: radial-gradient(46rem 30rem at 80% 46%, var(--glow), transparent 70%);
+    padding: 104px 0 112px;
   }
 
   .hero-grid {
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-    gap: 48px;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+    gap: 56px;
   }
-}
-
-.eyebrow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-  margin: 0 0 28px;
-  font-size: 13px;
-  color: var(--text-3);
-}
-
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 30px;
-  padding: 0 13px 0 11px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  box-shadow: var(--shadow-1);
-  color: var(--text);
-  font-weight: 550;
-  text-decoration: none;
-  transition: border-color var(--d-1);
-}
-
-.pill:hover {
-  border-color: var(--border-strong);
-}
-
-.pill-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ink);
-  box-shadow: 0 0 0 3px var(--surface-2);
 }
 
 h1 {
   margin: 0 0 24px;
-  font-size: clamp(40px, 3.4vw + 26px, 74px);
-  font-weight: 720;
-  line-height: 1.02;
-  letter-spacing: -0.045em;
+  font-size: clamp(40px, 3.5vw + 24px, 76px);
+  font-weight: 740;
+  line-height: 1;
+  letter-spacing: -0.047em;
 }
 
 .lede {
   max-width: 34em;
-  margin: 0 0 36px;
+  margin: 0 0 32px;
   color: var(--text-2);
   font-size: clamp(17px, 0.3vw + 16px, 19px);
   line-height: 1.55;
 }
 
-/* The install line: a field of its own, as a composer is, its action at its end. */
-.install {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  max-width: 580px;
-  padding: 7px 7px 7px 18px;
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
-  background: var(--surface);
-  box-shadow: var(--shadow-2);
-}
-
-.install-line {
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  white-space: pre;
-  font-size: 15px;
-  line-height: 42px;
+.lede b {
   color: var(--text);
+  font-weight: 650;
 }
 
-.install-line::-webkit-scrollbar {
-  display: none;
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
 }
 
-.install-prompt {
+.hero-note {
+  max-width: 34em;
+  margin: 22px 0 0;
   color: var(--text-3);
-  user-select: none;
-  -webkit-user-select: none;
+  font-size: 14px;
 }
 
-.install-command {
-  user-select: all;
-  -webkit-user-select: all;
+/* The map: your screens, your server (one for each trust zone, a second one just behind it), the agents it runs. */
+.map {
+  display: grid;
+  justify-items: center;
+  margin: 0;
+  padding: 28px 16px;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background-color: var(--surface);
+  background-image: radial-gradient(var(--border-strong) 1px, transparent 1.2px);
+  background-size: 18px 18px;
+  background-position: center;
+  box-shadow: var(--shadow-1);
+  /* Its own stacking context, so the card behind the server paints over the map's ground, not under it. */
+  isolation: isolate;
 }
 
-.install-copy {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
+@media (min-width: 640px) {
+  .map {
+    padding: 36px 28px;
+  }
+}
+
+.map-screens,
+.map-agents {
+  display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
-  height: 42px;
-  padding: 0 16px;
-  border: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
   border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.chip-ours {
+  border-color: transparent;
   background: linear-gradient(var(--ink-top), var(--ink-fill));
   color: var(--on-ink);
-  font: 600 14px/1 var(--sans);
-  cursor: pointer;
 }
 
-.install-copy[hidden] {
-  display: none;
-}
-
-.install-copy:hover {
-  background: var(--ink-hover);
-}
-
-.install-copy:active {
-  transform: scale(0.97);
-}
-
-.install-copy svg {
-  width: 16px;
-  height: 16px;
+.glyph {
+  flex: none;
+  width: 18px;
+  height: 18px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
@@ -444,212 +410,102 @@ h1 {
   stroke-linejoin: round;
 }
 
-.install-copy[data-done] svg {
-  opacity: 0.5;
-}
-
-@media (pointer: coarse) {
-  .install-copy {
-    height: 44px;
-  }
-
-  .install-line {
-    line-height: 44px;
-  }
-}
-
-/* A phone: the line keeps to one line, its type as large as the screen leaves room for (its 39 characters at 0.6 em
-   each, beside the button), with no prompt; Copy is its icon (its words are its name, and say what it did). */
-@media (max-width: 479px) {
-  .install {
-    gap: 6px;
-    padding-left: 12px;
-  }
-
-  .install-line {
-    font-size: clamp(11px, calc((100vw - 2 * var(--gutter) - 76px) / 23.4), 13px);
-  }
-
-  .install-prompt {
-    display: none;
-  }
-
-  .install-copy {
-    width: 44px;
-    padding: 0;
-  }
-
-  .install-copy-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
-}
-
-.install-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 14px 0 0;
-  color: var(--text-3);
-  font-size: 13px;
-}
-
-.install-meta code {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.hero-apps {
-  margin: 22px 0 0;
-  color: var(--text-2);
-  font-size: 15px;
-}
-
-.hero-apps a {
-  color: var(--text);
-}
-
-/* Your agent and the agents it gives work to: the I-beam above them, each by its job. */
-.team {
-  display: grid;
-  justify-items: center;
-  margin: 0;
-}
-
-.team-primary {
+.map-link {
   position: relative;
-  display: grid;
-  justify-items: center;
-  padding-bottom: 40px;
+  width: 1px;
+  height: 36px;
+  background: var(--line);
 }
 
-.team-mark {
-  width: 104px;
-  height: 104px;
-  margin: -12px 0 -8px;
-  color: var(--ink);
-}
-
-@media (min-width: 960px) {
-  .team-mark {
-    width: 128px;
-    height: 128px;
-    margin: -14px 0 -10px;
-  }
-}
-
-.team-primary b {
-  margin-top: 8px;
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.team-primary > span {
-  color: var(--text-3);
-  font-size: 13px;
-}
-
-.team-primary::after,
-.team-agents::before,
-.team-agents li::before {
+.map-link::after {
   content: "";
   position: absolute;
-  border: 0 solid var(--line);
+  left: -3px;
+  bottom: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line);
 }
 
-.team-primary::after {
-  bottom: 0;
-  left: 50%;
-  height: 28px;
-  border-left-width: 1px;
-}
-
-.team-agents {
+.map-server {
   position: relative;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  width: 100%;
-  max-width: 520px;
-  margin: 0;
-  padding: 28px 0 0;
-  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 100%;
+  margin: 4px 8px 12px 0;
+  padding: 16px 22px 16px 18px;
+  border-radius: 16px;
+  background: linear-gradient(var(--ink-top), var(--ink-fill));
+  color: var(--on-ink);
+  box-shadow: var(--shadow-2);
 }
 
-.team-agents::before {
-  top: 0;
-  left: 12.5%;
-  right: 12.5%;
-  border-top-width: 1px;
+/* Another zone, another server: a second card just behind the first. */
+.map-server::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--surface-2);
+  translate: 8px 8px;
 }
 
-.team-agents li {
-  position: relative;
-  display: grid;
-  justify-items: center;
-  gap: 10px;
-}
-
-.team-agents li::before {
-  top: -28px;
-  left: 50%;
-  height: 28px;
-  border-left-width: 1px;
-}
-
-.team-agents li > span {
-  color: var(--text-2);
-  font: 500 12.5px/1.2 var(--mono);
-}
-
-.orb {
-  display: block;
+.map-server .mark {
   flex: none;
 }
 
-.orb img {
+.map-server b {
   display: block;
-  width: 72px;
-  height: 72px;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.map-server b + span {
+  display: block;
+  font-size: 13px;
+  line-height: 1.4;
+  opacity: 0.72;
+}
+
+.map-agents {
+  margin-top: 4px;
 }
 
 /* ---------- sections ---------- */
 
 .section {
-  padding: 64px 0;
+  padding: 72px 0;
   border-top: 1px solid var(--border);
 }
 
 @media (min-width: 960px) {
   .section {
-    padding: 96px 0;
+    padding: 104px 0;
   }
 }
 
 .section-head {
-  max-width: 760px;
-  margin-bottom: 40px;
-}
-
-.label {
-  margin: 0 0 14px;
-  color: var(--text-3);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
+  max-width: 780px;
+  margin-bottom: 44px;
 }
 
 h2 {
   margin: 0;
-  font-size: clamp(30px, 1.9vw + 22px, 46px);
-  font-weight: 700;
-  line-height: 1.08;
-  letter-spacing: -0.035em;
+  font-size: clamp(30px, 2vw + 22px, 48px);
+  font-weight: 720;
+  line-height: 1.06;
+  letter-spacing: -0.037em;
+}
+
+h3 {
+  margin: 0;
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
 
 .section-lede {
@@ -659,488 +515,25 @@ h2 {
   font-size: 17px;
 }
 
-.n {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-  color: var(--text-2);
-  font: 600 11.5px/1 var(--sans);
-  font-variant-numeric: tabular-nums;
-}
-
-/* How it works: four trays, each a glimpse of the app above its words. */
-.steps {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-@media (min-width: 640px) {
-  .steps {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 1100px) {
-  .steps {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-.step {
-  padding: 8px 8px 24px;
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  background: var(--surface);
-}
-
-.step-art {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  place-items: center;
-  height: 164px;
-  margin-bottom: 20px;
-  padding: 16px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--sunken);
-}
-
-.step h3 {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin: 0 16px 8px;
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  line-height: 1.35;
-  text-wrap: wrap;
-}
-
-.step h3 .n {
-  margin-top: 0.5px;
-}
-
-.step p {
-  margin: 0 16px;
-  color: var(--text-2);
-  font-size: 15px;
-  line-height: 1.55;
-}
-
-.step p code {
-  color: var(--text);
-}
-
-.ask {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 6px 6px 6px 13px;
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: var(--shadow-1);
-  font-size: 13.5px;
-}
-
-.ask > span:first-child {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ask-send {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--ink);
-  color: var(--on-ink);
-}
-
-.ask-send svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.who {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  max-width: 100%;
-}
-
-.who .mark {
-  flex: none;
-  color: var(--ink);
-}
-
-.who b {
-  display: block;
-  font-size: 15px;
-  font-weight: 650;
-}
-
-.who b + span {
-  display: block;
-  color: var(--text-2);
-  font-size: 13px;
-}
-
-.who .mono {
-  font-family: var(--mono);
-  font-size: 12px;
-}
-
-.proof {
-  display: grid;
-  gap: 5px;
-  width: 100%;
-  font-size: 12.5px;
-}
-
-.proof p {
-  margin: 0;
-}
-
-.proof-seal {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13.5px;
-  font-weight: 650;
-}
-
-.proof-seal svg {
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.proof-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 5px;
-  border-top: 1px solid var(--border);
-  color: var(--text-2);
-}
-
-.proof-row code {
-  color: var(--text);
-  font-size: 12px;
-}
-
-/* Yours: four plain claims, each under a short bar of ink. */
-.tenets {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 32px 40px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-@media (min-width: 640px) {
-  .tenets {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 1100px) {
-  .tenets {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-.tenets li::before {
-  content: "";
-  display: block;
-  width: 24px;
-  height: 3px;
-  margin-bottom: 18px;
-  background: var(--ink);
-}
-
-.tenets h3 {
-  margin: 0 0 8px;
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.tenets p {
-  margin: 0;
-  color: var(--text-2);
-  font-size: 15px;
-}
-
-/* Install: the line again, then what it does, step by step, beside what to check before running it. */
-#install .install {
-  max-width: 640px;
-}
-
-.install-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 32px;
-  margin-top: 40px;
-}
-
-@media (min-width: 960px) {
-  .install-body {
-    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
-    gap: 56px;
-    align-items: start;
-  }
-}
-
-.install-steps {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.install-steps li {
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
-  gap: 16px;
-  padding: 18px 0;
-  border-top: 1px solid var(--border);
-}
-
-.install-steps li:last-child {
-  border-bottom: 1px solid var(--border);
-}
-
-.install-steps h3 {
-  margin: 0 0 4px;
-  font-size: 15px;
-  font-weight: 650;
-}
-
-.install-steps p {
-  margin: 0;
-  color: var(--text-2);
-  font-size: 15px;
-}
-
-.install-steps code,
-.install-facts code,
-.app code,
-.section-lede code {
-  color: var(--text);
+.section-lede code,
+.team-text code,
+.mode p code,
+.get code {
+  font-size: 0.86em;
   overflow-wrap: anywhere;
-}
-
-.install-facts {
-  padding: 24px;
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  background: var(--surface);
-}
-
-.install-facts dl {
-  display: grid;
-  gap: 18px;
-  margin: 0;
-}
-
-.install-facts dt {
-  margin-bottom: 4px;
-  color: var(--text-3);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.install-facts dd {
-  margin: 0;
-  font-size: 15px;
-}
-
-/* A command that may wrap breaks only between its words, never inside a flag. */
-.install-facts code.nowrap-words {
-  overflow-wrap: normal;
-}
-
-.hash {
-  display: block;
-  font-size: 13px;
-  line-height: 1.5;
-  word-break: break-all;
-}
-
-.options {
-  margin-top: 20px;
-  padding-top: 4px;
-  border-top: 1px solid var(--border);
-}
-
-.options summary {
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  font-size: 15px;
-  font-weight: 600;
-  list-style: none;
-  cursor: pointer;
-}
-
-.options summary::-webkit-details-marker {
-  display: none;
-}
-
-.options summary::after {
-  content: "";
-  width: 7px;
-  height: 7px;
-  margin: -3px 4px 0 auto;
-  border-right: 1.5px solid var(--text-2);
-  border-bottom: 1.5px solid var(--text-2);
-  transform: rotate(45deg);
-}
-
-.options[open] summary::after {
-  margin-top: 3px;
-  transform: rotate(-135deg);
-}
-
-.options dl {
-  gap: 12px;
-  padding-bottom: 8px;
-}
-
-.options dt {
-  margin: 0;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.options dd {
-  color: var(--text-2);
-  font-size: 14px;
-}
-
-.options p {
-  margin: 12px 0 8px;
-  color: var(--text-2);
-  font-size: 14px;
-}
-
-/* Download: a card for each kind of screen. */
-.apps {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-}
-
-@media (min-width: 720px) {
-  .apps {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 1100px) {
-  .apps {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-.app {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 24px;
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  background: var(--surface);
-}
-
-.app-head {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: 14px;
-  align-items: center;
-}
-
-.app-glyph {
-  grid-row: span 2;
-  width: 44px;
-  height: 44px;
-  padding: 9px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--sunken);
-  fill: none;
-  stroke: var(--text);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.app h3 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  line-height: 1.3;
-}
-
-.app-req {
-  color: var(--text-3);
-  font-size: 13px;
-}
-
-.app-what {
-  margin: 4px 0 0;
-  font-size: 15px;
-}
-
-.app-note {
-  margin: auto 0 0;
-  color: var(--text-2);
-  font-size: 13.5px;
-  line-height: 1.55;
 }
 
 .button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  align-self: flex-start;
-  min-height: 40px;
-  padding: 0 18px;
+  min-height: 44px;
+  padding: 0 20px;
   border: 1px solid transparent;
   border-radius: 999px;
   background: linear-gradient(var(--ink-top), var(--ink-fill));
   color: var(--on-ink);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
   text-decoration: none;
   transition: background-color var(--d-1), border-color var(--d-1);
@@ -1157,7 +550,7 @@ h2 {
 .button-quiet,
 .button-quiet:hover {
   border-color: var(--border-strong);
-  background: transparent;
+  background: var(--surface);
   color: var(--text);
 }
 
@@ -1165,109 +558,816 @@ h2 {
   border-color: var(--text-3);
 }
 
-@media (pointer: coarse) {
-  .button {
-    min-height: 44px;
+/* Two projects: a pair, side by side where there is room. */
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 36px;
+}
+
+@media (min-width: 820px) {
+  .pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-.more {
-  margin: 28px 0 0;
-  font-size: 15px;
+.half {
+  display: flex;
+  flex-direction: column;
+  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--surface);
 }
 
-/* Where it stands: the plan's phases, in ink where done or being built, grey where next. */
-.phases {
+@media (min-width: 960px) {
+  .half {
+    padding: 36px;
+  }
+}
+
+.half-kind {
+  margin: 0 0 6px;
+  color: var(--text-3);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.half h3 {
+  margin-bottom: 14px;
+  font-size: clamp(24px, 0.8vw + 20px, 32px);
+  font-weight: 720;
+  letter-spacing: -0.03em;
+}
+
+.half p {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.half .half-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin-top: auto;
+  padding-top: 22px;
+  color: var(--text);
+  font-weight: 550;
+}
+
+/* Wrangler's facts: six plain claims, each under a hairline. */
+.facts {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px 32px;
   margin: 0;
   padding: 0;
   list-style: none;
-  border-top: 1px solid var(--border);
 }
 
-.phase {
-  display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 14px;
-  padding: 16px 0;
-  border-bottom: 1px solid var(--border);
+@media (min-width: 720px) {
+  .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
-.phase-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  grid-column: 3;
-  grid-row: 1;
+@media (min-width: 1100px) {
+  .facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
-.phase-mark {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid var(--text-3);
-  border-radius: 50%;
+.facts li {
+  padding-top: 18px;
+  border-top: 1px solid var(--border-strong);
 }
 
-.phase[data-state="done"] .phase-mark {
-  border-color: var(--ink);
-  background: var(--ink);
+.facts h3 {
+  margin-bottom: 8px;
+  font-size: 17px;
 }
 
-.phase[data-state="building"] .phase-mark {
-  border-color: var(--ink);
-  background: linear-gradient(90deg, var(--ink) 50%, transparent 50%);
-}
-
-.phase-n {
-  color: var(--text-3);
-  font: 500 12.5px/1 var(--mono);
-}
-
-.phase-title {
+.facts p {
+  margin: 0;
+  color: var(--text-2);
   font-size: 15px;
-  font-weight: 650;
 }
 
-.phase-state {
+/* The team workflow: an example run, left to right where there is room. */
+.team {
+  margin: 0 0 56px;
+  padding: 24px 18px;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: var(--surface);
+}
+
+@media (min-width: 640px) {
+  .team {
+    padding: 32px 28px;
+  }
+}
+
+.team-task {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 24px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.team-tag {
+  padding: 3px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
   color: var(--text-3);
-  font-size: 13px;
-  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
-.phase[data-state="building"] .phase-state,
-.phase[data-state="done"] .phase-state {
+.team-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-step,
+.team-parts li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.team-step b,
+.team-parts b {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.team-step b + span,
+.team-parts b + span {
+  display: block;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.team-parts ul {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg);
+  list-style: none;
+}
+
+.team .orb img {
+  width: 48px;
+  height: 48px;
+}
+
+.mono {
+  font-family: var(--mono);
+}
+
+.team-pr {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: linear-gradient(var(--ink-top), var(--ink-fill));
+  color: var(--on-ink);
+}
+
+.team-pr svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (min-width: 1100px) {
+  .team-flow {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr) minmax(0, 0.95fr) minmax(0, 0.9fr) minmax(0, 0.8fr);
+    gap: 0;
+    align-items: center;
+  }
+
+  .team-step {
+    position: relative;
+    flex-direction: column;
+    align-items: flex-start;
+    padding-right: 28px;
+  }
+
+  /* Each step hands on to the next: a hairline toward it. */
+  .team-step:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: 24px;
+    right: 6px;
+    width: 16px;
+    height: 1px;
+    background: var(--line);
+  }
+
+  .team-step.team-parts::after {
+    top: 50%;
+  }
+
+  .team-parts li {
+    flex-direction: row;
+  }
+}
+
+.team-text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 48px;
+}
+
+@media (min-width: 960px) {
+  .team-text {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 64px;
+  }
+}
+
+.team-text h3 {
+  margin-bottom: 10px;
+  font-size: 21px;
+}
+
+.team-text h3 ~ h3 {
+  margin-top: 36px;
+}
+
+.team-text p {
+  margin: 0 0 14px;
+  color: var(--text-2);
+}
+
+.steps {
+  margin: 20px 0 18px;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.steps li {
+  position: relative;
+  padding: 0 0 12px 36px;
+  color: var(--text-2);
+  font-size: 15px;
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 1px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  color: var(--text-2);
+  font: 600 11.5px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.steps b,
+.asks b {
   color: var(--text);
   font-weight: 600;
 }
 
+.team-text .aside {
+  color: var(--text-3);
+  font-size: 14.5px;
+}
+
+.asks {
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.asks li {
+  position: relative;
+  padding: 0 0 8px 22px;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.asks li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.72em;
+  width: 10px;
+  height: 1.5px;
+  background: var(--ink);
+}
+
+/* Invincible-Agent: its two ways in, beside how it keeps going. */
+.agent-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 32px;
+}
+
+@media (min-width: 960px) {
+  .agent-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 56px;
+  }
+}
+
+.modes {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.mode {
+  padding: 20px 22px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.mode > code {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mode p {
+  margin: 8px 0 0;
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+.keeps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.keeps li {
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 15.5px;
+}
+
+.keeps li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.keeps b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.agent-install {
+  margin-top: 40px;
+  scroll-margin-top: 24px;
+}
+
+.agent-install p {
+  margin: 12px 0 0;
+  color: var(--text-3);
+  font-size: 14px;
+}
+
+/* A command: a field of its own, as a composer is, its action at its end. */
+.command {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 640px;
+  padding: 7px 7px 7px 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+
+.command-line {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: pre;
+  font-size: 15px;
+  line-height: 44px;
+  color: var(--text);
+}
+
+.command-line::-webkit-scrollbar {
+  display: none;
+}
+
+.command-prompt {
+  color: var(--text-3);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.command-text {
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.command-copy {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(var(--ink-top), var(--ink-fill));
+  color: var(--on-ink);
+  font: 600 14px/1 var(--sans);
+  cursor: pointer;
+}
+
+.command-copy[hidden] {
+  display: none;
+}
+
+.command-copy:hover {
+  background: var(--ink-hover);
+}
+
+.command-copy:active {
+  transform: scale(0.97);
+}
+
+.command-copy svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.command-copy[data-done] svg {
+  opacity: 0.5;
+}
+
+/* A phone: the line scrolls within its field, with no prompt; Copy is its icon (its words are its name). */
+@media (max-width: 479px) {
+  .command {
+    gap: 6px;
+    padding-left: 12px;
+  }
+
+  .command-line {
+    font-size: 13px;
+  }
+
+  .command-prompt {
+    display: none;
+  }
+
+  .command-copy {
+    width: 44px;
+    padding: 0;
+  }
+
+  .command-copy-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+/* Results: each harness's passes, as a number and as a bar from 0 to all the tasks. */
+.results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 40px;
+}
+
+@media (min-width: 1000px) {
+  .results {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 64px;
+  }
+}
+
+.scores {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.scores th,
+.scores td {
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.scores thead th {
+  padding-top: 0;
+  color: var(--text-3);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.scores tbody th {
+  padding-right: 12px;
+  font-size: 15.5px;
+  font-weight: 550;
+}
+
+.scores .num {
+  padding-right: 20px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.scores .num b {
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.scores .rerun {
+  display: block;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 450;
+}
+
+.scores .bar-col {
+  width: 48%;
+}
+
+.scores .bar {
+  display: block;
+}
+
+.bar-track {
+  fill: var(--surface-2);
+}
+
+.bar-fill {
+  fill: var(--text-3);
+}
+
+@media (max-width: 559px) {
+  .scores tbody th {
+    font-size: 15px;
+    white-space: nowrap;
+  }
+
+  .scores .num {
+    padding-right: 14px;
+  }
+
+  .scores .rerun {
+    font-size: 11.5px;
+  }
+
+  .scores .bar-col {
+    width: 32%;
+  }
+}
+
+.scores tr.ours th,
+.scores tr.ours .num b {
+  font-weight: 750;
+}
+
+.scores tr.ours .bar-fill {
+  fill: var(--ink);
+}
+
+.results-notes p {
+  margin: 0 0 16px;
+  color: var(--text-2);
+  font-size: 15.5px;
+}
+
+.results-notes b {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.results-notes .sources {
+  color: var(--text-3);
+  font-size: 14px;
+}
+
+/* Get it: one tile for each thing to get, with where it stands today. */
+.gets {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 720px) {
+  .gets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (min-width: 1100px) {
-  .phases {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 0 20px;
-    border-top: 0;
+  .gets {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+}
 
-  .phase {
-    grid-template-columns: none;
-    align-content: start;
-    gap: 8px;
-    padding: 16px 0 0;
-    border-top: 2px solid var(--border-strong);
-    border-bottom: 0;
-  }
+.get {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface);
+}
 
-  .phase-state {
-    grid-column: auto;
-    grid-row: 1;
-    margin-bottom: 6px;
-  }
+.get-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
 
-  .phase[data-state="done"],
-  .phase[data-state="building"] {
-    border-top-color: var(--ink);
+.get-head .glyph {
+  width: 22px;
+  height: 22px;
+  color: var(--text-2);
+}
+
+.get h3 {
+  font-size: 18px;
+  white-space: nowrap;
+}
+
+.state {
+  margin-left: auto;
+  padding: 3px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.state-yes {
+  border-color: transparent;
+  background: var(--ink);
+  color: var(--on-ink);
+}
+
+.get p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+.get .get-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  margin-top: 4px;
+  color: var(--text);
+  font-size: 14.5px;
+}
+
+.get .get-note {
+  margin-top: auto;
+  color: var(--text-3);
+  font-size: 13.5px;
+}
+
+/* ---------- the help pages: the privacy policy and support ---------- */
+
+.page {
+  max-width: 760px;
+  padding: 56px 0 88px;
+}
+
+@media (min-width: 960px) {
+  .page {
+    padding: 88px 0 112px;
   }
+}
+
+.page h1 {
+  font-size: clamp(38px, 2.4vw + 26px, 60px);
+}
+
+.page-lede {
+  margin: 0 0 28px;
+  color: var(--text-2);
+  font-size: 18px;
+}
+
+.draft {
+  margin: 0 0 40px;
+  padding: 16px 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 15px;
+}
+
+.draft b {
+  font-weight: 700;
+}
+
+.prose h2 {
+  margin: 52px 0 14px;
+  font-size: clamp(24px, 0.8vw + 20px, 30px);
+  letter-spacing: -0.028em;
+}
+
+.prose h3 {
+  margin: 32px 0 10px;
+  font-size: 18px;
+}
+
+.prose p,
+.prose li {
+  color: var(--text-2);
+  font-size: 16.5px;
+  line-height: 1.65;
+}
+
+.prose p {
+  margin: 0 0 16px;
+}
+
+.prose ul,
+.prose ol {
+  margin: 0 0 18px;
+  padding-left: 22px;
+}
+
+.prose li {
+  margin: 0 0 8px;
+}
+
+.prose strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.prose code {
+  overflow-wrap: anywhere;
+}
+
+/* A part the owner has yet to fill in: marked, so it can't be missed. */
+.prose mark.todo {
+  padding: 1px 6px;
+  border: 1px dashed var(--text-3);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
 }
 
 /* ---------- the foot ---------- */
@@ -1285,7 +1385,7 @@ h2 {
 
 @media (min-width: 960px) {
   .foot-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
   }
 }
 
@@ -1298,7 +1398,7 @@ h2 {
 
 .foot-facts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 20px 32px;
   margin: 0;
 }
@@ -1306,15 +1406,14 @@ h2 {
 .foot-facts dt {
   margin-bottom: 4px;
   color: var(--text-3);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .foot-facts dd {
   margin: 0;
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
 .foot-note {
@@ -1347,6 +1446,18 @@ h2 {
   font-size: 17px;
 }
 
+/* An orb: the image its theme fetched. */
+.orb {
+  display: block;
+  flex: none;
+}
+
+.orb img {
+  display: block;
+  width: 72px;
+  height: 72px;
+}
+
 /* Where motion is reduced, not even a press moves. */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -1356,7 +1467,7 @@ h2 {
   }
 
   .button:active,
-  .install-copy:active {
+  .command-copy:active {
     transform: none;
   }
 }

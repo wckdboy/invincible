@@ -1,186 +1,269 @@
 ---
 /*
- * invincible.sh: what Invincible is, the one line that installs it, and the apps. Monochrome (the owner's word, 26
- * November 2026): black, white and greys, your agent as the I-beam in one ink, and colour for the agents alone, each in
- * its own so they are told apart at a glance. Nothing on it moves. Every fact on it is read from the repository when it
- * is built (src/lib/facts.ts).
+ * invincible.sh: what Invincible is now, two open-source projects: Invincible Wrangler, the orchestrator (a fork of T3
+ * Code), and Invincible-Agent, the coding-agent harness it drives; how each works, what Invincible-Agent has measured,
+ * and what can be downloaded today. Monochrome, as Invincible's look is; the agents' glass is the only colour. Every
+ * fact here comes from src/lib/facts.ts, which names its source.
  */
 import Base from "../layouts/Base.astro";
-import Install from "../components/Install.astro";
+import Command from "../components/Command.astro";
 import Mark from "../components/Mark.astro";
 import Orb from "../components/Orb.astro";
-import { AGENTS } from "../lib/orbs.ts";
-import { installSteps, parts } from "../lib/install-steps.ts";
-import { ANDROID, BUN_VERSION, doc, INSTALL, INSTALLER_SHA256, IPHONE, LICENSE, MAC, PHASES, RELEASES, TAGLINE } from "../lib/facts.ts";
+import { AGENT_INSTALL, AGENT_REPO, ANDROID, IPHONE, LICENSES, MAC, RELEASES, SOURCE, TB2, WRANGLER_REPO } from "../lib/facts.ts";
 
-const steps = installSteps(INSTALL, BUN_VERSION);
-const title = `Invincible: ${TAGLINE.charAt(0).toLowerCase()}${TAGLINE.slice(1).replace(/\.$/, "")}`;
-const LEDE = "You talk to one agent: yours, named as you like. It gives the work to agents that each run in a sandbox of their own, checks it with real commands and a reviewer that didn't write it, and ships only what passes.";
-const STATE = { done: "Done", building: "Being built", next: "Next" } as const;
-const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
-const plan = `${INSTALL.command} -s -- --plan`;
+const title = "Invincible: coding agents on your own servers";
+const LEDE = "Invincible is two open-source projects. Invincible Wrangler is one app for Mac, the web, iPhone, iPad and Android that drives coding agents on servers you run. Invincible-Agent is a coding-agent harness that Wrangler drives like any other agent.";
+const share = (n: number) => `${((n / TB2.tasks) * 100).toFixed(2)}%`;
+const SCREENS = ["Mac", "Web", "iPhone and iPad", "Android"] as const;
+const AGENTS_DRIVEN = ["Claude Code", "Codex", "OpenCode", "Invincible-Agent", "Any ACP agent"] as const;
+const PARTS = [
+  { role: "api", title: "api", agent: "Invincible-Agent" },
+  { role: "client", title: "client", agent: "Claude Code" },
+  { role: "docs", title: "docs", agent: "Invincible-Agent" },
+] as const;
 ---
 
 <Base title={title} description={LEDE} path="/">
   <section class="hero" aria-labelledby="hero-title">
     <div class="wrap hero-grid">
       <div class="hero-text">
-        <p class="eyebrow"><a class="pill" href="#plan"><span class="pill-dot" aria-hidden="true"></span>Open source, being built</a><span class="eyebrow-more">{LICENSE} · macOS and Linux</span></p>
-        <h1 id="hero-title">{TAGLINE}</h1>
-        <p class="lede">{LEDE}</p>
-        <Install />
-        <p class="install-meta">
-          <span>Nothing runs as root.</span>
-          <a href="/install">Read the script first</a>
-          <span>SHA-256 <code>{INSTALLER_SHA256.slice(0, 12)}…</code></span>
+        <h1 id="hero-title">Coding agents on your own servers, from every screen.</h1>
+        <p class="lede">
+          Invincible is two open-source projects. <b>Invincible Wrangler</b> is one app for Mac, the web, iPhone, iPad and Android that drives coding agents on servers you run. <b>Invincible-Agent</b> is a coding-agent harness that Wrangler drives like any other agent.
         </p>
-        <p class="hero-apps">Or the app: <a href="#download">Mac, iPhone and iPad, Android</a>, and the web app every node serves.</p>
+        <p class="actions">
+          <a class="button" href="#download">Get the apps</a>
+          <a class="button button-quiet" href="#agent-install">Install Invincible-Agent</a>
+        </p>
+        <p class="hero-note">Open source: Wrangler under {LICENSES.wrangler}, as T3 Code is, and Invincible-Agent under {LICENSES.agent}. Being built in the open.</p>
       </div>
-      <figure class="team">
-        <div class="team-primary">
-          <Mark size={128} class="team-mark" />
-          <b>Invincible</b>
-          <span>your agent</span>
-        </div>
-        <ul class="team-agents" role="list">
+      <figure class="map">
+        <ul class="map-screens" role="list" aria-label="Your screens">
           {
-            AGENTS.map((job) => (
-              <li>
-                <Orb job={job} eager />
-                <span>{job}</span>
+            SCREENS.map((screen) => (
+              <li class="chip">
+                {screen === "Mac" && <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="11" rx="1.5" /><path d="M2 19h20" /></svg>}
+                {screen === "Web" && <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2.5" y="4" width="19" height="16" rx="2" /><path d="M2.5 8.5h19M5.5 6.25h.01M8 6.25h.01" /></svg>}
+                {screen === "iPhone and iPad" && <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" /><path d="M10.5 18.5h3" /></svg>}
+                {screen === "Android" && <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="2.5" width="12" height="19" rx="2" /><path d="M6 5.5h12M6 18.5h12" /></svg>}
+                <span>{screen}</span>
               </li>
             ))
           }
         </ul>
-        <figcaption class="sr-only">Invincible, your agent, above the agents it gives work to, each named by its job: a coder, a researcher, a reviewer and an operator.</figcaption>
+        <div class="map-link" aria-hidden="true"></div>
+        <div class="map-server">
+          <Mark size={30} />
+          <span><b>Your Wrangler server</b><span>On a machine of yours, one for each trust zone</span></span>
+        </div>
+        <div class="map-link" aria-hidden="true"></div>
+        <ul class="map-agents" role="list" aria-label="The agents it drives">
+          {AGENTS_DRIVEN.map((agent) => <li class:list={["chip", { "chip-ours": agent === "Invincible-Agent" }]}>{agent}</li>)}
+        </ul>
+        <figcaption class="sr-only">Your screens connect to your Wrangler server, on a machine of yours; the server runs the coding agents: Claude Code, Codex, OpenCode, Invincible-Agent and any agent that speaks ACP.</figcaption>
       </figure>
     </div>
   </section>
 
-  <section class="section" id="how" aria-labelledby="how-title">
+  <section class="section" id="parts" aria-labelledby="parts-title">
     <div class="wrap">
-      <header class="section-head">
-        <p class="label">How it works</p>
-        <h2 id="how-title">You talk to one agent. It runs the rest, and proves it.</h2>
-      </header>
-      <ol class="steps" role="list">
-        <li class="step">
-          <div class="step-art" aria-hidden="true">
-            <div class="ask">
-              <span>Make the sync survive a dropped connection</span>
-              <span class="ask-send"><svg viewBox="0 0 16 16" focusable="false"><path d="M8 13V3.5M3.75 7.75 8 3.5l4.25 4.25" /></svg></span>
-            </div>
-          </div>
-          <h3><span class="n">1</span><span>You ask</span></h3>
-          <p>In plain words, from your phone, your Mac, a browser or a terminal: <code>inv ask "…"</code></p>
-        </li>
-        <li class="step">
-          <div class="step-art" aria-hidden="true">
-            <div class="who">
-              <Mark size={40} />
-              <span><b>Invincible</b><span>Gives it to the coder</span></span>
-            </div>
-          </div>
-          <h3><span class="n">2</span><span>Your agent decides</span></h3>
-          <p>Named by you, and “Invincible” until you do. It remembers, plans and does small work itself; work in a repository goes to a coding agent.</p>
-        </li>
-        <li class="step">
-          <div class="step-art" aria-hidden="true">
-            <div class="who">
-              <Orb job="coder" />
-              <span><b>coder</b><span class="mono">Running bun test</span></span>
-            </div>
-          </div>
-          <h3><span class="n">3</span><span>An agent does the work</span></h3>
-          <p>Each agent is named by its job and works in a microVM of its own, with only the tools and keys it was given.</p>
-        </li>
-        <li class="step">
-          <div class="step-art" aria-hidden="true">
-            <div class="proof">
-              <p class="proof-seal"><svg viewBox="0 0 16 16" focusable="false"><path d="m3.5 8.5 3 3 6-7" /></svg>Verified</p>
-              <p class="proof-row"><code>bun test</code><span>exit 0</span></p>
-              <p class="proof-row"><code>bun run typecheck</code><span>exit 0</span></p>
-              <p class="proof-row"><span>reviewer</span><span>passed it</span></p>
-            </div>
-          </div>
-          <h3><span class="n">4</span><span>Done means proven</span></h3>
-          <p>A task is done when its gates pass and a reviewer on another model agrees. The proof is shown apart from what the agent says of its work.</p>
-        </li>
-      </ol>
+      <h2 id="parts-title">Two projects, one system.</h2>
+      <div class="pair">
+        <article class="half" aria-labelledby="half-wrangler">
+          <p class="half-kind">The orchestrator</p>
+          <h3 id="half-wrangler">Invincible Wrangler</h3>
+          <p>A public fork of <a href={SOURCE.upstreamReadme}>T3 Code</a>, the open-source app for running coding agents on your own machines, kept as a thin layer on upstream so it takes upstream's fixes as they land. Its apps drive the agents; its server runs them.</p>
+          <p class="half-links"><a href={WRANGLER_REPO}>Source</a><a href={SOURCE.fork}>What the fork changes</a></p>
+        </article>
+        <article class="half" aria-labelledby="half-agent">
+          <p class="half-kind">The harness</p>
+          <h3 id="half-agent">Invincible-Agent</h3>
+          <p>Give it a task and a repository, and it plans, edits, runs and checks its work until the task is done. A command line with a headless mode for scripts, and the Agent Client Protocol (ACP) for Wrangler and editors.</p>
+          <p class="half-links"><a href={AGENT_REPO}>Source</a><a href={SOURCE.agentReadme}>Its README</a></p>
+        </article>
+      </div>
     </div>
   </section>
 
-  <section class="section" id="yours" aria-labelledby="yours-title">
+  <section class="section" id="wrangler" aria-labelledby="wrangler-title">
     <div class="wrap">
       <header class="section-head">
-        <p class="label">Yours</p>
-        <h2 id="yours-title">On your machines, with your models and your keys.</h2>
+        <h2 id="wrangler-title">Wrangler: one app, your servers, the agents you already use.</h2>
+        <p class="section-lede">An unofficial build of T3 Code with its own name, icons and home folder, so it never shares state with a T3 Code on the same machine. <a href={SOURCE.wranglerReadme}>Its README</a> says what is different.</p>
       </header>
-      <ul class="tenets" role="list">
+      <ul class="facts" role="list">
         <li>
-          <h3>Your machines</h3>
-          <p>Every node is a computer of yours: a server, a desktop, a Mac mini. An agent's sandbox is a microVM on one of them.</p>
+          <h3>Every screen</h3>
+          <p>A Mac app, a web app your server serves, and an app for iPhone, iPad and Android. One server, and every client shows the same threads.</p>
         </li>
         <li>
-          <h3>Your models</h3>
-          <p>The providers and coding plans you choose, local models too, each role with its fallbacks, metered at your prices.</p>
+          <h3>The agents you already use</h3>
+          <p>Claude Code, Codex, OpenCode, Pi, Kiro and more, signed in with your own accounts, and any agent that speaks ACP. It drives your subscriptions; it resells no tokens.</p>
         </li>
         <li>
-          <h3>Your keys</h3>
-          <p>Sealed in your vault. Agents use them through a gateway that never shows them a key.</p>
+          <h3>One server for each trust zone</h3>
+          <p>A zone is one server apart from every other: its own system user, folder, port and network rules, set up by the fork's <a href={SOURCE.zones}>zone scripts</a>.</p>
         </li>
         <li>
-          <h3>Your word</h3>
-          <p>What moves money, signs something legal or destroys data waits for you, and the asking is never quiet.</p>
+          <h3>Keys stay on the server</h3>
+          <p>An agent's API keys can live in the server's secret store, typed in a masked field and never shown again, or come from 1Password or Bitwarden Secrets Manager. The phone app manages agents and keys too.</p>
+        </li>
+        <li>
+          <h3>None of T3's hosted services</h3>
+          <p>T3's account, relay, telemetry, store links and self-update are off. Nothing built from the fork reaches T3's servers.</p>
+        </li>
+        <li>
+          <h3>Thin on upstream</h3>
+          <p>Upstream's main is merged in once a day, as a pull request that lands only when its checks pass. <a href={SOURCE.fork}>FORK.md</a> lists every upstream file the fork edits, and why. A release ships only a commit whose full test suite passed.</p>
         </li>
       </ul>
     </div>
   </section>
 
-  <section class="section" id="install" aria-labelledby="install-title">
+  <section class="section" id="workflows" aria-labelledby="workflows-title">
     <div class="wrap">
       <header class="section-head">
-        <p class="label">Install</p>
-        <h2 id="install-title">One line, on a Mac or a Linux machine of yours.</h2>
-        <p class="section-lede">It installs a node, the program that runs your agent and serves the app, and keeps it running. Nothing runs as root and nothing is written outside your home. Run it again to update.</p>
+        <h2 id="workflows-title">Hand over a task. Get back a tested pull request.</h2>
+        <p class="section-lede">Wrangler's own workflows (<code>fork/workflows/</code>) run on your server once they are in its workflows folder, and each run shows in the apps. Today you start one from the command line: <code>invapp workflow start</code>.</p>
       </header>
-      <Install />
-      <div class="install-body">
-        <ol class="install-steps" role="list">
-          {
-            steps.map((step, i) => (
-              <li>
-                <span class="n">{i + 1}</span>
-                <div>
-                  <h3>{step.heading}</h3>
-                  <p>{parts(step.line).map((part) => (part.code ? <code>{part.text}</code> : part.text))}</p>
-                </div>
-              </li>
-            ))
-          }
-        </ol>
-        <aside class="install-facts" aria-label="The script">
-          <dl>
-            <div><dt>Read it first</dt><dd><a href="/install">invincible.sh/install</a></dd></div>
-            <div><dt>Its SHA-256</dt><dd><code class="hash">{INSTALLER_SHA256}</code></dd></div>
-            <div><dt>What it would do, changing nothing</dt><dd><code class="nowrap-words">{plan}</code></dd></div>
-            <div><dt>Agents' sandboxes</dt><dd>MicroVMs: on Linux with Docker and KVM; on a Mac, <code>invincible sandbox setup</code> gives it Apple's container.</dd></div>
-          </dl>
-          <details class="options">
-            <summary>Its options</summary>
-            <dl>
+
+      <figure class="team">
+        <figcaption class="team-task"><span class="team-tag">An example run</span><span>“Add CSV export to the reports page”</span></figcaption>
+        <ol class="team-flow" role="list">
+          <li class="team-step">
+            <Orb job="planner" />
+            <span><b>Planner</b><span>Splits it into parts whose files don't overlap</span></span>
+          </li>
+          <li class="team-step team-parts">
+            <ul role="list">
               {
-                INSTALL.options.map((option) => (
-                  <div>
-                    <dt><code>{option.flag}</code></dt>
-                    <dd>{option.what}</dd>
-                  </div>
+                PARTS.map((part) => (
+                  <li>
+                    <Orb job={part.role} />
+                    <span><b class="mono">{part.title}</b><span>{part.agent}, in its own worktree</span></span>
+                  </li>
                 ))
               }
-            </dl>
-            <p>Where things go: {INSTALL.places.map((place, i) => <>{i > 0 && ", "}<code>{place.path}</code> (<code>{place.variable}</code>)</>)}.</p>
-          </details>
-        </aside>
+            </ul>
+          </li>
+          <li class="team-step">
+            <Orb job="integrator" />
+            <span><b>Integrator</b><span>Merges the parts and wires them; the branch is tested whole</span></span>
+          </li>
+          <li class="team-step">
+            <Orb job="reviewer" />
+            <span><b>Reviewer</b><span>Optional: a fresh agent reads the whole diff</span></span>
+          </li>
+          <li class="team-step team-end">
+            <span class="team-pr" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="6" cy="6" r="2.25" /><circle cx="6" cy="18" r="2.25" /><circle cx="18" cy="18" r="2.25" /><path d="M6 8.25v7.5M18 15.75V10a3 3 0 0 0-3-3h-4.5M12.5 4.75 10.5 7l2 2.25" /></svg></span>
+            <span><b>One pull request</b><span>Every part, its checks and its cost</span></span>
+          </li>
+        </ol>
+      </figure>
+
+      <div class="team-text">
+        <div>
+          <h3>The team workflow</h3>
+          <p>One task, split across 2 to 5 agents working at once, each in its own worktree, merged into one branch and tested whole.</p>
+          <ol class="steps" role="list">
+            <li><b>Plan.</b> A planner reads the task and the repository, changes nothing, and splits the work into parts whose files don't overlap, with the contracts they share.</li>
+            <li><b>Scaffold.</b> Those contracts are written first, as code, so every part builds on the same ones.</li>
+            <li><b>Parts.</b> Each part's agent works within its scope and runs its own tests. By default the parts take turns between Invincible-Agent and Claude Code, where a server has both.</li>
+            <li><b>Integrate.</b> The parts are merged one at a time; an integrator resolves conflicts and wires them together.</li>
+            <li><b>Test and route.</b> The whole branch is tested, and each failure goes back to the part that owns it.</li>
+            <li><b>Review,</b> if you ask for one.</li>
+            <li><b>Deliver.</b> One pull request, or the tested branch.</li>
+          </ol>
+          <p class="aside">It is for tasks that split. On a task one agent can hold, one agent does as well alone. <a href={SOURCE.team}>TEAM.md</a> has the whole design and its limits.</p>
+        </div>
+        <div>
+          <h3>The PR loop</h3>
+          <p>One agent takes a task from a fresh worktree to a pull request whose checks, CI and reviews have passed. It opens the pull request, takes CI and review comments in rounds, and checks each change before it pushes. Then it stops: a person merges. <a href={SOURCE.prLoop}>pr-loop.ts</a></p>
+          <h3>Unattended, until it needs you</h3>
+          <p>A run asks you only where its bounds run out:</p>
+          <ul class="asks" role="list">
+            <li>checks still failing after their fix attempts, or that can't run at all;</li>
+            <li>a conflict the integrator couldn't resolve;</li>
+            <li>a budget spent, checked before every turn;</li>
+            <li>a pull request ready for you to merge.</li>
+          </ul>
+          <p>On an iPhone, a server set up for push sends each of those questions as a notification, which opens the run where you answer it.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="agent" aria-labelledby="agent-title">
+    <div class="wrap">
+      <header class="section-head">
+        <h2 id="agent-title">Invincible-Agent: give it a task and a repository.</h2>
+        <p class="section-lede">It plans, edits, runs and checks its work until the task is done, on any model behind an OpenAI-compatible or Anthropic-compatible API, with your own key.</p>
+      </header>
+      <div class="agent-grid">
+        <div class="modes">
+          <div class="mode">
+            <code>invincible-agent -p "&lt;task&gt;"</code>
+            <p>Headless, for scripts and benchmarks: progress to stderr, the final summary to stdout, or JSON lines with <code>--json</code>.</p>
+          </div>
+          <div class="mode">
+            <code>invincible-agent acp</code>
+            <p>The Agent Client Protocol over stdio, so Wrangler and editors drive it like any other agent.</p>
+          </div>
+        </div>
+        <ul class="keeps" role="list" aria-label="How it keeps going">
+          <li><b>Repairs broken tool calls</b> and reads the ones open models write as text; what it can't repair gets a precise error, so the model corrects itself.</li>
+          <li><b>Retries</b> rate limits, server errors and stalled streams, within caps, then fails with a clear error rather than stalling.</li>
+          <li><b>Doesn't stop early:</b> a model that stops with steps open, or with changed files it never checked, is asked to finish or say why.</li>
+          <li><b>Keeps the context clean:</b> long output is cut to its head and tail, the whole kept in a file it can read.</li>
+          <li><b>A shell that lasts</b> through timeouts, and a real terminal for REPLs and full-screen programs.</li>
+        </ul>
+      </div>
+      <div class="agent-install" id="agent-install">
+        <Command command={AGENT_INSTALL.command} what="the install command for Invincible-Agent" />
+        <p>It needs {AGENT_INSTALL.needs}. <a href={SOURCE.agentReadme}>The README</a> has every option.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="results" aria-labelledby="results-title">
+    <div class="wrap">
+      <header class="section-head">
+        <h2 id="results-title">Measured on the same model as the rest.</h2>
+        <p class="section-lede">Terminal-Bench 2.0, all {TB2.tasks} tasks, {TB2.day}. One run per harness, every harness on {TB2.model}. A pass after the agent fetched the benchmark's own sources counts as a fail.</p>
+      </header>
+      <div class="results">
+        <table class="scores">
+          <caption class="sr-only">Tasks passed of {TB2.tasks} in Terminal-Bench 2.0, each harness on {TB2.model}, one run each</caption>
+          <thead>
+            <tr><th scope="col">Harness</th><th scope="col" class="num">Passed of {TB2.tasks}</th><th scope="col" class="bar-col"><span class="sr-only">As a bar, from 0 to {TB2.tasks}</span></th></tr>
+          </thead>
+          <tbody>
+            {
+              TB2.results.map((row) => (
+                <tr class:list={{ ours: row.ours }}>
+                  <th scope="row">{row.harness}</th>
+                  <td class="num">
+                    <b>{row.passed}</b>
+                    {row.withReruns && <span class="rerun">{row.withReruns} with re-runs</span>}
+                  </td>
+                  <td class="bar-col">
+                    <svg class="bar" width="100%" height="12" aria-hidden="true" focusable="false">
+                      <rect class="bar-track" width="100%" height="12" rx="4" />
+                      <rect class="bar-fill" width={share(row.passed)} height="12" rx="4" />
+                      <rect class="bar-fill" width="8" height="12" />
+                    </svg>
+                  </td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+        <div class="results-notes">
+          <p><b>One run per harness is within chance.</b> A few tasks either way could reorder this table, so it doesn't say which harness is best. Repeated runs are under way.</p>
+          <p>Before the adjustment for fetched sources, Invincible-Agent and Claude Code both passed {TB2.rawTie}. Droid and OpenCode lost runs to infrastructure (a model account that ran dry, a refused download); their re-runs are shown beside them.</p>
+          <p>Terminus 2's first run wasn't valid, so its whole re-run of 7 December stands in for it.</p>
+          <p class="sources">Sources, in the Invincible-Agent repository: <a href={SOURCE.tb2Run}>the full run</a>, <a href={SOURCE.benchIndex}>every run</a>, <a href={SOURCE.bench}>the benchmark rig</a>, <a href={SOURCE.failureMining}>where it loses tasks</a>, and <a href={SOURCE.crossModel}>measuring other models</a>.</p>
+        </div>
       </div>
     </div>
   </section>
@@ -188,109 +271,74 @@ const plan = `${INSTALL.command} -s -- --plan`;
   <section class="section" id="download" aria-labelledby="download-title">
     <div class="wrap">
       <header class="section-head">
-        <p class="label">Download</p>
-        <h2 id="download-title">Your agent, on every screen.</h2>
-        <p class="section-lede">Each app pairs with a node of yours: on the node, <code>invincible invite --client</code>, then check that the six digits match on both screens.</p>
+        <h2 id="download-title">Get it.</h2>
+        <p class="section-lede">Only what exists today. Each app connects to a Wrangler server of yours.</p>
       </header>
-      <div class="apps">
-        <article class="app" aria-labelledby="app-mac">
-          <div class="app-head">
-            <svg class="app-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="11" rx="1.5" /><path d="M2 19h20" /></svg>
-            <h3 id="app-mac">Mac</h3>
-            <span class="app-req">macOS {MAC.macOS} or later</span>
+      <ul class="gets" role="list">
+        <li class="get">
+          <div class="get-head">
+            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="2.5" width="12" height="19" rx="2" /><path d="M6 5.5h12M6 18.5h12" /></svg>
+            <h3>Android</h3>
+            <span class="state state-yes">Pre-release</span>
           </div>
-          {
-            MAC.release ? (
-              <>
-                <p class="app-what">Version {MAC.release.version} ({MAC.release.build}), {MAC.release.day}. {MAC.release.size}.</p>
-                <a class="button" href={MAC.release.url}>Download for Mac</a>
-                <p class="app-note">Notarized by Apple, it keeps itself up to date from <a href="/mac/appcast.xml">its feed</a>, and can make the Mac a node too.</p>
-              </>
-            ) : (
-              <>
-                <p class="app-what">Its first build is on its way.</p>
-                <a class="button button-quiet" href={RELEASES}>Releases on GitHub</a>
-                <p class="app-note">Notarized by Apple, it will keep itself up to date from <a href="/mac/appcast.xml">its feed</a>, and can make the Mac a node too.</p>
-              </>
-            )
-          }
-        </article>
-        <article class="app" aria-labelledby="app-iphone">
-          <div class="app-head">
-            <svg class="app-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" /><path d="M10.5 18.5h3" /></svg>
-            <h3 id="app-iphone">iPhone and iPad</h3>
-            <span class="app-req">iOS {IPHONE.iOS} or later</span>
+          <p>Version {ANDROID.version}, build {ANDROID.build}, {ANDROID.day}. {ANDROID.size}, for Android {ANDROID.android} or later on {ANDROID.abi}.</p>
+          <p class="get-action"><a class="button" href={ANDROID.url}>Download the APK</a><a href={ANDROID.notes}>Release notes and SHA-256</a></p>
+          <p class="get-note">It installs over the earlier Invincible app, as an update. <a href={RELEASES}>Every release</a></p>
+        </li>
+        <li class="get">
+          <div class="get-head">
+            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" /><path d="M10.5 18.5h3" /></svg>
+            <h3>iPhone and iPad</h3>
+            <span class="state">Internal testing</span>
           </div>
           {
             IPHONE.testflight ? (
-              <>
-                <p class="app-what">In TestFlight, Apple's beta.</p>
-                <a class="button" href={IPHONE.testflight}>Join the beta</a>
-                <p class="app-note">Open the link on your iPhone or iPad: TestFlight installs it, and each new build after it.</p>
-              </>
+              <p class="get-action"><a class="button" href={IPHONE.testflight}>Join the TestFlight beta</a></p>
             ) : (
-              <>
-                <p class="app-what">In TestFlight, Apple's beta, by invitation.</p>
-                <a class="button button-quiet" href={IPHONE.ask}>Ask for an invitation</a>
-                <p class="app-note">TestFlight invites a tester by their Apple ID. Its public link comes here once Apple has reviewed the beta.</p>
-              </>
+              <p>In TestFlight for the team's own testers only. There is no public link yet; it comes here when there is. iOS {IPHONE.iOS} or later.</p>
             )
           }
-        </article>
-        <article class="app" aria-labelledby="app-android">
-          <div class="app-head">
-            <svg class="app-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="2.5" width="12" height="19" rx="2" /><path d="M6 5.5h12M6 18.5h12" /></svg>
-            <h3 id="app-android">Android</h3>
-            <span class="app-req">Android {ANDROID.android} or later</span>
+        </li>
+        <li class="get">
+          <div class="get-head">
+            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="11" rx="1.5" /><path d="M2 19h20" /></svg>
+            <h3>Mac</h3>
+            <span class="state">Coming</span>
           </div>
           {
-            ANDROID.release ? (
-              <>
-                <p class="app-what">Version {ANDROID.release.version} ({ANDROID.release.build}), {ANDROID.release.day}. {ANDROID.release.size}.</p>
-                <a class="button" href={ANDROID.release.url}>Download the APK</a>
-                <p class="app-note">Signed with Invincible's own key, the same for every build (its certificate's SHA-256 begins <code>{ANDROID.release.certificate.slice(0, 16)}</code>). It says when a newer build is out.</p>
-              </>
+            MAC.download ? (
+              <p class="get-action"><a class="button" href={MAC.download}>Download for Mac</a></p>
             ) : (
-              <>
-                <p class="app-what">Its first build is on its way.</p>
-                <a class="button button-quiet" href={RELEASES}>Releases on GitHub</a>
-                <p class="app-note">Signed with Invincible's own key, the same for every build, it will say when a newer one is out, from <a href="/android/latest.json">its record</a>.</p>
-              </>
+              <p>No public build yet. Until there is one, it builds from source: the fork's <a href={SOURCE.macBuild}>fork/mac/build.sh</a> makes an unsigned app for Apple silicon.</p>
             )
           }
-        </article>
-        <article class="app" aria-labelledby="app-web">
-          <div class="app-head">
-            <svg class="app-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2.5" y="4" width="19" height="16" rx="2" /><path d="M2.5 8.5h19M5.5 6.25h.01M8 6.25h.01" /></svg>
-            <h3 id="app-web">Any browser</h3>
-            <span class="app-req">Served by every node</span>
+        </li>
+        <li class="get">
+          <div class="get-head">
+            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2.5" y="4" width="19" height="16" rx="2" /><path d="M2.5 8.5h19M5.5 6.25h.01M8 6.25h.01" /></svg>
+            <h3>Web</h3>
+            <span class="state state-yes">With your server</span>
           </div>
-          <p class="app-what">The web app, on any phone or computer.</p>
-          <p class="app-note">Open your node's address and pair. On an iPhone, add it to the Home Screen and it opens as an app.</p>
-        </article>
-      </div>
-      <p class="more"><a href={RELEASES}>Every release, with what changed</a></p>
-    </div>
-  </section>
-
-  <section class="section" id="plan" aria-labelledby="plan-title">
-    <div class="wrap">
-      <header class="section-head">
-        <p class="label">Where it stands</p>
-        <h2 id="plan-title">Being built, in the open.</h2>
-        <p class="section-lede">Each phase ends when its exit checks pass, all of them, measured. <a href={doc("docs/PLAN.md")}>The plan</a> says what each one holds.</p>
-      </header>
-      <ol class="phases" role="list">
-        {
-          PHASES.map((phase) => (
-            <li class="phase" data-state={phase.state}>
-              <span class="phase-state"><span class="phase-mark" aria-hidden="true" />{STATE[phase.state]}</span>
-              <span class="phase-n">Phase {phase.n}</span>
-              <span class="phase-title">{sentence(phase.title)}</span>
-            </li>
-          ))
-        }
-      </ol>
+          <p>Your Wrangler server serves the web app: open its address in any browser.</p>
+        </li>
+        <li class="get">
+          <div class="get-head">
+            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="4" width="17" height="6.5" rx="1.5" /><rect x="3.5" y="13.5" width="17" height="6.5" rx="1.5" /><path d="M7 7.25h.01M7 16.75h.01" /></svg>
+            <h3>The server</h3>
+            <span class="state">From source</span>
+          </div>
+          <p>It runs on a machine of yours. Setting one up is a from-source job today: the fork's deployment scripts (<code>fork/</code>) run each zone on Linux with systemd, and are written for the owner's own machines first. <a href={SOURCE.fork}>FORK.md</a> says how.</p>
+        </li>
+        <li class="get">
+          <div class="get-head">
+            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2.5" y="4" width="19" height="16" rx="2" /><path d="m6.5 9.5 3 2.5-3 2.5M11.5 15h5" /></svg>
+            <h3>Invincible-Agent</h3>
+            <span class="state state-yes">npm, from GitHub</span>
+          </div>
+          <p><code class="wrap-words">{AGENT_INSTALL.command}</code></p>
+          <p class="get-note">{AGENT_INSTALL.needs}.</p>
+        </li>
+      </ul>
     </div>
   </section>
 </Base>

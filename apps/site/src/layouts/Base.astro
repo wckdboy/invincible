@@ -1,11 +1,12 @@
 ---
 /*
- * Every page of invincible.sh: its head, the bar with the lockup, and the foot with where everything comes from.
+ * Every page of invincible.sh: its head, the bar with the lockup, and the foot with where everything comes from, the
+ * help pages and the attribution Wrangler owes T3 Code.
  */
 import "../styles/site.css";
 import geist from "../../../web/src/fonts/geist.woff2?url";
 import Lockup from "../components/Lockup.astro";
-import { COMMIT, doc, LICENSE, REPO, SITE, TAGLINE } from "../lib/facts.ts";
+import { AGENT_REPO, blob, COMMIT, LICENSES, SITE, SITE_REPO, SOURCE, UPSTREAM_REPO as UPSTREAM, WRANGLER_REPO } from "../lib/facts.ts";
 
 interface Props {
   title: string;
@@ -49,10 +50,11 @@ const home = path === "/" ? "" : "/";
       <div class="wrap bar-row">
         <a class="home" href="/" aria-label="Invincible, home"><Lockup /></a>
         <nav class="nav" aria-label="Site">
-          <a class="nav-wide" href={`${home}#how`}>How it works</a>
-          <a class="nav-wide" href={`${home}#install`}>Install</a>
+          <a class="nav-wide" href={`${home}#wrangler`}>Wrangler</a>
+          <a class="nav-wide" href={`${home}#agent`}>Agent</a>
+          <a class="nav-wide" href={`${home}#results`}>Results</a>
           <a href={`${home}#download`}>Download</a>
-          <a href={REPO}>GitHub</a>
+          <a href="/support">Support</a>
         </nav>
       </div>
     </header>
@@ -63,20 +65,16 @@ const home = path === "/" ? "" : "/";
       <div class="wrap foot-row">
         <div class="foot-brand">
           <Lockup size="l" />
-          <p>{TAGLINE}</p>
+          <p>Coding agents on your own servers, from every screen.</p>
         </div>
         <dl class="foot-facts">
-          <div><dt>Source</dt><dd><a href={REPO}>{REPO.replace(/^https:\/\//, "")}</a></dd></div>
-          <div><dt>Licence</dt><dd><a href={doc("LICENSE")}>{LICENSE}</a></dd></div>
-          <div><dt>Read</dt><dd><a href={doc("docs/MANDATE.md")}>The mandate</a>, <a href={doc("docs/ARCHITECTURE.md")}>the architecture</a>, <a href={doc("docs/PLAN.md")}>the plan</a></dd></div>
-          <div><dt>Security</dt><dd><a href={doc("SECURITY.md")}>Report a flaw privately</a></dd></div>
-          {COMMIT && <div><dt>Built from</dt><dd><a href={`${REPO}/commit/${COMMIT}`}><code>{COMMIT}</code></a></dd></div>}
+          <div><dt>Wrangler</dt><dd><a href={WRANGLER_REPO}>{WRANGLER_REPO.replace(/^https:\/\//, "")}</a>, <a href={SOURCE.wranglerLicense}>{LICENSES.wrangler}</a></dd></div>
+          <div><dt>Invincible-Agent</dt><dd><a href={AGENT_REPO}>{AGENT_REPO.replace(/^https:\/\//, "")}</a>, <a href={SOURCE.agentLicense}>{LICENSES.agent}</a></dd></div>
+          <div><dt>Help</dt><dd><a href="/support">Support</a>, <a href="/privacy">privacy</a></dd></div>
+          <div><dt>This site</dt><dd><a href={`${SITE_REPO}/tree/main/apps/site`}>Its source</a>{COMMIT && <>, built from <a href={`${SITE_REPO}/commit/${COMMIT}`}><code>{COMMIT}</code></a></>}</dd></div>
         </dl>
       </div>
-      <p class="wrap foot-note">Set in Geist, under the <a href={doc("apps/web/src/fonts/OFL.txt")}>SIL Open Font License</a>.</p>
+      <p class="wrap foot-note">Invincible Wrangler is derived from <a href={UPSTREAM}>T3 Code</a> (MIT) and is not affiliated with, endorsed by or maintained by T3 Tools, Inc. Set in Geist, under the <a href={blob(SITE_REPO, "apps/web/src/fonts/OFL.txt")}>SIL Open Font License</a>.</p>
     </footer>
-    <script>
-      import "../scripts/site.ts";
-    </script>
   </body>
 </html>

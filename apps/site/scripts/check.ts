@@ -5,11 +5,12 @@
  *  - link to a page or file that does not exist;
  *  - say something private: a tailnet's name or address, a private address, an email address, a path on the machine
  *    that built it (the owner's own list is the forge's secret sweep, in CI);
- *  - hand `curl … | bash` anything but scripts/install.sh as the repository has it, or show another script's SHA-256;
+ *  - hand `curl … | bash` anything but the notice that the installer is retired (src/install-retired.sh), or a notice
+ *    that does more than say so and exit 1;
+ *  - leave out a page the apps' store listings link to (/privacy, /support);
  *  - serve feeds other than the ones committed, or an orb that could run or fetch anything;
  *  - weigh more than its budget: what a first visit fetches, as brotli (BUDGET).
  */
-import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,6 @@ import { brotliCompressSync, constants } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../dist");
-const repo = resolve(here, "../../..");
 /** Paths the Worker answers (src/worker.ts), which no file in dist/ stands for. */
 const WORKER_ROUTES = new Set(["/install"]);
 /** What a first visit to the home page may fetch, for either theme, as brotli (a font and a PNG as they are). Measured
@@ -71,14 +71,21 @@ for (const file of files) {
   }
 }
 
-// What `curl -fsSL https://invincible.sh | bash` runs: the repository's installer, exactly, and the hash the page shows.
+// What `curl -fsSL https://invincible.sh | bash` runs: the notice that the installer is retired, exactly as
+// src/install-retired.sh has it, and nothing but its words to stderr and `exit 1`: it fetches, runs and writes nothing.
 const served = statSync(join(root, "install.sh"), { throwIfNoEntry: false }) ? readFileSync(join(root, "install.sh")) : null;
-const source = readFileSync(join(repo, "scripts/install.sh"));
+const notice = readFileSync(resolve(here, "../src/install-retired.sh"));
 if (!served) problems.push("install.sh: missing (src/pages/install.sh.ts)");
-else if (!served.equals(source)) problems.push("install.sh: differs from scripts/install.sh");
-const sha = createHash("sha256").update(source).digest("hex");
+else if (!served.equals(notice)) problems.push("install.sh: differs from src/install-retired.sh");
+const said = notice.toString("utf8").split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"));
+for (const line of said) if (!/^echo "[^"$`\\]*" >&2$/.test(line) && line !== "exit 1") problems.push(`install-retired.sh: does more than say so and exit 1: ${line}`);
+if (said.at(-1) !== "exit 1") problems.push("install-retired.sh: doesn't end in `exit 1`");
 const home = readFileSync(join(root, "index.html"), "utf8");
-if (!home.includes(sha)) problems.push(`index.html: doesn't show the installer's SHA-256 (${sha})`);
+
+// The pages the apps' store listings link to: the privacy policy and where to get help.
+for (const page of ["privacy/index.html", "support/index.html", "404.html"]) {
+  if (!statSync(join(root, page), { throwIfNoEntry: false })?.isFile()) problems.push(`${page}: missing`);
+}
 
 // The apps' feeds, served as committed: the Mac app and the Android app read them for updates.
 for (const feed of ["mac/appcast.xml", "android/latest.json"]) {
@@ -108,4 +115,4 @@ if (problems.length) {
   console.error(`site check failed:\n  ${problems.join("\n  ")}`);
   process.exit(1);
 }
-console.log(`site check passed (${files.length} files; the installer is scripts/install.sh, ${sha.slice(0, 12)}…; a first visit: ${weights.join(", ")} as brotli)`);
+console.log(`site check passed (${files.length} files; /install.sh is the retired installer's notice, ${said.length - 1} lines said and exit 1; a first visit: ${weights.join(", ")} as brotli)`);

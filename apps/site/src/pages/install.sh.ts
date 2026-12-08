@@ -1,11 +1,12 @@
 /*
- * /install.sh: scripts/install.sh exactly as the repository has it, written into the site when it is built. The Worker
- * hands it to `curl -fsSL https://invincible.sh | bash` (src/worker.ts); the page shows its SHA-256.
+ * /install.sh: the notice that the one-line installer is retired (src/install-retired.sh), written into the site when
+ * it is built. The Worker hands it to `curl -fsSL https://invincible.sh | bash` and to /install (src/worker.ts): it
+ * installs nothing, says where Invincible went, and exits 1.
  */
-import { INSTALLER } from "../lib/facts.ts";
+import notice from "../install-retired.sh?raw";
 
 export const prerender = true;
 
 export function GET(): Response {
-  return new Response(INSTALLER, { headers: { "content-type": "text/plain; charset=utf-8" } });
+  return new Response(notice, { headers: { "content-type": "text/plain; charset=utf-8" } });
 }

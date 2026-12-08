@@ -1,19 +1,20 @@
 /*
- * The agents the site shows, each by its job (the owner's word: agents are named by what they do), and their marks as
- * files: /orbs/<job>-<size>-<light|ink>-<hash>.svg, written by src/pages/orbs/[file].ts and named by their content, so a
- * browser keeps each for good. A page shows the one for its theme (Orb.astro), and downloads only that one. Each agent's
- * glass is the one a node gives it as it joins, in the order they are listed (core's assignGlass): no two share a colour
- * or a shape.
+ * The agents the site shows, each by its part in a run of Wrangler's team workflow (fork/workflows/TEAM.md in
+ * amiriteorg/invincible): the planner, the parts of an example task, the integrator and the reviewer. Each is drawn with
+ * an agent's glass, the faces Invincible's agents have worn (core's glass.ts), as files:
+ * /orbs/<role>-<size>-<light|ink>-<hash>.svg, written by src/pages/orbs/[file].ts and named by their content, so a
+ * browser keeps each for good. A page shows the one for its theme (Orb.astro), and downloads only that one. Each role's
+ * glass is given in the order they are listed (core's assignGlass): no two share a colour or a shape.
  */
 import { createHash } from "node:crypto";
 import { assignGlass, type Glass } from "../../../../packages/core/src/glass.ts";
 import { agentMarkSvg } from "./mark-svg.ts";
 
-/** The jobs the site shows, in its order: the agents your agent gives work to, and the reviewer that checks it. */
-export const AGENTS = ["coder", "researcher", "reviewer", "operator"] as const;
+/** The roles the site shows, in a team run's order: the planner, an example task's three parts, the integrator, the reviewer. */
+export const AGENTS = ["planner", "api", "client", "docs", "integrator", "reviewer"] as const;
 export type Job = (typeof AGENTS)[number];
 
-/** Each job's glass, given in the order the jobs are listed, as a node gives agents theirs. */
+/** Each role's glass, given in the order the roles are listed, as a node gave agents theirs. */
 export const MARKS: Readonly<Record<Job, Glass>> = (() => {
   const given: Glass[] = [];
   for (const job of AGENTS) given.push(assignGlass(job, given));

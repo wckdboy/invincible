@@ -1,0 +1,29 @@
+---
+/*
+ * /support: where to get help, which the app's store listing links to. Its words are src/content/support.md; each
+ * <mark class="todo"> in it is a part the owner fills in, and the page says so while there is one.
+ */
+import Base from "../layouts/Base.astro";
+import { Content, frontmatter, rawContent } from "../content/support.md";
+
+const unfilled = rawContent().includes('class="todo"');
+---
+
+<Base title={`${frontmatter.title} · Invincible`} description={frontmatter.description} path="/support">
+  <article class="wrap">
+    <div class="page">
+      <h1>{frontmatter.title}</h1>
+      <p class="page-lede">{frontmatter.subtitle}</p>
+      {
+        unfilled && (
+          <p class="draft" role="note">
+            <b>Draft for the owner's review.</b> The parts in brackets are the owner's to fill in.
+          </p>
+        )
+      }
+      <div class="prose">
+        <Content />
+      </div>
+    </div>
+  </article>
+</Base>

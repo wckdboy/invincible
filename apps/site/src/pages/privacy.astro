@@ -1,0 +1,29 @@
+---
+/*
+ * /privacy: the iPhone and iPad app's privacy policy, which its store listing links to and its in-app viewer opens. That
+ * viewer runs no JavaScript, so the page is static HTML that reads whole without it. Its words are
+ * src/content/privacy.md, so they can be swapped whole; `draft: true` there shows it as a draft for the owner, and each
+ * <mark class="todo"> in it is a part the owner fills in.
+ */
+import Base from "../layouts/Base.astro";
+import { Content, frontmatter } from "../content/privacy.md";
+---
+
+<Base title={`${frontmatter.title} · Invincible`} description={frontmatter.description} path="/privacy">
+  <article class="wrap">
+    <div class="page">
+      <h1>{frontmatter.title}</h1>
+      <p class="page-lede">{frontmatter.subtitle}</p>
+      {
+        frontmatter.draft && (
+          <p class="draft" role="note">
+            <b>Draft for the owner's review, {frontmatter.updated}.</b> Not yet in force. The parts in brackets are the owner's to fill in before it is published as the policy.
+          </p>
+        )
+      }
+      <div class="prose">
+        <Content />
+      </div>
+    </div>
+  </article>
+</Base>

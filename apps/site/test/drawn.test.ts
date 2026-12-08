@@ -79,7 +79,7 @@ describe("the agents' marks: their glass, as SVG", () => {
       const job = href.split("/")[2]!.split("-")[0]! as (typeof AGENTS)[number];
       expect(svg).toBe(href.includes("-light-") ? agentMarkSvg(MARKS[job], 72).dark : agentMarkSvg(MARKS[job], 72).light);
     }
-    expect(agentOrb("coder", 72)).toBe(agentOrb("coder", 72));
+    expect(agentOrb(AGENTS[0], 72)).toBe(agentOrb(AGENTS[0], 72));
   });
 });
 
