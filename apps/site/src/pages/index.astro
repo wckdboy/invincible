@@ -260,6 +260,7 @@ const PARTS = [
         </table>
         <div class="results-notes">
           <p><b>One run per harness is within chance.</b> A few tasks either way could reorder this table, so it doesn't say which harness is best. Repeated runs are under way.</p>
+          <p><b>Terminal-Bench 2.0 is also where Invincible-Agent was developed.</b> Its failures on these tasks were read to improve it, so these tasks can't show it is better on work it hasn't seen. That comparison runs on 100 SWE-bench Verified tasks drawn by a fixed seed and read by no one here beforehand, against Claude Code and Droid on the same model, with the rule for calling a winner written down before the first run. Its result goes here, whichever way it falls.</p>
           <p>Before the adjustment for fetched sources, Invincible-Agent and Claude Code both passed {TB2.rawTie}. Droid and OpenCode lost runs to infrastructure (a model account that ran dry, a refused download); their re-runs are shown beside them.</p>
           <p>Terminus 2's first run wasn't valid, so its whole re-run of 7 December stands in for it.</p>
           <p class="sources">Sources, in the Invincible-Agent repository: <a href={SOURCE.tb2Run}>the full run</a>, <a href={SOURCE.benchIndex}>every run</a>, <a href={SOURCE.bench}>the benchmark rig</a>, <a href={SOURCE.failureMining}>where it loses tasks</a>, and <a href={SOURCE.crossModel}>measuring other models</a>.</p>
