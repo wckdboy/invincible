@@ -1,0 +1,34 @@
+---
+/*
+ * The glass I-beam (src/lib/brand.ts): AVIF where a browser takes it, WebP where not, a PNG for one that takes neither,
+ * each at the widths it is drawn at. Its box is fixed by its width and height, so nothing moves when it arrives.
+ *  - "hero": the first screen's centrepiece, 240, 420 or 540 px tall by the screen's width;
+ *  - "nav": the bar's, 40 px tall: glass on a screen of 2x and up, the ice silhouette on a 1x one (40 px of glass is
+ *    mush: brand.mjs SILHOUETTE_MAX).
+ * Decorative: the words beside it name it.
+ */
+import { densities, HERO_WIDTHS, NAV_WIDTHS, srcset } from "../lib/brand.ts";
+
+interface Props {
+  variant: "hero" | "nav";
+}
+const { variant } = Astro.props;
+const SIZES = "(max-width: 819px) 192px, (max-width: 1079px) 336px, 432px";
+---
+
+{
+  variant === "hero" ? (
+    <picture class="glass-i">
+      <source type="image/avif" srcset={srcset("glass-i", HERO_WIDTHS, "avif")} sizes={SIZES} />
+      <source type="image/webp" srcset={srcset("glass-i", HERO_WIDTHS, "webp")} sizes={SIZES} />
+      <img src="/brand/glass-i-432.png" width="432" height="540" alt="" decoding="async" fetchpriority="high" />
+    </picture>
+  ) : (
+    <picture class="glass-i-nav">
+      <source media="(max-resolution: 1.5dppx)" srcset="/brand/glass-i-ice.svg" type="image/svg+xml" />
+      <source type="image/avif" srcset={densities("glass-i-nav", NAV_WIDTHS, "avif")} />
+      <source type="image/webp" srcset={densities("glass-i-nav", NAV_WIDTHS, "webp")} />
+      <img src="/brand/glass-i-nav-64.png" width="32" height="40" alt="" decoding="async" />
+    </picture>
+  )
+}

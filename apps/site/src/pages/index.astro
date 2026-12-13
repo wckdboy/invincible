@@ -2,11 +2,12 @@
 /*
  * invincible.sh: what Invincible is now, two open-source projects: Invincible Wrangler, the orchestrator (a fork of T3
  * Code), and Invincible-Agent, the coding-agent harness it drives; how each works, what Invincible-Agent has measured,
- * and what can be downloaded today. Monochrome, as Invincible's look is; the agents' glass is the only colour. Every
- * fact here comes from src/lib/facts.ts, which names its source.
+ * and what can be downloaded today. Graphite and glass: the glass I-beam lit on the first screen, frosted panels, ice-grey
+ * type; the agents' glass is the only colour. Every fact here comes from src/lib/facts.ts, which names its source.
  */
 import Base from "../layouts/Base.astro";
 import Command from "../components/Command.astro";
+import GlassI from "../components/GlassI.astro";
 import Mark from "../components/Mark.astro";
 import Orb from "../components/Orb.astro";
 import { AGENT_INSTALL, AGENT_REPO, ANDROID, IPHONE, LICENSES, MAC, RELEASES, SOURCE, TB2, WRANGLER_REPO } from "../lib/facts.ts";
@@ -27,6 +28,7 @@ const PARTS = [
   <section class="hero" aria-labelledby="hero-title">
     <div class="wrap hero-grid">
       <div class="hero-text">
+        <p class="eyebrow">Invincible Wrangler · Invincible-Agent</p>
         <h1 id="hero-title">Coding agents on your own servers, from every screen.</h1>
         <p class="lede">
           Invincible is two open-source projects. <b>Invincible Wrangler</b> is one app for Mac, the web, iPhone, iPad and Android that drives coding agents on servers you run. <b>Invincible-Agent</b> is a coding-agent harness that Wrangler drives like any other agent.
@@ -37,29 +39,43 @@ const PARTS = [
         </p>
         <p class="hero-note">Open source: Wrangler under {LICENSES.wrangler}, as T3 Code is, and Invincible-Agent under {LICENSES.agent}. Being built in the open.</p>
       </div>
+      <div class="hero-mark finder" aria-hidden="true">
+        <GlassI variant="hero" />
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-map" aria-label="How it connects">
+    <div class="wrap">
       <figure class="map">
-        <ul class="map-screens" role="list" aria-label="Your screens">
-          {
-            SCREENS.map((screen) => (
-              <li class="chip">
-                {screen === "Mac" && <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="11" rx="1.5" /><path d="M2 19h20" /></svg>}
-                {screen === "Web" && <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2.5" y="4" width="19" height="16" rx="2" /><path d="M2.5 8.5h19M5.5 6.25h.01M8 6.25h.01" /></svg>}
-                {screen === "iPhone and iPad" && <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" /><path d="M10.5 18.5h3" /></svg>}
-                {screen === "Android" && <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="2.5" width="12" height="19" rx="2" /><path d="M6 5.5h12M6 18.5h12" /></svg>}
-                <span>{screen}</span>
-              </li>
-            ))
-          }
-        </ul>
+        <div class="map-col">
+          <p class="eyebrow eyebrow-plain" id="map-screens">Your screens</p>
+          <ul class="map-screens" role="list" aria-labelledby="map-screens">
+            {
+              SCREENS.map((screen) => (
+                <li class="chip">
+                  {screen === "Mac" && <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="11" rx="1.5" /><path d="M2 19h20" /></svg>}
+                  {screen === "Web" && <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2.5" y="4" width="19" height="16" rx="2" /><path d="M2.5 8.5h19M5.5 6.25h.01M8 6.25h.01" /></svg>}
+                  {screen === "iPhone and iPad" && <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" /><path d="M10.5 18.5h3" /></svg>}
+                  {screen === "Android" && <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="2.5" width="12" height="19" rx="2" /><path d="M6 5.5h12M6 18.5h12" /></svg>}
+                  <span>{screen}</span>
+                </li>
+              ))
+            }
+          </ul>
+        </div>
         <div class="map-link" aria-hidden="true"></div>
         <div class="map-server">
-          <Mark size={30} />
+          <Mark height={26} />
           <span><b>Your Wrangler server</b><span>On a machine of yours, one for each trust zone</span></span>
         </div>
         <div class="map-link" aria-hidden="true"></div>
-        <ul class="map-agents" role="list" aria-label="The agents it drives">
-          {AGENTS_DRIVEN.map((agent) => <li class:list={["chip", { "chip-ours": agent === "Invincible-Agent" }]}>{agent}</li>)}
-        </ul>
+        <div class="map-col">
+          <p class="eyebrow eyebrow-plain" id="map-agents">The agents it drives</p>
+          <ul class="map-agents" role="list" aria-labelledby="map-agents">
+            {AGENTS_DRIVEN.map((agent) => <li class:list={["chip", { "chip-ours": agent === "Invincible-Agent" }]}>{agent}</li>)}
+          </ul>
+        </div>
         <figcaption class="sr-only">Your screens connect to your Wrangler server, on a machine of yours; the server runs the coding agents: Claude Code, Codex, OpenCode, Invincible-Agent and any agent that speaks ACP.</figcaption>
       </figure>
     </div>
@@ -67,7 +83,12 @@ const PARTS = [
 
   <section class="section" id="parts" aria-labelledby="parts-title">
     <div class="wrap">
-      <h2 id="parts-title">Two projects, one system.</h2>
+      <header class="section-head">
+        <div>
+          <p class="eyebrow">The system</p>
+          <h2 id="parts-title">Two projects, one system.</h2>
+        </div>
+      </header>
       <div class="pair">
         <article class="half" aria-labelledby="half-wrangler">
           <p class="half-kind">The orchestrator</p>
@@ -88,7 +109,10 @@ const PARTS = [
   <section class="section" id="wrangler" aria-labelledby="wrangler-title">
     <div class="wrap">
       <header class="section-head">
-        <h2 id="wrangler-title">Wrangler: one app, your servers, the agents you already use.</h2>
+        <div>
+          <p class="eyebrow">The orchestrator</p>
+          <h2 id="wrangler-title">Wrangler: one app, your servers, the agents you already use.</h2>
+        </div>
         <p class="section-lede">An unofficial build of T3 Code with its own name, icons and home folder, so it never shares state with a T3 Code on the same machine. <a href={SOURCE.wranglerReadme}>Its README</a> says what is different.</p>
       </header>
       <ul class="facts" role="list">
@@ -123,7 +147,10 @@ const PARTS = [
   <section class="section" id="workflows" aria-labelledby="workflows-title">
     <div class="wrap">
       <header class="section-head">
-        <h2 id="workflows-title">Hand over a task. Get back a tested pull request.</h2>
+        <div>
+          <p class="eyebrow">Workflows</p>
+          <h2 id="workflows-title">Hand over a task. Get back a tested pull request.</h2>
+        </div>
         <p class="section-lede">Wrangler's own workflows (<code>fork/workflows/</code>) run on your server once they are in its workflows folder, and each run shows in the apps. Today you start one from the command line: <code>invapp workflow start</code>.</p>
       </header>
 
@@ -196,7 +223,10 @@ const PARTS = [
   <section class="section" id="agent" aria-labelledby="agent-title">
     <div class="wrap">
       <header class="section-head">
-        <h2 id="agent-title">Invincible-Agent: give it a task and a repository.</h2>
+        <div>
+          <p class="eyebrow">The harness</p>
+          <h2 id="agent-title">Invincible-Agent: give it a task and a repository.</h2>
+        </div>
         <p class="section-lede">It plans, edits, runs and checks its work until the task is done, on any model behind an OpenAI-compatible or Anthropic-compatible API, with your own key.</p>
       </header>
       <div class="agent-grid">
@@ -228,7 +258,10 @@ const PARTS = [
   <section class="section" id="results" aria-labelledby="results-title">
     <div class="wrap">
       <header class="section-head">
-        <h2 id="results-title">Measured on the same model as the rest.</h2>
+        <div>
+          <p class="eyebrow">Terminal-Bench 2.0</p>
+          <h2 id="results-title">Measured on the same model as the rest.</h2>
+        </div>
         <p class="section-lede">Terminal-Bench 2.0, all {TB2.tasks} tasks, {TB2.day}. One run per harness, every harness on {TB2.model}. A pass after the agent fetched the benchmark's own sources counts as a fail.</p>
       </header>
       <div class="results">
@@ -272,7 +305,10 @@ const PARTS = [
   <section class="section" id="download" aria-labelledby="download-title">
     <div class="wrap">
       <header class="section-head">
-        <h2 id="download-title">Get it.</h2>
+        <div>
+          <p class="eyebrow">Download</p>
+          <h2 id="download-title">Get it.</h2>
+        </div>
         <p class="section-lede">Only what exists today. Each app connects to a Wrangler server of yours.</p>
       </header>
       <ul class="gets" role="list">

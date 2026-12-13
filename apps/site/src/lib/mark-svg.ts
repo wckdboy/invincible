@@ -2,7 +2,7 @@
  * The agents' marks as invincible.sh shows them: their glass (core's glass.ts: a shape of our own in its ramp), drawn
  * from core's numbers once, when the site is built, as SVG: sharp at any screen's density, with no script on the page.
  * The agents are the only colour on the site (the owner's word, 26 November 2026: monochrome, colour for the agents
- * alone, so they are told apart at a glance); your agent is the I-beam, in ink (mark.ts).
+ * alone, so they are told apart at a glance); your agent is the I-beam (brand.ts).
  *
  * Each is still (nothing moves at rest) and drawn twice: in its ramp's form for a dark page and for a light one, with the
  * blur the app gives a glass from 40 px, and its finish (core's GLASS_FINISH: its lit edge and its depth behind it along

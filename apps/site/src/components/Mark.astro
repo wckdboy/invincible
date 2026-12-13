@@ -1,18 +1,20 @@
 ---
 /*
- * The mark (src/lib/mark.ts, its one place): the I-beam in the ink of the words around it, black on a light page and
- * white on a dark one.
+ * The mark where it is small: the glass I's silhouette (src/lib/brand.ts, its one place), in the ink of the words around
+ * it. At this size the glass turns to mush, so the apps draw the silhouette too.
  */
-import { MARK } from "../lib/mark.ts";
+import { MARK_BOX, MARK_PATH } from "../lib/brand.ts";
 
 interface Props {
-  size: number;
+  /** Its height in CSS pixels; its width follows the I's. */
+  height: number;
   class?: string;
   /** Its name for a screen reader; left out, it is decorative (named by what it is in). */
   label?: string;
 }
-const { size, class: className, label } = Astro.props;
+const { height, class: className, label } = Astro.props;
+const width = Math.round((height * MARK_BOX[2]) / MARK_BOX[3]);
 const named = label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" };
 ---
 
-<svg class:list={["mark", className]} viewBox={`0 0 ${MARK.box} ${MARK.box}`} width={size} height={size} focusable="false" {...named}><polygon points={MARK.points} fill="currentColor" /></svg>
+<svg class:list={["mark", className]} viewBox={MARK_BOX.join(" ")} width={width} height={height} focusable="false" {...named}><path d={MARK_PATH} fill="currentColor" /></svg>

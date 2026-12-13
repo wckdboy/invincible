@@ -1,42 +1,44 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { inflateSync } from "node:zlib";
 import { GLASS_FINISH, GLASS_RAMPS, GLASS_SHAPES, glassFinish } from "../../../packages/core/src/glass.ts";
 import { agentMarkSvg } from "../src/lib/mark-svg.ts";
-import { FAVICON_SVG, icon64, ogImage, touchIcon } from "../src/lib/icons.ts";
-import { MARK_POLYGON } from "../../../scripts/mark.ts";
-import { MARK, markCorners } from "../src/lib/mark.ts";
+import { FAVICON_SVG, GLASS, GLASS_BOX, GRAPHITE, HERO_WIDTHS, ICE, MARK_BOX, MARK_PATH, NAV_SILHOUETTE_SVG, NAV_WIDTHS } from "../src/lib/brand.ts";
 import { AGENTS, agentOrb, MARKS, orbFiles } from "../src/lib/orbs.ts";
 
 /*
- * What invincible.sh draws when it is built: the agents' marks (their glass, from core's numbers, written as SVG),
- * and the I-beam and the icons made from it. Each is the same every build.
+ * What invincible.sh draws when it is built: the agents' marks (their glass, from core's numbers, written as SVG), and
+ * the glass I-beam's silhouette (src/lib/brand.ts); and the glass I's files, made by scripts/brand.ts and committed, each
+ * the size the page says it is.
  */
 
 const SITE = resolve(import.meta.dir, "..");
 
-/**
- * The PNGs' own time, as ship.test's and team-steps.test's have theirs (be6f9ada, 4aa3aa41): they are drawn exactly, a
- * link's 1,200 × 630 preview and two icons at sixteen samples down each pixel, and deflated, honest CPU work whose wall
- * time is the machine's. Alone on the mini it takes 0.2-0.4 s; beside 48 busy loops 3.4-4.6 s, beside 96 25-41 s; on the
- * MacBook at a load of 297 it took 6.2 s, past bun's 5 s default. It is synchronous, so a timeout can't stop it, only fail
- * it afterwards by its wall clock: this is how long a busy machine may take, never what the test checks.
- */
-const PNG_MS = 60_000;
+const PUBLIC = join(SITE, "public");
 
-/** A PNG's width, height and colour type, and its pixels' bytes (each row's filter byte first). */
-function readPng(bytes: Uint8Array): { width: number; height: number; type: number; raw: Uint8Array } {
+/** A PNG's width and height (its IHDR). */
+function pngSize(bytes: Uint8Array): [number, number] {
   expect([...bytes.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
   const view = new DataView(bytes.buffer, bytes.byteOffset);
-  const chunks: Uint8Array[] = [];
-  for (let at = 8; at < bytes.length; ) {
-    const length = view.getUint32(at), type = new TextDecoder().decode(bytes.subarray(at + 4, at + 8));
-    if (type === "IDAT") chunks.push(bytes.subarray(at + 8, at + 8 + length));
-    at += 12 + length;
-  }
-  return { width: view.getUint32(16), height: view.getUint32(20), type: bytes[25]!, raw: new Uint8Array(inflateSync(Buffer.concat(chunks))) };
+  return [view.getUint32(16), view.getUint32(20)];
 }
+
+/** An AVIF's width and height (its first `ispe` box). */
+function avifSize(bytes: Uint8Array): [number, number] {
+  const at = Buffer.from(bytes).indexOf("ispe");
+  expect(at).toBeGreaterThan(0);
+  const view = new DataView(bytes.buffer, bytes.byteOffset);
+  return [view.getUint32(at + 8), view.getUint32(at + 12)];
+}
+
+/** A WebP's canvas (its VP8X chunk, which a WebP with alpha has). */
+function webpSize(bytes: Uint8Array): [number, number] {
+  expect(new TextDecoder().decode(bytes.subarray(12, 16))).toBe("VP8X");
+  const u24 = (at: number) => bytes[at]! | (bytes[at + 1]! << 8) | (bytes[at + 2]! << 16);
+  return [u24(24) + 1, u24(27) + 1];
+}
+
+const read = (path: string) => new Uint8Array(readFileSync(join(PUBLIC, path)));
 
 describe("the agents' marks: their glass, as SVG", () => {
   test("each job's, the same every time, drawn for a dark page and a light one: core's shape in its ramp, with its blur", () => {
@@ -83,52 +85,53 @@ describe("the agents' marks: their glass, as SVG", () => {
   });
 });
 
-describe("the mark and the icons made from it", () => {
-  test("the I-beam: one shape, twelve corners, in its square, symmetric about its middle", () => {
-    const corners = markCorners();
-    expect(corners).toHaveLength(12);
-    for (const [x, y] of corners) {
-      expect(x).toBeGreaterThanOrEqual(0);
-      expect(y).toBeLessThanOrEqual(MARK.box);
-      expect(corners.some(([x2, y2]) => x2 === MARK.box - x && y2 === y)).toBe(true);
-    }
-  });
-
-  test("the mark's shape is the repository's (scripts/mark.ts, the app icons' too): nothing on the site spells it out", () => {
-    expect(MARK.points).toBe(MARK_POLYGON);
-    const corner = MARK.points.split(" ").slice(0, 3).join(" ");
+describe("the glass I-beam, its silhouette and the icons", () => {
+  test("the silhouette is written once, in src/lib/brand.ts: nothing else on the site spells it out", () => {
     const walk = (dir: string): string[] => readdirSync(dir).flatMap((name) => (statSync(join(dir, name)).isDirectory() ? walk(join(dir, name)) : [join(dir, name)]));
-    const spelled = [...walk(join(SITE, "src")), ...walk(join(SITE, "public")), ...walk(join(SITE, "scripts"))].filter((path) => readFileSync(path, "utf8").includes(corner));
-    expect(spelled.map((path) => relative(SITE, path))).toEqual([]);
+    const text = (path: string) => (/\.(avif|webp|png|woff2)$/.test(path) ? "" : readFileSync(path, "utf8"));
+    const spelled = [...walk(join(SITE, "src")), ...walk(PUBLIC), ...walk(join(SITE, "scripts"))].filter((path) => text(path).includes(MARK_PATH.slice(0, 40)));
+    expect(spelled.map((path) => relative(SITE, path))).toEqual(["src/lib/brand.ts"]);
   });
 
   // The owner's word (28 November 2026): "what ever makes it look the best, light/dark mode, preferred bare I-beam
-  // logo/no background". A tab's icon can follow the mode, so it does.
-  test("a tab's icon: the bare mark, near black in a light tab and white in a dark one, as the web app's tab", () => {
-    expect(FAVICON_SVG).toContain(`<polygon points="${MARK.points}"/>`);
-    expect(FAVICON_SVG).toContain("polygon{fill:#0a0a0b}");
-    expect(FAVICON_SVG).toContain("@media (prefers-color-scheme:dark){polygon{fill:#ffffff}}");
+  // logo/no background". A tab's icon can follow the mode, so it does: ice where the tab is dark, graphite where light.
+  test("a tab's icon: the bare silhouette in a square, graphite in a light tab and ice in a dark one", () => {
+    expect(FAVICON_SVG).toContain(`<path d="${MARK_PATH}"/>`);
+    expect(FAVICON_SVG).toContain(`path{fill:${GRAPHITE}}`);
+    expect(FAVICON_SVG).toContain(`@media (prefers-color-scheme:dark){path{fill:${ICE}}}`);
     expect(FAVICON_SVG).not.toMatch(/<rect|background/);
-    // The same icon, to the byte, as the web app's (scripts/brand.ts), so a tab reads the same on the site and in the app.
-    expect(`${FAVICON_SVG}\n`).toBe(readFileSync(join(SITE, "../web/src/favicon.svg"), "utf8"));
+    const [, , w, h] = /viewBox="([^"]+)"/.exec(FAVICON_SVG)![1]!.split(" ").map(Number);
+    expect(w).toBe(h);
+    expect(w).toBe(Math.max(MARK_BOX[2], MARK_BOX[3]));
   });
 
-  test("the PNGs: their sizes, the same bytes every build, black with the mark in white", () => {
-    expect(icon64()).toEqual(icon64());
-    const small = readPng(icon64());
-    expect([small.width, small.height, small.type]).toEqual([64, 64, 6]);
-    const touch = readPng(touchIcon());
-    expect([touch.width, touch.height, touch.type]).toEqual([180, 180, 2]);
-    const og = readPng(ogImage());
-    expect([og.width, og.height, og.type]).toEqual([1200, 630, 2]);
-    // The touch icon's corner is its black ground, and its middle the mark's white web.
-    const pixel = (png: ReturnType<typeof readPng>, x: number, y: number) => {
-      const at = y * (png.width * 3 + 1) + 1 + x * 3;
-      return [...png.raw.subarray(at, at + 3)];
-    };
-    expect(pixel(touch, 2, 2)).toEqual([0, 0, 0]);
-    expect(pixel(touch, 90, 90)).toEqual([255, 255, 255]);
-    expect(pixel(og, 600, 315)).toEqual([255, 255, 255]);
-    expect(pixel(og, 20, 20)).toEqual([0, 0, 0]);
-  }, PNG_MS);
+  test("the bar's I on a 1x screen: the silhouette in ice, in the glass files' own box, so the two line up", () => {
+    expect(NAV_SILHOUETTE_SVG).toContain(`<path fill="${ICE}" d="${MARK_PATH}"/>`);
+    expect(NAV_SILHOUETTE_SVG).toContain(`viewBox="${GLASS_BOX.join(" ")}"`);
+    // The I is 72 of the box's 100 units, and its file's I is GLASS.scale of the file's height, in a GLASS.ratio box.
+    expect(GLASS_BOX[3]).toBeCloseTo(72 / GLASS.scale, 1);
+    expect(GLASS_BOX[2] / GLASS_BOX[3]).toBeCloseTo(GLASS.ratio, 2);
+  });
+
+  test("the glass I's files: every width the page asks for, in AVIF and WebP, each the 4:5 box its <img> declares", () => {
+    for (const [name, widths] of [["glass-i", HERO_WIDTHS], ["glass-i-nav", NAV_WIDTHS]] as const) {
+      for (const width of widths) {
+        const box: [number, number] = [width, Math.round(width / GLASS.ratio)];
+        expect(avifSize(read(`brand/${name}-${width}.avif`))).toEqual(box);
+        expect(webpSize(read(`brand/${name}-${width}.webp`))).toEqual(box);
+      }
+    }
+    // The fallbacks, for a browser that takes neither: the sizes GlassI.astro's <img> elements name, at 1x and 2x.
+    expect(pngSize(read("brand/glass-i-432.png"))).toEqual([432, 540]);
+    expect(pngSize(read("brand/glass-i-nav-64.png"))).toEqual([64, 80]);
+    // Light enough for a first screen: the largest the page can fetch, as AVIF, under 40 KB; no PNG of the glass over 100 KB.
+    expect(read(`brand/glass-i-${HERO_WIDTHS.at(-1)}.avif`).length).toBeLessThan(40 * 1024);
+    for (const name of readdirSync(join(PUBLIC, "brand")).filter((n) => n.endsWith(".png"))) expect(read(`brand/${name}`).length).toBeLessThan(100 * 1024);
+  });
+
+  test("the icons: a tab's for a browser that takes no SVG, iOS's touch icon, a link's preview, at their sizes", () => {
+    expect(pngSize(read("icon-64.png"))).toEqual([64, 64]);
+    expect(pngSize(read("apple-touch-icon.png"))).toEqual([180, 180]);
+    expect(pngSize(read("og.png"))).toEqual([1200, 630]);
+  });
 });

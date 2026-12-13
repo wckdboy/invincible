@@ -1,5 +1,5 @@
-/* /favicon.svg: the bare mark, its ink following the mode (src/lib/icons.ts). */
-import { FAVICON_SVG } from "../lib/icons.ts";
+/* /favicon.svg: the bare silhouette of the glass I, its ink following the tab's mode (src/lib/brand.ts). */
+import { FAVICON_SVG } from "../lib/brand.ts";
 
 export const prerender = true;
 

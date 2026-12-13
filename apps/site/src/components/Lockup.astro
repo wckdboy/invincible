@@ -1,14 +1,8 @@
 ---
 /*
- * The lockup: the mark beside INVINCIBLE, set heavy and wide (the owner's, 26 November 2026). The mark's height is the
- * words' line, so the two sit as one.
+ * The lockup: the glass I beside INVINCIBLE, set heavy and wide (the owner's, 26 November 2026), in Archivo's widest cut.
  */
-import Mark from "./Mark.astro";
-
-interface Props {
-  size?: "s" | "l";
-}
-const { size = "s" } = Astro.props;
+import GlassI from "./GlassI.astro";
 ---
 
-<span class:list={["lockup", `lockup-${size}`]}><Mark size={size === "l" ? 30 : 22} /><span class="wordmark">INVINCIBLE</span></span>
+<span class="lockup"><GlassI variant="nav" /><span class="wordmark">INVINCIBLE</span></span>

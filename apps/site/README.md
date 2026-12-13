@@ -23,6 +23,8 @@ bun scripts/measure.ts --shots <dir>   # against the preview: first load, weight
 | `/android/latest.json` | The first Invincible's Android app's newest build, read by that app for updates |
 | `/orbs/*.svg` | The agents' glass, as the faces of a team run's roles, named by their content |
 | `/favicon.svg`, `/icon-64.png`, `/apple-touch-icon.png`, `/og.png` | The mark, as a tab, a Home Screen and a link's preview show it |
+| `/brand/*` | The glass I-beam, at each width the page draws it (`scripts/brand.ts`) |
+| `/fonts/OFL.txt` | Archivo's licence |
 
 ## Where what it says comes from
 
@@ -36,18 +38,26 @@ swapped whole; a `<mark class="todo">` in them is a part the owner has yet to fi
 
 ## The look
 
-Invincible's, by the owner's word of 26 November 2026: monochrome, black, white and greys, bold type, calm. The I-beam in
-one ink; the agents' glass is the only colour, each its own, so they are told apart at a glance; red is kept for a real
-failure. Nothing moves at rest.
+Graphite and glass, after tetragon.sh: a near-black graphite page, frosted glass where something is framed or pressed
+(the floating bar, the panels, the commands), cool ice-grey type, large tight Archivo for display, quiet small-caps labels,
+corner ticks, and one pale glacier tint for focus. The owner's glass I-beam, lit, stands on the first screen. The agents'
+glass is the only colour, each its own; red is kept for a real failure. One theme, dark. Nothing moves at rest, and with
+reduced motion not even a hover fades.
 
-- **The mark** is in one place, `src/lib/mark.ts`: `Mark.astro` draws it in the ink of the words around it, and the
-  icons are rasterized from it when the site is built (`src/lib/icons.ts`). A test holds it there.
+- **The mark** is the owner's glass I-beam, by the rules of the fork's `fork/brand/brand.mjs`, written down once in
+  `src/lib/brand.ts`: the glass wherever it is drawn larger than 48 device pixels (the first screen, the bar on a screen
+  of 2x and up), its silhouette at 48 and below (a tab's icon, the bar on a 1x screen, the map's server), the glass on
+  the matte tile as iOS's touch icon. The glass I's files (`public/brand/`, `public/apple-touch-icon.png`,
+  `public/icon-64.png`, `public/og.png`) are made by hand from the fork's `glass-i-mark.png` with `scripts/brand.ts` and
+  committed: AVIF, WebP and a PNG for a browser that takes neither, at each width the page draws them, 1x to 3x. A test
+  holds each file to the size the page declares.
 - **The agents' glass** is core's (`packages/core/src/glass.ts`), drawn when the site is built as SVG
-  (`src/lib/mark-svg.ts`), as light for a dark page and as ink for a light one. A page fetches only its theme's
-  (`<picture>`).
-- **Type** is Geist, the web app's own file (`apps/web/src/fonts/geist.woff2`), `font-display: optional`, preloaded.
-- **Its weight** is held to a budget by the check: what a first visit fetches, as brotli (`BUDGET` in
-  `scripts/check.ts`).
+  (`src/lib/mark-svg.ts`); the page shows the form drawn for a dark page.
+- **Type** is Archivo (SIL Open Font License, served beside it as `/fonts/OFL.txt`), cut to the characters the pages use,
+  its weight from 400 to 820 and its width from 100% to 125% (`src/fonts/archivo.woff2`), `font-display: optional`,
+  preloaded, with fallbacks sized to its text and to its wide display cut.
+- **Its weight** is held to a budget by the check: what a first visit fetches, as brotli, the largest image each picture
+  can fetch included (`BUDGET` in `scripts/check.ts`). The check also fails on an image without its width and height.
 
 ## Safety
 
