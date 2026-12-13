@@ -9,6 +9,7 @@
  *    that does more than say so and exit 1;
  *  - leave out a page the apps' store listings link to (/privacy, /support);
  *  - serve feeds other than the ones committed, or an orb that could run or fetch anything;
+ *  - draw an image without its width and height, so the page would move when it arrives;
  *  - weigh more than its budget: what a first visit fetches, as brotli (BUDGET).
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -63,9 +64,15 @@ for (const file of files) {
   if (/\son[a-z]+=/i.test(text)) problems.push(`${rel}: inline event handlers are not allowed`);
   if (/\s(?:src|srcset)="data:/i.test(text)) problems.push(`${rel}: a data: image is blocked by the CSP (img-src 'self')`);
   for (const [, link] of text.matchAll(/<link\b[^>]*\shref="(https?:)?\/\/(?!invincible\.sh\/)[^"]*"[^>]*>/gi)) problems.push(`${rel}: a stylesheet, font or icon from elsewhere (${link})`);
-  for (const [, href] of text.matchAll(/\s(?:href|src|srcset)="(\/[^"#?\s]*)/g)) {
-    if (WORKER_ROUTES.has(href!)) continue;
-    const target = join(root, href!);
+  for (const [img] of text.matchAll(/<img\b[^>]*>/gi)) {
+    if (!/\swidth="\d+"/.test(img!) || !/\sheight="\d+"/.test(img!)) problems.push(`${rel}: an image without its width and height moves the page when it arrives: ${img}`);
+  }
+  // Every address a page names, every candidate of a srcset included.
+  const named = [...text.matchAll(/\s(?:href|src)="(\/[^"#?\s]*)/g)].map((m) => m[1]!);
+  for (const [, set] of text.matchAll(/\ssrcset="([^"]*)"/g)) named.push(...set!.split(",").map((c) => c.trim().split(/\s+/)[0]!).filter((u) => u.startsWith("/")));
+  for (const href of named) {
+    if (WORKER_ROUTES.has(href)) continue;
+    const target = join(root, href);
     const candidates = [target, join(target, "index.html"), `${target}.html`];
     if (!candidates.some((c) => statSync(c, { throwIfNoEntry: false })?.isFile())) problems.push(`${rel}: broken link ${href}`);
   }
@@ -95,21 +102,29 @@ for (const feed of ["mac/appcast.xml", "android/latest.json"]) {
 const headers = readFileSync(join(root, "_headers"), "utf8");
 if (!/^\/\*\n(?:[ \t]+.*\n)*?[ \t]+Content-Security-Policy: default-src 'none';/m.test(headers)) problems.push("_headers: the site's Content-Security-Policy is missing");
 
-// Its weight: what a first visit fetches, in each theme (the orbs a theme doesn't show aren't fetched).
+// Its weight: what a first visit fetches. The page has one theme (graphite), so one count: the page, its stylesheet, font
+// and script, every orb, and of each picture the largest file its AVIF source offers (the most a screen of 3x fetches),
+// or its <img> where it offers no AVIF.
 const referenced = (pattern: RegExp) => [...home.matchAll(pattern)].map((m) => m[1]!);
+const attr = (tag: string, name: string) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
 const shared = [...referenced(/<link\b[^>]*\brel="(?:stylesheet|preload)"[^>]*\bhref="(\/[^"]+)"/g), ...referenced(/<script\b[^>]*\bsrc="(\/[^"]+)"/g)];
-const themed = { light: referenced(/<img\b[^>]*\bsrc="(\/orbs\/[^"]+)"/g), dark: referenced(/<source\b[^>]*\bsrcset="(\/orbs\/[^"]+)"/g) };
+const orbs = referenced(/<img\b[^>]*\bsrc="(\/orbs\/[^"]+)"/g);
+if (orbs.length === 0) problems.push("index.html: no orbs");
 const weigh = (path: string) => {
   const bytes = readFileSync(path === "/" ? join(root, "index.html") : join(root, path));
-  return /\.(woff2|png)$/.test(path) ? bytes.length : brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
+  return /\.(woff2|png|avif|webp)$/.test(path) ? bytes.length : brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
 };
-const weights: string[] = [];
-for (const [theme, orbs] of Object.entries(themed)) {
-  if (orbs.length === 0) problems.push(`index.html: no orbs for a ${theme} page`);
-  const total = ["/", ...new Set([...shared, ...orbs])].reduce((sum, path) => sum + weigh(path), 0);
-  weights.push(`${theme} ${(total / 1024).toFixed(1)} KB`);
-  if (total > BUDGET) problems.push(`index.html: a first visit, ${theme}, is ${(total / 1024).toFixed(1)} KB as brotli, over its budget of ${BUDGET / 1024} KB`);
+const pictured: string[] = [];
+for (const [, inner] of home.matchAll(/<picture\b[^>]*>([\s\S]*?)<\/picture>/g)) {
+  const avif = [...inner!.matchAll(/<source\b[^>]*>/g)].map(([tag]) => tag!).find((tag) => attr(tag, "type") === "image/avif");
+  const files = avif ? attr(avif, "srcset")!.split(",").map((c) => c.trim().split(/\s+/)[0]!) : [attr(/<img\b[^>]*>/.exec(inner!)?.[0] ?? "", "src") ?? ""];
+  const heaviest = files.filter((f) => f.startsWith("/")).sort((a, b) => weigh(b) - weigh(a))[0];
+  if (heaviest) pictured.push(heaviest);
 }
+const visit = ["/", ...new Set([...shared, ...orbs, ...pictured])];
+const total = visit.reduce((sum, path) => sum + weigh(path), 0);
+const weights = [`${(total / 1024).toFixed(1)} KB in ${visit.length} files`];
+if (total > BUDGET) problems.push(`index.html: a first visit is ${(total / 1024).toFixed(1)} KB as brotli, over its budget of ${BUDGET / 1024} KB (${visit.map((p) => `${p} ${(weigh(p) / 1024).toFixed(1)}`).join(", ")})`);
 
 if (problems.length) {
   console.error(`site check failed:\n  ${problems.join("\n  ")}`);
