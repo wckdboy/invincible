@@ -21,9 +21,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../dist");
 /** Paths the Worker answers (src/worker.ts), which no file in dist/ stands for. */
 const WORKER_ROUTES = new Set(["/install"]);
-/** What a first visit to the home page may fetch, for either theme, as brotli (a font and a PNG as they are). Measured
- * at 46 KB on 26 November 2026; a page that grows past this says so here, on purpose, in its own change. */
-const BUDGET = 64 * 1024;
+/** What a first visit to the home page may fetch, as brotli (a font and an image as they are). Measured at 46 KB on 26
+ * November 2026, with a budget of 64 KB; a page that grows past this says so here, on purpose, in its own change. It did
+ * on 13 December 2026: the glass I-beam became the first screen's centrepiece, the largest file of it a screen of 2x or
+ * 3x fetches 32 KB as AVIF, and the bar's I 3.3 KB. With them a first visit measured 79.8 KB (44.5 KB without), so the
+ * budget is 96 KB. */
+const BUDGET = 96 * 1024;
 
 if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
   console.error("site check: no dist/ to check: run `astro build` first");
