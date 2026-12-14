@@ -15,7 +15,7 @@ bun scripts/measure.ts --shots <dir>   # against the preview: first load, weight
 
 | Path | What |
 |---|---|
-| `/` | The page, to a browser: Wrangler, Invincible-Agent, its Terminal-Bench results, and the downloads that exist. To `curl` and `wget`, `/install.sh` (`src/worker.ts`, the one path besides `/install` that runs the Worker) |
+| `/` | The page, to a browser: Wrangler, its workflows and bots, Invincible-Agent, its Terminal-Bench results, how to set it up, and the downloads that exist. To `curl` and `wget`, `/install.sh` (`src/worker.ts`, the one path besides `/install` that runs the Worker) |
 | `/privacy` | The iPhone and iPad app's privacy policy, from `src/content/privacy.md`: static HTML with no script, as the app's in-app viewer runs none. A draft for the owner while its front matter says `draft: true` |
 | `/support` | Where to get help, from `src/content/support.md` |
 | `/install`, `/install.sh` | The notice that the one-line installer of the first Invincible is retired (`src/install-retired.sh`): it installs nothing, says where Invincible went, and exits 1 |
