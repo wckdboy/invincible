@@ -158,7 +158,7 @@ async function pairDevice(name: string, scopes: Scope[]) {
   return async (name: RouteName, input?: unknown): Promise<Response> => {
     const route = routes[name];
     const bytes = route.method === "POST" ? utf8(JSON.stringify(input ?? {})) : new Uint8Array();
-    const headers = await signRequest(id, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, m)), route.method, route.path, bytes);
+    const headers = await signRequest(id, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, m)), route.method, route.path, bytes, Date.now(), daemon.identity.id);
     return fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { ...headers, "content-type": "application/json" }, body: route.method === "POST" ? bytes : undefined });
   };
 }

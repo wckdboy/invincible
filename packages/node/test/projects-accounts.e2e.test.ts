@@ -425,7 +425,7 @@ describe("a remote set by a device that may not use your accounts is cloned with
     const phone = async (name: RouteName, input: unknown): Promise<{ status: number; body: { project: ProjectView } }> => {
       const route = routes[name];
       const bytes = utf8(JSON.stringify(input));
-      const headers = await signRequest(device, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, m)), route.method, route.path, bytes);
+      const headers = await signRequest(device, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, m)), route.method, route.path, bytes, Date.now(), daemon.identity.id);
       const response = await fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { ...headers, "content-type": "application/json" }, body: bytes });
       return { status: response.status, body: (await response.json()) as { project: ProjectView } };
     };

@@ -457,7 +457,7 @@ describe("M0: one mind, two bodies", () => {
     try {
       // (No Apple push key on this node: the test before this one was refused setting a fake one.)
       const body = utf8(JSON.stringify({ token: "ab".repeat(32), environment: "production" }));
-      const headers = await signRequest(phoneId, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, phone.privateKey, m)), "POST", routes.applePushSubscribe.path, body);
+      const headers = await signRequest(phoneId, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, phone.privateKey, m)), "POST", routes.applePushSubscribe.path, body, Date.now(), laptop.identity.id);
       const on = await fetch(`http://127.0.0.1:${portA}${routes.applePushSubscribe.path}`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body });
       expect(on.status).toBe(200);
       const view = await callA<{ devices: { name: string; lastError: string | null }[] }>("notify");
@@ -557,7 +557,7 @@ describe("a browser client (the PWA path)", () => {
   let device: string;
   const sign = async (method: string, path: string, body: unknown) => {
     const bytes = body === undefined ? new Uint8Array() : utf8(JSON.stringify(body));
-    const headers = await signRequest(device, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, m)), method, path, bytes);
+    const headers = await signRequest(device, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, m)), method, path, bytes, Date.now(), laptop.identity.id);
     return { headers: { ...headers, "content-type": "application/json" }, body: body === undefined ? undefined : bytes };
   };
 
@@ -605,7 +605,7 @@ describe("a browser client (the PWA path)", () => {
     await callA("approvePairing", { invite: p2.invite, device: p2.device });
     await waitForApproval(join, { intervalMs: 50 });
     const body = utf8(JSON.stringify({ invite: pending.invite, device: pending.device }));
-    const headers = await signRequest(phoneId, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, phone.privateKey, m)), "POST", "/api/pairings/approve", body);
+    const headers = await signRequest(phoneId, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, phone.privateKey, m)), "POST", "/api/pairings/approve", body, Date.now(), laptop.identity.id);
     const response = await fetch(`http://127.0.0.1:${portA}/api/pairings/approve`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body });
     expect(response.status).toBe(403);
     expect(laptop.store.device(joiner.id)).toBeNull();
@@ -623,7 +623,7 @@ describe("a browser client (the PWA path)", () => {
     await waitForApproval(join, { intervalMs: 50 });
     const asPhone = async (input: object) => {
       const body = utf8(JSON.stringify(input));
-      const headers = await signRequest(phoneId, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, phone.privateKey, m)), "POST", "/api/invites", body);
+      const headers = await signRequest(phoneId, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, phone.privateKey, m)), "POST", "/api/invites", body, Date.now(), laptop.identity.id);
       const response = await fetch(`http://127.0.0.1:${portA}/api/invites`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body });
       return { status: response.status, error: ((await response.json()) as { error?: string }).error };
     };

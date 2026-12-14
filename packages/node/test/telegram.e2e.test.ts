@@ -220,7 +220,9 @@ describe("Telegram", () => {
   // The slice 8 note's item 11: from the cutoff a node takes only a request that names it. The bot's device signs for
   // its own node, so your words, and a photo you send, still reach it. (Bun's set clock stands still until it's reset.)
   test("from the day a node takes only requests that name it, your message and your photo still reach it", async () => {
-    setSystemTime(new Date(REQUESTS_NAME_THEIR_NODE_FROM + 60_000));
+    // A minute past the cutoff, faked only while the real day is still before it: on or after it, the real clock is past
+    // it already, and a faked time before the node began would be refused as a request from before its start.
+    if (Date.now() < REQUESTS_NAME_THEIR_NODE_FROM + 60_000) setSystemTime(new Date(REQUESTS_NAME_THEIR_NODE_FROM + 60_000));
     try {
       const before = messages().length;
       from(OWNER, "After the cutoff");

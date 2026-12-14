@@ -275,7 +275,9 @@ describe("Slack", () => {
   // its own node, so your words, and a file you share, still reach it. Bun's set clock stands still until it's reset:
   // a connection made after it is set is heard at that time, so it is not taken for a quiet one meanwhile.
   test("from the day a node takes only requests that name it, your message and your file still reach it", async () => {
-    setSystemTime(new Date(REQUESTS_NAME_THEIR_NODE_FROM + 60_000));
+    // A minute past the cutoff, faked only while the real day is still before it: on or after it, the real clock is past
+    // it already, and a faked time before the node began would be refused as a request from before its start.
+    if (Date.now() < REQUESTS_NAME_THEIR_NODE_FROM + 60_000) setSystemTime(new Date(REQUESTS_NAME_THEIR_NODE_FROM + 60_000));
     try {
       const opened = calls.filter((c) => c.method === "apps.connections.open").length;
       sockets.at(-1)!.send(JSON.stringify({ type: "disconnect", reason: "refresh_requested" }));
