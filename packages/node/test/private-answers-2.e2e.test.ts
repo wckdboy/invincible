@@ -55,7 +55,7 @@ async function bridge(): Promise<(name: RouteName, input?: unknown) => Promise<{
   return async (name, input) => {
     const r = routes[name];
     const bytes = r.method === "POST" ? utf8(JSON.stringify(input ?? {})) : new Uint8Array();
-    const headers = await signRequest(device, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, m)), r.method, r.path, bytes);
+    const headers = await signRequest(device, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, m)), r.method, r.path, bytes, Date.now(), daemon.identity.id);
     const res = await fetch(`http://127.0.0.1:${port}${r.path}`, { method: r.method, headers: { ...headers, "content-type": "application/json" }, body: r.method === "POST" ? bytes : undefined });
     return { status: res.status, body: (await res.json()) as any };
   };

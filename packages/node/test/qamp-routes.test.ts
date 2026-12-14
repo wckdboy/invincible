@@ -90,7 +90,7 @@ async function pair(name: string, scopes: Scope[]): Promise<{ id: string; call: 
   const call: Caller = async (route, input) => {
     const r = routes[route];
     const bytes = r.method === "POST" ? utf8(JSON.stringify(input ?? {})) : new Uint8Array();
-    const headers = await signRequest(id, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, m)), r.method, r.path, bytes);
+    const headers = await signRequest(id, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, m)), r.method, r.path, bytes, Date.now(), daemon.identity.id);
     return answer(await fetch(`http://127.0.0.1:${port}${r.path}`, { method: r.method, headers: { ...headers, "content-type": "application/json" }, body: r.method === "POST" ? bytes : undefined }));
   };
   return { id, call };

@@ -46,7 +46,7 @@ afterAll(async () => {
 });
 
 test("a request signed before the node began is refused once it has: a restart, which forgets its nonces, takes none twice", async () => {
-  const before = await signed();
+  const before = await signedFor(daemon.identity.id);
   expect((await ask(before)).status).toBe(200);
   expect((await ask(before)).status).toBe(401); // its nonce is spent
   await daemon.stop();
@@ -54,7 +54,7 @@ test("a request signed before the node began is refused once it has: a restart, 
   // Within the minute its time allows: signed before this node began, it may have been taken already.
   expect((await ask(before)).status).toBe(401);
   // One signed now is taken, once.
-  const now = await signed();
+  const now = await signedFor(daemon.identity.id);
   expect((await ask(now)).status).toBe(200);
   expect((await ask(now)).status).toBe(401);
 });
@@ -63,6 +63,8 @@ test("a request names the node it is for: this node takes it, and refuses one si
   expect((await ask(await signedFor(daemon.identity.id))).status).toBe(200);
   // One for another node of the fleet, sent here (as a node it went to would relay it): refused.
   expect((await ask(await signedFor(newNodeIdentity().id))).status).toBe(401);
+  // One that names no node (v1, as devices signed before 14 December 2026, REQUESTS_NAME_THEIR_NODE_FROM): refused now.
+  expect((await ask(await signed())).status).toBe(401);
 });
 
 test("asked with a challenge, whoami proves which node answers: a device verifies it against the id it says", async () => {

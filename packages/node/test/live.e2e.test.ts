@@ -79,7 +79,7 @@ async function pair(name: string, scopes: Scope[]) {
   const signer: Parameters<typeof signRequest>[1] = async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, m));
   const read = async <T = any>(route: RouteName): Promise<{ status: number; body: T }> => {
     const r = routes[route];
-    const headers = await signRequest(device, signer, r.method, r.path, new Uint8Array());
+    const headers = await signRequest(device, signer, r.method, r.path, new Uint8Array(), Date.now(), daemon.identity.id);
     const response = await fetch(`http://127.0.0.1:${port}${r.path}`, { method: r.method, headers });
     return { status: response.status, body: (await response.json().catch(() => ({}))) as T };
   };
@@ -87,14 +87,14 @@ async function pair(name: string, scopes: Scope[]) {
   const call = async <T = any>(route: RouteName, input: unknown = {}): Promise<{ status: number; body: T }> => {
     const r = routes[route];
     const body = utf8(JSON.stringify(input));
-    const headers = await signRequest(device, signer, r.method, r.path, body);
+    const headers = await signRequest(device, signer, r.method, r.path, body, Date.now(), daemon.identity.id);
     const response = await fetch(`http://127.0.0.1:${port}${r.path}`, { method: r.method, headers: { ...headers, "content-type": "application/json" }, body });
     return { status: response.status, body: (await response.json().catch(() => ({}))) as T };
   };
   /** Its stream, opened again from where one left off when `since` is given (core's livePath). */
   const listen = async (since?: string): Promise<Listening> => listenAt(livePath(since));
   /** Its stream at exactly this path and query, signed over them as they are sent. */
-  const listenAt = async (path: string): Promise<Listening> => listenWith(await signRequest(device, signer, "GET", path, new Uint8Array()), path);
+  const listenAt = async (path: string): Promise<Listening> => listenWith(await signRequest(device, signer, "GET", path, new Uint8Array(), Date.now(), daemon.identity.id), path);
   return { device, read, call, listen, listenAt };
 }
 
