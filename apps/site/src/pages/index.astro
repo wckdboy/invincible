@@ -2,7 +2,7 @@
 /*
  * invincible.sh: what Invincible is now, two open-source projects: Invincible Wrangler, the orchestrator (a fork of T3
  * Code), and Invincible-Agent, the coding-agent harness it drives; how each works, what Invincible-Agent has measured,
- * and what can be downloaded today. Graphite and glass: the glass I-beam lit on the first screen, frosted panels, ice-grey
+ * its bots, how to set it up, and what can be downloaded today. Graphite and glass: the glass I-beam lit on the first screen, frosted panels, ice-grey
  * type; the agents' glass is the only colour. Every fact here comes from src/lib/facts.ts, which names its source.
  */
 import Base from "../layouts/Base.astro";
@@ -10,13 +10,14 @@ import Command from "../components/Command.astro";
 import GlassI from "../components/GlassI.astro";
 import Mark from "../components/Mark.astro";
 import Orb from "../components/Orb.astro";
-import { AGENT_INSTALL, AGENT_REPO, ANDROID, IPHONE, LICENSES, MAC, RELEASES, SOURCE, TB2, WRANGLER_REPO } from "../lib/facts.ts";
+import { AGENT_INSTALL, AGENT_REPO, ANDROID, BOTS, IPHONE, LICENSES, MAC, RELEASES, SERVER, SOURCE, TB2, WRANGLER_REPO } from "../lib/facts.ts";
 
 const title = "Invincible: coding agents on your own servers";
 const LEDE = "Invincible is two open-source projects. Invincible Wrangler is one app for Mac, the web, iPhone, iPad and Android that drives coding agents on servers you run. Invincible-Agent is a coding-agent harness that Wrangler drives like any other agent.";
 const share = (n: number) => `${((n / TB2.tasks) * 100).toFixed(2)}%`;
 const SCREENS = ["Mac", "Web", "iPhone and iPad", "Android"] as const;
 const AGENTS_DRIVEN = ["Claude Code", "Codex", "OpenCode", "Invincible-Agent", "Any ACP agent"] as const;
+const BOT_AGENTS = BOTS.agents.join(", ").replace(/, ([^,]+)$/, " or $1");
 const PARTS = [
   { role: "api", title: "api", agent: "Invincible-Agent" },
   { role: "client", title: "client", agent: "Claude Code" },
@@ -35,7 +36,7 @@ const PARTS = [
         </p>
         <p class="actions">
           <a class="button" href="#download">Get the apps</a>
-          <a class="button button-quiet" href="#agent-install">Install Invincible-Agent</a>
+          <a class="button button-quiet" href="#setup">Set it up</a>
         </p>
         <p class="hero-note">Open source: Wrangler under {LICENSES.wrangler}, as T3 Code is, and Invincible-Agent under {LICENSES.agent}. Being built in the open.</p>
       </div>
@@ -220,6 +221,72 @@ const PARTS = [
     </div>
   </section>
 
+  <section class="section" id="bots" aria-labelledby="bots-title">
+    <div class="wrap">
+      <header class="section-head">
+        <div>
+          <p class="eyebrow">Bots</p>
+          <h2 id="bots-title">Standing agents for each project, in a room you write to.</h2>
+        </div>
+        <p class="section-lede">A bot is a project's own agent, with a brief, a short memory and caps on what it spends. Write to a project's bots in its room, from any screen. Each bot a message reaches works in a worktree of its own and reports back to the room with an answer, a branch or a pull request. A bot never merges.</p>
+      </header>
+
+      <div class="bots">
+        <figure class="room">
+          <figcaption class="team-task"><span class="team-tag">An example room</span><span>web</span></figcaption>
+          <ol class="room-feed" role="list">
+            <li class="room-you"><span class="room-who">You</span><p><span class="mono">@docs</span> is the README's setup still right?</p></li>
+            <li class="room-bot">
+              <Orb job="docs" />
+              <div>
+                <span class="room-who"><b>docs</b> · Invincible-Agent · answer</span>
+                <p>Two steps are out of date: the port is now 7480, and the install needs Node.js 22.18. I'd change both lines of the README.</p>
+                <span class="room-meta">$0.18 of its $1 cap</span>
+              </div>
+            </li>
+            <li class="room-you"><span class="room-who">You</span><p><span class="mono">@tests</span> add a test for the CSV export</p></li>
+            <li class="room-bot">
+              <Orb job="reviewer" />
+              <div>
+                <span class="room-who"><b>tests</b> · Claude Code · pull request</span>
+                <p>Opened a pull request from its own branch, with the test and its run. Yours to merge.</p>
+                <span class="room-meta">$0.64 of its $1 cap</span>
+              </div>
+            </li>
+          </ol>
+        </figure>
+
+        <ul class="facts facts-bots" role="list">
+          <li>
+            <h3>Named, or all at once</h3>
+            <p><code>@docs</code> reaches one bot; <code>@all</code>, or no name, reaches every bot that listens. <code>stop @docs</code> or <code>stop @all</code> stops their runs.</p>
+          </li>
+          <li>
+            <h3>Caps it can't talk past</h3>
+            <p>A cap for each task (${BOTS.taskUsd} unless set), held inside the agent as a spend ceiling, and one for each day (${BOTS.dayUsd}). At the day's cap a bot asks you first, on your phone. Spend it can't price counts as over the cap, never as nothing.</p>
+          </li>
+          <li>
+            <h3>Memory you can read and delete</h3>
+            <p>Each bot keeps short notes of its own. The server keeps what bots saw, with secrets scanned out, a switch to stop recording, and a delete for every item.</p>
+          </li>
+          <li>
+            <h3>Walls around its tools</h3>
+            <p>A bot can be held to the MCP servers you name. Its threads, and every thread they start, get only those.</p>
+          </li>
+          <li>
+            <h3>On the right machine</h3>
+            <p>A bot runs on this server or on a machine of yours linked to it: pinned, or wherever has the project, the agent, and room to spare. Work that needs a Mac goes to a Mac.</p>
+          </li>
+          <li>
+            <h3>On a schedule</h3>
+            <p>A scheduled task can write to the room for you, every morning: <code>@docs check the README's setup steps against the code</code>.</p>
+          </li>
+        </ul>
+      </div>
+      <p class="aside bots-aside">Bots run on {BOT_AGENTS}, in the Bots panel on the web and the Mac and the Bots screen on iPhone, iPad and Android. They are in Labs: turn on workflows, and the server puts the bots' workflows in place itself. <a href={SOURCE.bots}>BOTS.md</a> has the whole design and its limits.</p>
+    </div>
+  </section>
+
   <section class="section" id="agent" aria-labelledby="agent-title">
     <div class="wrap">
       <header class="section-head">
@@ -302,6 +369,44 @@ const PARTS = [
     </div>
   </section>
 
+  <section class="section" id="setup" aria-labelledby="setup-title">
+    <div class="wrap">
+      <header class="section-head">
+        <div>
+          <p class="eyebrow">Set up</p>
+          <h2 id="setup-title">Your server, your agents, your screens.</h2>
+        </div>
+        <p class="section-lede">Four steps, all on machines of yours. Nothing goes through a relay: T3's hosted services are off, so your screens reach your server over your own network or a tailnet.</p>
+      </header>
+      <ol class="setup" role="list">
+        <li>
+          <span class="setup-n" aria-hidden="true">01</span>
+          <h3>Run a server</h3>
+          <p>On a Mac with Apple silicon or a Linux machine of yours. The Mac app carries its own server. On Linux, the fork's <a href={SOURCE.zones}>zone scripts</a> run one server for each trust zone under systemd. Either way it keeps to its own home, <code>{SERVER.home}</code>, and port, {SERVER.port}, so it never meets a T3 Code on the same machine.</p>
+        </li>
+        <li>
+          <span class="setup-n" aria-hidden="true">02</span>
+          <h3>Sign in your agents</h3>
+          <p>In the server's agent settings, turn on the agents you use and sign each in with your own account: Claude Code, OpenCode, Antigravity and the rest. Add Invincible-Agent from Add agent, and give it a model and an API key, kept in the server's secret store.</p>
+        </li>
+        <li>
+          <span class="setup-n" aria-hidden="true">03</span>
+          <h3>Pair your screens</h3>
+          <p>On the server, make a one-time pairing link: <code>{SERVER.pair}</code>, or Sharing and access in the Mac app's settings. Open it in a browser, or scan its code with the phone app. Your LAN works; a tailnet works from anywhere.</p>
+        </li>
+        <li>
+          <span class="setup-n" aria-hidden="true">04</span>
+          <h3>Turn on workflows and bots</h3>
+          <p>Settings, then Labs, then Workflows. The server installs the bots' workflows itself and keeps them current with each release. Open a project's Bots, add a bot, and write to its room.</p>
+        </li>
+      </ol>
+      <div class="agent-install setup-agent">
+        <Command command={AGENT_INSTALL.command} what="the install command for Invincible-Agent" />
+        <p>Invincible-Agent on its own, for a terminal or an editor, from npm: version {AGENT_INSTALL.version}, needing {AGENT_INSTALL.needs}. <a href={SOURCE.agentNpm}>On npm</a></p>
+      </div>
+    </div>
+  </section>
+
   <section class="section" id="download" aria-labelledby="download-title">
     <div class="wrap">
       <header class="section-head">
@@ -370,7 +475,7 @@ const PARTS = [
           <div class="get-head">
             <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2.5" y="4" width="19" height="16" rx="2" /><path d="m6.5 9.5 3 2.5-3 2.5M11.5 15h5" /></svg>
             <h3>Invincible-Agent</h3>
-            <span class="state state-yes">npm, from GitHub</span>
+            <span class="state state-yes">On npm</span>
           </div>
           <p><code class="wrap-words">{AGENT_INSTALL.command}</code></p>
           <p class="get-note">{AGENT_INSTALL.needs}.</p>

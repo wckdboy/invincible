@@ -622,6 +622,8 @@ h1 {
 .mode,
 .get,
 .team,
+.room,
+.setup li,
 .map {
   background: var(--glass);
   border-radius: var(--radius);
@@ -1192,6 +1194,169 @@ h3 {
   width: 12px;
   height: 1px;
   background: var(--glacier);
+}
+
+/* Bots: an example room beside what a bot is held to. */
+.bots {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (min-width: 1100px) {
+  .bots {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    align-items: start;
+  }
+
+  .facts-bots {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.room {
+  margin: 0;
+  padding: 24px 18px;
+}
+
+@media (min-width: 640px) {
+  .room {
+    padding: 30px 28px;
+  }
+}
+
+.room-feed {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.room-feed p {
+  margin: 4px 0 0;
+  font-size: 15px;
+}
+
+.room-who {
+  display: block;
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.room-who b {
+  color: var(--text);
+  font-family: var(--mono);
+  font-weight: 600;
+}
+
+.room-you {
+  justify-self: end;
+  max-width: 88%;
+  padding: 12px 16px;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--glass-strong);
+  box-shadow: var(--glass-rim);
+}
+
+.room-you p {
+  color: var(--text);
+}
+
+.room-bot {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 94%;
+}
+
+.room-bot p {
+  color: var(--text-2);
+}
+
+.room .orb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+
+.room-meta {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--hair-strong);
+  color: var(--text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.facts code {
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+
+.bots-aside {
+  max-width: 52em;
+  margin: 28px 0 0;
+  color: var(--text-3);
+  font-size: 14.5px;
+}
+
+/* Set up: four steps, four panes. */
+.setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 720px) {
+  .setup {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1100px) {
+  .setup {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.setup li {
+  padding: 24px;
+}
+
+.setup-n {
+  display: block;
+  margin-bottom: 18px;
+  color: var(--glacier);
+  font: 620 13px/1 var(--mono);
+  letter-spacing: 0.08em;
+}
+
+.setup h3 {
+  margin-bottom: 10px;
+  font-size: 19px;
+}
+
+.setup p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+.setup code {
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+
+.setup-agent {
+  margin-top: 28px;
 }
 
 /* Invincible-Agent: its two ways in, beside how it keeps going. */

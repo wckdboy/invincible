@@ -40,6 +40,8 @@ export const SOURCE = {
   benchIndex: blob(AGENT_REPO, "bench/results/index.md"),
   failureMining: blob(AGENT_REPO, "docs/tb2-failure-mining.md"),
   crossModel: blob(AGENT_REPO, "docs/cross-model.md"),
+  bots: blob(WRANGLER_REPO, "fork/workflows/BOTS.md"),
+  agentNpm: "https://www.npmjs.com/package/invincible-agent",
 } as const;
 
 /** Where to ask for help: each project's GitHub issues. */
@@ -54,17 +56,18 @@ export const ISSUES = {
 export const LICENSES = { wrangler: "MIT", agent: "Apache-2.0" } as const;
 
 /**
- * The Android app: the newest pre-release of amiriteorg/invincible (`gh release list -R amiriteorg/invincible`, read 8
- * December 2026; its release notes give the version, build, size, ABI and minimum SDK). A newer build goes here.
+ * The Android app: the newest pre-release of amiriteorg/invincible (`gh release view android-202612131919 -R
+ * amiriteorg/invincible`, read 14 December 2026; its notes give the version, build, ABI and minimum SDK, its asset the
+ * size). A newer build goes here.
  */
 export const ANDROID = {
   version: "0.2.0",
-  build: "202612050355",
-  day: "5 December 2026",
-  url: `${WRANGLER_REPO}/releases/download/android-202612050355/Invincible-202612050355.apk`,
-  notes: `${WRANGLER_REPO}/releases/tag/android-202612050355`,
-  /** 106,689,109 bytes. */
-  size: "106.7 MB",
+  build: "202612131919",
+  day: "13 December 2026",
+  url: `${WRANGLER_REPO}/releases/download/android-202612131919/Invincible-202612131919.apk`,
+  notes: `${WRANGLER_REPO}/releases/tag/android-202612131919`,
+  /** 110,031,730 bytes. */
+  size: "110.0 MB",
   /** minSdk 24. */
   android: "7.0",
   abi: "64-bit ARM (arm64-v8a)",
@@ -84,8 +87,30 @@ export const IPHONE = { iOS: "18", testflight: null as string | null } as const;
  */
 export const MAC = { download: null as string | null } as const;
 
-/** Invincible-Agent's install line, and what it needs (its README, "Install"). */
-export const AGENT_INSTALL = { command: "npm install -g github:amiriteorg/invincible-agent", needs: "Node.js 22.18 or later, and git" } as const;
+/**
+ * Invincible-Agent's install line, from npm (`npm view invincible-agent`, read 14 December 2026: 0.2.0, published by
+ * the project from github.com/amiriteorg/invincible-agent; `npm install -g invincible-agent` then
+ * `invincible-agent --version` printed 0.2.0), and what it needs (its README, "Install"; its `engines`). Not
+ * `npm install -g` from GitHub, which its README says fails to build.
+ */
+export const AGENT_INSTALL = { command: "npm install -g invincible-agent", version: "0.2.0", needs: "Node.js 22.18 or later, and git" } as const;
+
+/**
+ * Setting up a server of your own, as the fork's README, FORK.md and BOTS.md say: its home and port
+ * (FORK.md's table), its command (`invapp`, upstream's `t3` reworded), workflows behind Settings, Labs (BOTS.md, "Trying
+ * it on inv2a"), and the release's bots put into the workflows folder by the server itself (BOTS.md, "Installed by the
+ * server"). T3 Connect, upstream's relay, is off in the fork (FORK.md, 5.), so a phone pairs over a LAN or a tailnet.
+ */
+export const SERVER = { port: 7480, home: "~/.invincible-app", command: "invapp", pair: "invapp pair" } as const;
+
+/**
+ * Bots (fork/workflows/BOTS.md): the agents a bot may be, its caps unless set ("Spend"), and what it delivers ("Deliver").
+ */
+export const BOTS = {
+  agents: ["Invincible-Agent", "Claude Code", "Antigravity"],
+  taskUsd: 1,
+  dayUsd: 5,
+} as const;
 
 /** One harness's result in Terminal-Bench 2.0's 6 December run. */
 export interface Tb2Result {
