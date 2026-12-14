@@ -241,7 +241,6 @@ const PARTS = [
               <div>
                 <span class="room-who"><b>docs</b> · Invincible-Agent · answer</span>
                 <p>Two steps are out of date: the port is now 7480, and the install needs Node.js 22.18. I'd change both lines of the README.</p>
-                <span class="room-meta">$0.18 of its $1 cap</span>
               </div>
             </li>
             <li class="room-you"><span class="room-who">You</span><p><span class="mono">@tests</span> add a test for the CSV export</p></li>
@@ -250,7 +249,6 @@ const PARTS = [
               <div>
                 <span class="room-who"><b>tests</b> · Claude Code · pull request</span>
                 <p>Opened a pull request from its own branch, with the test and its run. Yours to merge.</p>
-                <span class="room-meta">$0.64 of its $1 cap</span>
               </div>
             </li>
           </ol>
@@ -262,16 +260,16 @@ const PARTS = [
             <p><code>@docs</code> reaches one bot; <code>@all</code>, or no name, reaches every bot that listens. <code>stop @docs</code> or <code>stop @all</code> stops their runs.</p>
           </li>
           <li>
-            <h3>Caps it can't talk past</h3>
-            <p>A cap for each task (${BOTS.taskUsd} unless set), held inside the agent as a spend ceiling, and one for each day (${BOTS.dayUsd}). At the day's cap a bot asks you first, on your phone. Spend it can't price counts as over the cap, never as nothing.</p>
+            <h3>Caps on what it spends</h3>
+            <p>A cap for each day (${BOTS.dayUsd} unless set): at it, a bot asks you before its next task, in the app and as a push to an iPhone set up for one. Spend it can't price counts as the cap reached, never as nothing. A cap for each task (${BOTS.taskUsd}) is held inside Claude Code and Invincible-Agent, give or take one request; an Antigravity bot has the day's cap alone.</p>
           </li>
           <li>
             <h3>Memory you can read and delete</h3>
-            <p>Each bot keeps short notes of its own. The server keeps what bots saw, with secrets scanned out, a switch to stop recording, and a delete for every item.</p>
+            <p>Each bot keeps short notes of its own. The server keeps what bots saw, with secrets scanned out, a switch to stop recording, and a delete for every item (the task threads' transcripts and backups keep their own copies).</p>
           </li>
           <li>
-            <h3>Walls around its tools</h3>
-            <p>A bot can be held to the MCP servers you name. Its threads, and every thread they start, get only those.</p>
+            <h3>Walls around its MCP servers</h3>
+            <p>A Claude Code or Invincible-Agent bot can be held to the MCP servers you name: its threads, and every thread they start, get only those. Its own tools, files and a shell, stay; a wall isn't a sandbox.</p>
           </li>
           <li>
             <h3>On the right machine</h3>
@@ -283,7 +281,7 @@ const PARTS = [
           </li>
         </ul>
       </div>
-      <p class="aside bots-aside">Bots run on {BOT_AGENTS}, in the Bots panel on the web and the Mac and the Bots screen on iPhone, iPad and Android. They are in Labs: turn on workflows, and the server puts the bots' workflows in place itself. <a href={SOURCE.bots}>BOTS.md</a> has the whole design and its limits.</p>
+      <p class="aside bots-aside">Bots run on {BOT_AGENTS}, in the Bots panel on the web and the Mac and the Bots screen on iPhone, iPad and Android. They are in Labs, and new: they have yet to run on a live server, so try them watched. <a href={SOURCE.bots}>BOTS.md</a> has the whole design and its limits.</p>
     </div>
   </section>
 
@@ -382,7 +380,7 @@ const PARTS = [
         <li>
           <span class="setup-n" aria-hidden="true">01</span>
           <h3>Run a server</h3>
-          <p>On a Mac with Apple silicon or a Linux machine of yours. The Mac app carries its own server. On Linux, the fork's <a href={SOURCE.zones}>zone scripts</a> run one server for each trust zone under systemd. Either way it keeps to its own home, <code>{SERVER.home}</code>, and port, {SERVER.port}, so it never meets a T3 Code on the same machine.</p>
+          <p>On a Mac with Apple silicon or a Linux machine of yours. The Mac app carries its own server, on port {SERVER.port}. On Linux, the <a href={SOURCE.zones}>zone scripts</a> the project uses on its own machines run one server for each trust zone under systemd, each on a port you give it. Either way it keeps to its own home, <code>{SERVER.home}</code>, so it never meets a T3 Code on the same machine.</p>
         </li>
         <li>
           <span class="setup-n" aria-hidden="true">02</span>
@@ -397,7 +395,7 @@ const PARTS = [
         <li>
           <span class="setup-n" aria-hidden="true">04</span>
           <h3>Turn on workflows and bots</h3>
-          <p>Settings, then Labs, then Workflows. The server installs the bots' workflows itself and keeps them current with each release. Open a project's Bots, add a bot, and write to its room.</p>
+          <p>Settings, then Labs, then Workflows. A Linux server puts the bots' workflows in place itself, and a later release upgrades the files you haven't edited; the Mac app's own server doesn't carry them. Open a project's Bots, add a bot, and write to its room.</p>
         </li>
       </ol>
       <div class="agent-install setup-agent">

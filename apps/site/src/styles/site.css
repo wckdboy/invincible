@@ -1282,17 +1282,6 @@ h3 {
   height: 40px;
 }
 
-.room-meta {
-  display: inline-block;
-  margin-top: 8px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1px var(--hair-strong);
-  color: var(--text-3);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
 .facts code {
   font-size: 0.86em;
   overflow-wrap: anywhere;

@@ -96,9 +96,9 @@ export const MAC = { download: null as string | null } as const;
 export const AGENT_INSTALL = { command: "npm install -g invincible-agent", version: "0.2.0", needs: "Node.js 22.18 or later, and git" } as const;
 
 /**
- * Setting up a server of your own, as the fork's README, FORK.md and BOTS.md say: its home and port
+ * Setting up a server of your own, as the fork's README, FORK.md and BOTS.md say: its home, and the Mac app's port
  * (FORK.md's table), its command (`invapp`, upstream's `t3` reworded), workflows behind Settings, Labs (BOTS.md, "Trying
- * it on inv2a"), and the release's bots put into the workflows folder by the server itself (BOTS.md, "Installed by the
+ * it on inv2a"), and the release's bots put into the workflows folder by a Linux server itself, never the Mac app's (BOTS.md, "Installed by the
  * server"). T3 Connect, upstream's relay, is off in the fork (FORK.md, 5.), so a phone pairs over a LAN or a tailnet.
  */
 export const SERVER = { port: 7480, home: "~/.invincible-app", command: "invapp", pair: "invapp pair" } as const;
