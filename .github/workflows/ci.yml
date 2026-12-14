@@ -233,8 +233,10 @@ jobs:
           # (this runner runs one job at a time).
           xcrun simctl list devices -j | python3 -c 'import json,sys; [print(d["udid"]) for r in json.load(sys.stdin)["devices"].values() for d in r if d["name"].startswith("Invincible CI ")]' |
             while read -r left; do xcrun simctl shutdown "$left" 2>/dev/null || true; xcrun simctl delete "$left"; done
-          # The newest iOS runtime the Mac has.
-          runtime=$(xcrun simctl list runtimes iOS -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("isAvailable")]; print(max(r, key=lambda x: [int(n) for n in x["version"].split(".")])["identifier"])')
+          # The newest iOS runtime the Mac has that runs both devices made here. A device's own runtime (such as
+          # iOS-27-2-iPhone19-4, which runs that one model) shares the general one's version, and on 14 Dec 2026, after a
+          # reboot, it was listed first, so the job made its iPhone on it and failed with "Incompatible device".
+          runtime=$(xcrun simctl list runtimes iOS -j | python3 -c 'import json,sys; want={"iPhone-17-Pro","iPad-Pro-13-inch-M5-12GB"}; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("isAvailable") and want <= {d["identifier"].rsplit(".",1)[-1] for d in x.get("supportedDeviceTypes",[])}]; print(max(r, key=lambda x: [int(n) for n in x["version"].split(".")])["identifier"])')
           udid=$(xcrun simctl create "Invincible CI ${GITHUB_RUN_NUMBER:-0}" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$runtime")
           echo "IPHONE_SIMULATOR=$udid" >> "$GITHUB_ENV"
           # And an iPad, for its navigation after the iPhone's tests (booted only then).
