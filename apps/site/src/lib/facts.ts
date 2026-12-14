@@ -56,17 +56,17 @@ export const ISSUES = {
 export const LICENSES = { wrangler: "MIT", agent: "Apache-2.0" } as const;
 
 /**
- * The Android app: the newest pre-release of amiriteorg/invincible (`gh release view android-202612131919 -R
+ * The Android app: the newest pre-release of amiriteorg/invincible (`gh release view android-202612140329 -R
  * amiriteorg/invincible`, read 14 December 2026; its notes give the version, build, ABI and minimum SDK, its asset the
  * size). A newer build goes here.
  */
 export const ANDROID = {
   version: "0.2.0",
-  build: "202612131919",
-  day: "13 December 2026",
-  url: `${WRANGLER_REPO}/releases/download/android-202612131919/Invincible-202612131919.apk`,
-  notes: `${WRANGLER_REPO}/releases/tag/android-202612131919`,
-  /** 110,031,730 bytes. */
+  build: "202612140329",
+  day: "14 December 2026",
+  url: `${WRANGLER_REPO}/releases/download/android-202612140329/Invincible-202612140329.apk`,
+  notes: `${WRANGLER_REPO}/releases/tag/android-202612140329`,
+  /** 110,048,114 bytes. */
   size: "110.0 MB",
   /** minSdk 24. */
   android: "7.0",
@@ -88,12 +88,12 @@ export const IPHONE = { iOS: "18", testflight: null as string | null } as const;
 export const MAC = { download: null as string | null } as const;
 
 /**
- * Invincible-Agent's install line, from npm (`npm view invincible-agent`, read 14 December 2026: 0.4.0, `latest`,
+ * Invincible-Agent's install line, from npm (`npm view invincible-agent`, read 14 December 2026: 0.5.0, `latest`,
  * published by its Release workflow with provenance from github.com/amiriteorg/invincible-agent;
- * `npm install -g invincible-agent@0.4.0` then `invincible-agent --version` printed 0.4.0), and what it needs (its
+ * `npm install -g invincible-agent@0.5.0` then `invincible-agent --version` printed 0.5.0), and what it needs (its
  * README, "Install"; its `engines`). Not `npm install -g` from GitHub, which its README says fails to build.
  */
-export const AGENT_INSTALL = { command: "npm install -g invincible-agent", version: "0.4.0", needs: "Node.js 22.18 or later, and git" } as const;
+export const AGENT_INSTALL = { command: "npm install -g invincible-agent", version: "0.5.0", needs: "Node.js 22.18 or later, and git" } as const;
 
 /**
  * Setting up a server of your own, as the fork's README, FORK.md and BOTS.md say: its home, and the Mac app's port
