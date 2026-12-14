@@ -88,12 +88,12 @@ export const IPHONE = { iOS: "18", testflight: null as string | null } as const;
 export const MAC = { download: null as string | null } as const;
 
 /**
- * Invincible-Agent's install line, from npm (`npm view invincible-agent`, read 14 December 2026: 0.2.0, published by
- * the project from github.com/amiriteorg/invincible-agent; `npm install -g invincible-agent` then
- * `invincible-agent --version` printed 0.2.0), and what it needs (its README, "Install"; its `engines`). Not
- * `npm install -g` from GitHub, which its README says fails to build.
+ * Invincible-Agent's install line, from npm (`npm view invincible-agent`, read 14 December 2026: 0.4.0, `latest`,
+ * published by its Release workflow with provenance from github.com/amiriteorg/invincible-agent;
+ * `npm install -g invincible-agent@0.4.0` then `invincible-agent --version` printed 0.4.0), and what it needs (its
+ * README, "Install"; its `engines`). Not `npm install -g` from GitHub, which its README says fails to build.
  */
-export const AGENT_INSTALL = { command: "npm install -g invincible-agent", version: "0.2.0", needs: "Node.js 22.18 or later, and git" } as const;
+export const AGENT_INSTALL = { command: "npm install -g invincible-agent", version: "0.4.0", needs: "Node.js 22.18 or later, and git" } as const;
 
 /**
  * Setting up a server of your own, as the fork's README, FORK.md and BOTS.md say: its home, and the Mac app's port
