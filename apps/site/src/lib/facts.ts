@@ -27,7 +27,6 @@ export const blob = (repo: string, path: string): string => `${repo}/blob/main/$
 export const SOURCE = {
   wranglerReadme: blob(WRANGLER_REPO, ".github/README.md"),
   fork: blob(WRANGLER_REPO, "FORK.md"),
-  upstreamReadme: blob(WRANGLER_REPO, "README.md"),
   team: blob(WRANGLER_REPO, "fork/workflows/TEAM.md"),
   prLoop: blob(WRANGLER_REPO, "fork/workflows/pr-loop.ts"),
   macBuild: blob(WRANGLER_REPO, "fork/mac/build.sh"),

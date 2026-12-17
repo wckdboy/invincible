@@ -10,7 +10,7 @@ import Command from "../components/Command.astro";
 import GlassI from "../components/GlassI.astro";
 import Mark from "../components/Mark.astro";
 import Orb from "../components/Orb.astro";
-import { AGENT_INSTALL, AGENT_REPO, ANDROID, BOTS, IPHONE, LICENSES, MAC, RELEASES, SERVER, SOURCE, TB2, WRANGLER_REPO } from "../lib/facts.ts";
+import { AGENT_INSTALL, AGENT_REPO, ANDROID, BOTS, IPHONE, LICENSES, MAC, RELEASES, SERVER, SOURCE, TB2, UPSTREAM_REPO, WRANGLER_REPO } from "../lib/facts.ts";
 
 const title = "Invincible: coding agents on your own servers";
 const LEDE = "Invincible is two open-source projects. Invincible Wrangler is one app for Mac, the web, iPhone, iPad and Android that drives coding agents on servers you run. Invincible-Agent is a coding-agent harness that Wrangler drives like any other agent.";
@@ -94,7 +94,7 @@ const PARTS = [
         <article class="half" aria-labelledby="half-wrangler">
           <p class="half-kind">The orchestrator</p>
           <h3 id="half-wrangler">Invincible Wrangler</h3>
-          <p>A public fork of <a href={SOURCE.upstreamReadme}>T3 Code</a>, the open-source app for running coding agents on your own machines, kept as a thin layer on upstream so it takes upstream's fixes as they land. Its apps drive the agents; its server runs them.</p>
+          <p>A public fork of <a href={UPSTREAM_REPO}>T3 Code</a>, the open-source app for running coding agents on your own machines, kept as a thin layer on upstream so it takes upstream's fixes as they land. Its apps drive the agents; its server runs them.</p>
           <p class="half-links"><a href={WRANGLER_REPO}>Source</a><a href={SOURCE.fork}>What the fork changes</a></p>
         </article>
         <article class="half" aria-labelledby="half-agent">
@@ -265,7 +265,7 @@ const PARTS = [
           </li>
           <li>
             <h3>Memory you can read and delete</h3>
-            <p>Each bot keeps short notes of its own. The server keeps what bots saw, with secrets scanned out, a switch to stop recording, and a delete for every item (the task threads' transcripts and backups keep their own copies).</p>
+            <p>Each bot keeps short notes of its own. The server keeps what bots saw, with secrets scanned out, a switch to stop recording, and a delete for every item on the web, Mac and phone (covered in the phone's app switcher; the task threads' transcripts and backups keep their own copies).</p>
           </li>
           <li>
             <h3>Walls around its MCP servers</h3>
@@ -277,7 +277,7 @@ const PARTS = [
           </li>
           <li>
             <h3>On a schedule</h3>
-            <p>A scheduled task can write to the room for you, every morning: <code>@docs check the README's setup steps against the code</code>.</p>
+            <p>A scheduled task can write to the room for you, every morning: <code>@docs check the README's setup steps against the code</code>. The Morning brief button on the web and phone fills in <code>@brief</code>, walled to your GitHub and mail MCP servers, with an 07:30 schedule and optional phone push when a bot posts an answer.</p>
           </li>
         </ul>
       </div>

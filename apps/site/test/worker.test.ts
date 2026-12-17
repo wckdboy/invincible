@@ -60,3 +60,21 @@ test("with no installer to give, bash is handed a line that says so and stops, n
   expect(said).toContain("exit 1");
   expect(said).not.toContain("<");
 });
+
+test("worker-generated text responses carry the same security headers as static assets", async () => {
+  const responses = [
+    await ask("/", "curl/8.7.1"),
+    await ask("/install", "Mozilla/5.0"),
+    await ask("/", "curl/8.7.1", "GET", site({ "/": PAGE })),
+  ];
+  for (const response of responses) {
+    expect(response.headers.get("strict-transport-security")).toBe("max-age=31536000");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("x-frame-options")).toBe("DENY");
+    expect(response.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+    expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; frame-ancestors 'none'");
+    expect(response.headers.get("permissions-policy")).toBe("camera=(), microphone=(), geolocation=(), payment=(), usb=()");
+    expect(response.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+    expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+  }
+});
